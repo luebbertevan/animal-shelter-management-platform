@@ -152,10 +152,11 @@ export function validatePhotoFile(file: File): string | null {
 	return null;
 }
 
-function getOptimizedPublicPhotoUrl(
-	photoUrlOrPathOrFilename: string,
-	transform: { width?: number; quality?: number; resize?: "cover" | "contain" | "fill" }
-): string {
+/**
+ * Resolves `photoUrlOrPathOrFilename` to a plain Storage public URL (`.../storage/v1/object/public/photos/...`).
+ * Supabase Image Transformations (`.../render/image/...`) require Pro + dashboard toggle; we always emit object URLs.
+ */
+function getOptimizedPublicPhotoUrl(photoUrlOrPathOrFilename: string): string {
 	if (!photoUrlOrPathOrFilename) return photoUrlOrPathOrFilename;
 
 	const storagePath = isAbsoluteUrl(photoUrlOrPathOrFilename)
@@ -165,9 +166,7 @@ function getOptimizedPublicPhotoUrl(
 	// If we can't infer a storage path, fall back to the original URL.
 	if (!storagePath) return photoUrlOrPathOrFilename;
 
-	const { data } = supabase.storage.from("photos").getPublicUrl(storagePath, {
-		transform,
-	});
+	const { data } = supabase.storage.from("photos").getPublicUrl(storagePath);
 	return data.publicUrl || photoUrlOrPathOrFilename;
 }
 
@@ -176,39 +175,36 @@ function getOptimizedPublicPhotoUrl(
 // ============================================================================
 
 /**
- * Generates an optimized image URL with Supabase Storage transformations
- * Uses Supabase's built-in image transformation (render endpoint) to resize.
- * @param originalUrl - The original public URL from Supabase Storage
- * @param width - Optional width to resize to (maintains aspect ratio)
- * @param quality - Image quality (1-100), default 80
- * @returns Optimized URL with transformation parameters
+ * Returns the canonical Storage public URL for a photo (`.../object/public/photos/...`).
+ * Older DB values may store `.../render/image/public/photos/...` with transform query params — those resolve to the same object path.
+ *
+ * @param width - Ignored; retained for backward compatibility (transforms disabled without Pro).
+ * @param quality - Ignored; default 80 retained for API compatibility only.
+ * Use CSS (`object-cover`, max-width) or upload-time compression for display sizing.
+ *
+ * @param originalUrl - Public URL, render URL, or storage path fragment under `photos/`
  */
 export function getOptimizedImageUrl(
 	originalUrl: string,
 	width?: number,
 	quality: number = 80
 ): string {
-	return getOptimizedPublicPhotoUrl(originalUrl, {
-		width,
-		quality,
-		// Avoid unexpected cropping defaults (e.g. square crops) by always preserving aspect ratio.
-		// CSS `object-cover` / `object-contain` in the UI should remain the single source of truth
-		// for any cropping behavior.
-		resize: "contain",
-	});
+	void width;
+	void quality;
+	return getOptimizedPublicPhotoUrl(originalUrl);
 }
 
-/** Card/list thumbnails (optimized). */
+/** Card/list thumbnails (same canonical URL as other helpers; sizing is CSS/browser). */
 export function getThumbnailUrl(originalUrl: string): string {
 	return getOptimizedImageUrl(originalUrl, 400, 75);
 }
 
-/** Detail / lightbox (optimized). */
+/** Detail / messaging views (canonical URL). */
 export function getMediumImageUrl(originalUrl: string): string {
 	return getOptimizedImageUrl(originalUrl, 800, 80);
 }
 
-/** Full-size lightbox (optimized). */
+/** Lightbox full view (canonical URL). */
 export function getFullImageUrl(originalUrl: string): string {
 	return getOptimizedImageUrl(originalUrl, 1600, 85);
 }
