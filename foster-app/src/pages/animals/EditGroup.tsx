@@ -1,3 +1,4 @@
+import { changeGroupPlacement } from "../../lib/groupPlacement";
 import { useState, useMemo } from "react";
 import type { FormEvent } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
@@ -19,8 +20,6 @@ import {
 import {
 	syncUnassignAnimalsRemovedFromGroup,
 	unassignAnimalsWithOneMessage,
-	unassignGroup,
-	assignGroupToFoster,
 } from "../../lib/assignmentUtils";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import AssignmentConfirmationDialog from "../../components/animals/AssignmentConfirmationDialog";
@@ -503,15 +502,15 @@ export default function EditGroup() {
 		setDeleteError(null);
 		try {
 			checkOfflineAndThrow();
-			await unassignGroup(
-				id,
-				profile.organization_id,
-				newStatus,
-				newVisibility,
-				message,
-				includeTag,
-				notifyFoster
-			);
+			await changeGroupPlacement({
+				groupId: id,
+				organizationId: profile.organization_id,
+				expectedFoster: group.current_foster_id ?? null,
+				fosterId: null,
+				status: newStatus,
+				visibility: newVisibility,
+				message, includeTag, notifyFoster,
+			});
 			await deleteGroup(id, profile.organization_id, group.group_photos);
 
 			queryClient.removeQueries({
@@ -642,7 +641,7 @@ export default function EditGroup() {
 		}));
 	}, [addChoiceModal]);
 
-	// Add-choice: assign group to [foster] — unassign animals with other fosters, then performSubmit + assignGroupToFoster if needed
+	// Add-choice: assign group to [foster] — unassign animals with other fosters, then performSubmit + changeGroupPlacement if needed
 	const handleAddChoiceAssignGroupToFoster = (fosterId: string, fosterName: string) => {
 		if (!addChoiceModal) return;
 		const animalsToUnassign = addChoiceModal.animals.filter(
@@ -726,7 +725,7 @@ export default function EditGroup() {
 		}
 	};
 
-	// Add-choice assignment confirm (second step): performSubmit then assignGroupToFoster if needed; unassigns already done in first step
+	// Add-choice assignment confirm (second step): performSubmit then changeGroupPlacement if needed; unassigns already done in first step
 	const handleAddChoiceAssignmentConfirm = async (
 		message: string,
 		includeTag: boolean,
@@ -735,20 +734,20 @@ export default function EditGroup() {
 		if (!id || !group || !addChoicePendingAssign) return;
 		setSubmitError(null);
 		try {
-			await performSubmit({});
+			const saved = await performSubmit({ skipSuccessAndNavigate: true });
+			if (!saved) return;
 			const needAssign =
 				group.current_foster_id !== addChoicePendingAssign.fosterId;
 			if (needAssign) {
-				await assignGroupToFoster(
-					id,
-					addChoicePendingAssign.fosterId,
-					profile.organization_id,
-					message,
-					includeTag,
-					notifyFoster,
-					(stagedStatusForAll as AnimalStatus) || "in_foster",
-					(stagedFosterVisibilityForAll as FosterVisibility) || "not_visible"
-				);
+				await changeGroupPlacement({
+					groupId: id,
+					organizationId: profile.organization_id,
+					expectedFoster: group.current_foster_id ?? null,
+					fosterId: addChoicePendingAssign.fosterId,
+					status: (stagedStatusForAll as AnimalStatus) || "in_foster",
+					visibility: (stagedFosterVisibilityForAll as FosterVisibility) || "not_visible",
+					message, includeTag, notifyFoster,
+				});
 			}
 			queryClient.invalidateQueries({
 				queryKey: ["groups", user.id, profile.organization_id, id],
@@ -1199,7 +1198,7 @@ export default function EditGroup() {
 				)?.error;
 				if (updateError) {
 					console.error("Error updating animals:", updateError);
-					// Don't fail the whole operation, but log the error
+					throw new Error("Group saved but some animals could not be updated. Review membership before assigning.");
 				}
 			}
 
@@ -1301,6 +1300,7 @@ export default function EditGroup() {
 					navigate(`/groups/${id}`, { replace: true });
 				}, 1500);
 			}
+			return true;
 		} catch (err) {
 			console.error("Unexpected error:", err);
 			setSubmitError(
@@ -1573,6 +1573,7 @@ export default function EditGroup() {
 						isOpen={true}
 						onClose={() => setAddChoicePendingAssign(null)}
 						onConfirm={handleAddChoiceAssignmentConfirm}
+						error={submitError}
 						fosterName={addChoicePendingAssign.fosterName}
 						animalOrGroupName={group.name || "Unnamed Group"}
 						isGroup={true}

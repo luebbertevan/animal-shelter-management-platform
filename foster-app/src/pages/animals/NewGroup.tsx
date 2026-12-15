@@ -1,3 +1,4 @@
+import { changeGroupPlacement } from "../../lib/groupPlacement";
 import { useState, useMemo } from "react";
 import type { FormEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
@@ -12,7 +13,7 @@ import ConfirmModal from "../../components/ui/ConfirmModal";
 import { getErrorMessage, checkOfflineAndThrow } from "../../lib/errorUtils";
 import { fetchAnimals, fetchAnimalsCount, fetchAnimalsByIds } from "../../lib/animalQueries";
 import { createGroup } from "../../lib/groupQueries";
-import { assignGroupToFoster, unassignAnimalsWithOneMessage } from "../../lib/assignmentUtils";
+import { unassignAnimalsWithOneMessage } from "../../lib/assignmentUtils";
 import AssignmentConfirmationDialog from "../../components/animals/AssignmentConfirmationDialog";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import { fetchFosterById } from "../../lib/fosterQueries";
@@ -368,7 +369,7 @@ export default function NewGroup() {
 		}));
 	}, [addChoiceModal]);
 
-	// Add-choice: assign group to [foster] — unassign animals with other fosters, then create group + assignGroupToFoster
+	// Add-choice: assign group to [foster] — unassign animals with other fosters, then create group + changeGroupPlacement
 	const handleAddChoiceAssignGroupToFoster = (fosterId: string, fosterName: string) => {
 		if (!addChoiceModal) return;
 		const animalsToUnassign = addChoiceModal.animals.filter(
@@ -450,7 +451,7 @@ export default function NewGroup() {
 		}
 	};
 
-	// Add-choice assignment confirm (step 2): create group + assignGroupToFoster; unassigns already done in step 1
+	// Add-choice assignment confirm (step 2): create group + changeGroupPlacement; unassigns already done in step 1
 	const handleAddChoiceAssignmentConfirm = async (
 		message: string,
 		includeTag: boolean,
@@ -458,22 +459,19 @@ export default function NewGroup() {
 	) => {
 		if (!addChoicePendingAssign) return;
 		setSubmitError(null);
+		let groupId: string | undefined;
 		try {
-			const groupId = await performSubmit({ skipNavigateAndReturnId: true });
-			if (!groupId) {
-				setSubmitError("Group was created but could not complete assignment.");
-				return;
-			}
-			await assignGroupToFoster(
+			groupId = await performSubmit({ skipNavigateAndReturnId: true }) || undefined;
+			if (!groupId) return;
+			await changeGroupPlacement({
 				groupId,
-				addChoicePendingAssign.fosterId,
-				profile.organization_id,
-				message,
-				includeTag,
-				notifyFoster,
-				(stagedStatusForAll as AnimalStatus) || "in_foster",
-				(stagedFosterVisibilityForAll as FosterVisibility) || "not_visible"
-			);
+				organizationId: profile.organization_id,
+				expectedFoster: null,
+				fosterId: addChoicePendingAssign.fosterId,
+				status: (stagedStatusForAll as AnimalStatus) || "in_foster",
+				visibility: (stagedFosterVisibilityForAll as FosterVisibility) || "not_visible",
+				message, includeTag, notifyFoster,
+			});
 			queryClient.invalidateQueries({
 				queryKey: ["groups", user.id, profile.organization_id],
 			});
@@ -487,9 +485,15 @@ export default function NewGroup() {
 			setSuccessMessage("Group created and assigned successfully!");
 			setTimeout(() => navigate(`/groups/${groupId}`, { replace: true }), 1500);
 		} catch (err) {
-			setSubmitError(
-				getErrorMessage(err, "Failed to create or assign group. Please try again.")
-			);
+			if (groupId) {
+				// The group exists. Retrying the creation form would duplicate it.
+				navigate(`/groups/${groupId}`, {
+					replace: true,
+					state: { placementWarning: true },
+				});
+				return;
+			}
+			setSubmitError(getErrorMessage(err, "Could not create the group."));
 		}
 	};
 
@@ -1113,6 +1117,7 @@ export default function NewGroup() {
 						isOpen={true}
 						onClose={() => setAddChoicePendingAssign(null)}
 						onConfirm={handleAddChoiceAssignmentConfirm}
+						error={submitError}
 						fosterName={addChoicePendingAssign.fosterName}
 						animalOrGroupName={`Group of ${selectedAnimalIds.length + bulkAddRows.length}`}
 						isGroup={true}

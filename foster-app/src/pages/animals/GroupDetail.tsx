@@ -1,5 +1,6 @@
+import { changeGroupPlacement, type PlacementReview } from "../../lib/groupPlacement";
 import { useState, useMemo } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, useLocation, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import type { AnimalGroup, Animal, FosterRequest } from "../../types";
@@ -13,7 +14,6 @@ import FosterRequestDialog from "../../components/fosters/FosterRequestDialog";
 import CancelRequestDialog from "../../components/fosters/CancelRequestDialog";
 import { fetchGroupById } from "../../lib/groupQueries";
 import { fetchAnimalsByIds } from "../../lib/animalQueries";
-import { assignGroupToFoster, unassignGroup } from "../../lib/assignmentUtils";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import type { AnimalStatus, FosterVisibility } from "../../types";
 import {
@@ -61,6 +61,7 @@ function safeFosterLabel(value: unknown): string {
 
 export default function GroupDetail() {
 	const { id } = useParams<{ id: string }>();
+	const location = useLocation();
 	const { user, profile, isCoordinator } = useProtectedAuth();
 	const queryClient = useQueryClient();
 	const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -74,6 +75,7 @@ export default function GroupDetail() {
 	const [selectedFosterName, setSelectedFosterName] = useState<string | null>(
 		null
 	);
+	const [review, setReview] = useState<PlacementReview | null>(null);
 	const [assignmentError, setAssignmentError] = useState<string | null>(null);
 
 	// Foster request state
@@ -154,6 +156,7 @@ export default function GroupDetail() {
 						"group_id",
 						"foster_visibility",
 						"current_foster_id",
+						"updated_at",
 					],
 				}
 			);
@@ -297,26 +300,29 @@ export default function GroupDetail() {
 		newStatus?: AnimalStatus,
 		newVisibility?: FosterVisibility
 	) => {
-		if (!selectedFosterId || !id) {
+		if (!selectedFosterId || !id || !review) {
 			return;
 		}
 
 		setAssignmentError(null);
 
 		try {
-			await assignGroupToFoster(
-				id,
-				selectedFosterId,
-				profile.organization_id,
-				message,
-				includeTag,
-				notifyFoster,
-				newStatus ?? "in_foster",
-				newVisibility ?? "not_visible"
-			);
+			await changeGroupPlacement({
+				groupId: id,
+				organizationId: profile.organization_id,
+				expectedFoster: null,
+				fosterId: selectedFosterId,
+				status: newStatus ?? "in_foster",
+				visibility: newVisibility ?? "not_visible",
+				message, includeTag, notifyFoster,
+				review,
+			});
 
 			await queryClient.invalidateQueries({
 				queryKey: ["groups", user.id, profile.organization_id, id],
+			});
+			await queryClient.invalidateQueries({
+				queryKey: ["animals", user.id, profile.organization_id],
 			});
 			await queryClient.invalidateQueries({
 				queryKey: ["foster", selectedFosterId],
@@ -325,6 +331,8 @@ export default function GroupDetail() {
 				queryKey: ["group-animals", user.id, profile.organization_id],
 			});
 
+			await queryClient.invalidateQueries({ queryKey: ["fosters-needed-all-animals"] });
+			await queryClient.invalidateQueries({ queryKey: ["fosters-needed-groups"] });
 			setIsConfirmationDialogOpen(false);
 			setSelectedFosterId(null);
 			setSelectedFosterName(null);
@@ -476,20 +484,21 @@ export default function GroupDetail() {
 		includeTag: boolean,
 		notifyFoster: boolean
 	) => {
-		if (!id || !group?.current_foster_id) return;
+		if (!id || !group?.current_foster_id || !review) return;
 
 		setUnassignmentError(null);
 
 		try {
-			await unassignGroup(
-				id,
-				profile.organization_id,
-				newStatus,
-				newVisibility,
-				message,
-				includeTag,
-				notifyFoster
-			);
+			await changeGroupPlacement({
+				groupId: id,
+				organizationId: profile.organization_id,
+				expectedFoster: review.group.current_foster_id ?? null,
+				fosterId: null,
+				status: newStatus,
+				visibility: newVisibility,
+				message, includeTag, notifyFoster,
+				review,
+			});
 
 			// Invalidate queries
 			await queryClient.invalidateQueries({
@@ -613,6 +622,11 @@ export default function GroupDetail() {
 		<div className="min-h-screen p-4 bg-gray-50">
 			<div className="max-w-4xl mx-auto">
 				<div className="bg-white rounded-lg shadow-sm p-6">
+					{isCoordinator && location.state?.placementWarning && (
+						<p role="alert" className="mb-4 text-red-800">
+							Group created. Assignment could not be confirmed. Check the current foster and chat before retrying.
+						</p>
+					)}
 					<div className={DETAIL_HEADER_BOTTOM}>
 						<div className="flex items-center justify-between mb-2">
 							<h1 className="text-2xl font-bold text-gray-900">
@@ -684,7 +698,10 @@ export default function GroupDetail() {
 										{/* Unassign button */}
 										<button
 											type="button"
-											onClick={() => setIsUnassignmentDialogOpen(true)}
+											onClick={() => {
+												setReview({ group, animals });
+												setIsUnassignmentDialogOpen(true);
+											}}
 											className="px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm font-medium hover:bg-gray-50 transition-colors"
 										>
 											Unassign
@@ -706,6 +723,7 @@ export default function GroupDetail() {
 													return;
 												}
 												setAssignmentError(null);
+												setReview({ group, animals });
 												setIsFosterSelectorOpen(true);
 											}}
 											className={`px-4 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors ${
@@ -1076,6 +1094,7 @@ export default function GroupDetail() {
 						setAssignmentError(null);
 					}}
 					onConfirm={handleAssignmentConfirm}
+					error={assignmentError}
 					fosterName={selectedFosterName}
 					animalOrGroupName={group.name || "Unnamed Group"}
 					isGroup={true}
@@ -1145,6 +1164,7 @@ export default function GroupDetail() {
 						setUnassignmentError(null);
 					}}
 					onConfirm={handleUnassign}
+					error={unassignmentError}
 					fosterName={fosterName}
 					animalOrGroupName={group.name || "Unnamed Group"}
 					isGroup={true}
@@ -1154,7 +1174,7 @@ export default function GroupDetail() {
 			)}
 
 			{/* Unassignment Error Display */}
-			{unassignmentError && (
+			{unassignmentError && !isUnassignmentDialogOpen && (
 				<div className="fixed bottom-4 right-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded z-50">
 					<p className="text-sm">{unassignmentError}</p>
 					<button

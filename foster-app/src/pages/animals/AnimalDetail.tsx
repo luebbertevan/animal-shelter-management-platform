@@ -1,3 +1,4 @@
+import { changeGroupPlacement } from "../../lib/groupPlacement";
 import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +18,7 @@ import FosterRequestDialog from "../../components/fosters/FosterRequestDialog";
 import CancelRequestDialog from "../../components/fosters/CancelRequestDialog";
 import { fetchAnimalById } from "../../lib/animalQueries";
 import { fetchFosterById } from "../../lib/fosterQueries";
-import { assignAnimalToFoster, unassignAnimal, unassignGroup } from "../../lib/assignmentUtils";
+import { assignAnimalToFoster, unassignAnimal } from "../../lib/assignmentUtils";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import type { AnimalStatus, FosterVisibility } from "../../types";
 import {
@@ -602,15 +603,15 @@ export default function AnimalDetail() {
 		try {
 			// If animal is in a group, unassign the entire group
 			if (animal.group_id) {
-				await unassignGroup(
-					animal.group_id,
-					profile.organization_id,
-					newStatus,
-					newVisibility,
-					message,
-					includeTag,
-					notifyFoster
-				);
+				await changeGroupPlacement({
+					groupId: animal.group_id,
+					organizationId: profile.organization_id,
+					expectedFoster: animal.current_foster_id,
+					fosterId: null,
+					status: newStatus,
+					visibility: newVisibility,
+					message, includeTag, notifyFoster,
+				});
 			} else {
 				await unassignAnimal(
 					id,
