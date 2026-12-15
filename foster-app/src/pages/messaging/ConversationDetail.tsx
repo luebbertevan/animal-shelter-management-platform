@@ -47,7 +47,7 @@ async function fetchConversation(
 
 export default function ConversationDetail() {
 	const { conversationId } = useParams<{ conversationId: string }>();
-	const { profile } = useProtectedAuth();
+	const { user, profile } = useProtectedAuth();
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const scrollableContainerRef = useRef<HTMLDivElement>(null);
@@ -139,20 +139,20 @@ export default function ConversationDetail() {
 			<div className="h-full max-w-5xl mx-auto flex flex-col bg-white lg:rounded-lg lg:shadow-sm">
 				{/* Header - only shown for coordinators or when there's header text */}
 				{showHeader && (
-					<div className="bg-white border-b border-gray-200 p-4 shadow-sm flex-shrink-0 lg:rounded-t-lg">
+					<div className="bg-white border-b border-gray-200 px-4 py-2 sm:py-4 shadow-sm flex-shrink-0 lg:rounded-t-lg">
 						<div className="flex items-center gap-3">
 							{/* Back button for coordinators on mobile */}
 							{isCoordinator && (
 								<button
 									onClick={() => navigate("/chats")}
-									className="lg:hidden p-1.5 -ml-1.5 rounded-md text-gray-600 hover:text-gray-900 hover:bg-gray-100"
+									className="lg:hidden shrink-0 size-11 grid place-items-center -ml-1.5 rounded-md text-gray-600 hover:text-gray-900 hover:bg-gray-100"
 									aria-label="Back to chats"
 								>
 									<ArrowLeftIcon className="h-5 w-5" />
 								</button>
 							)}
 							{headerText && (
-								<h1 className="text-xl font-semibold text-gray-800">
+								<h1 className="min-w-0 truncate text-lg sm:text-xl font-semibold text-gray-800">
 									{profile.role === "coordinator" &&
 									conversation.type === "foster_chat" &&
 									conversation.foster_profile_id ? (
@@ -177,6 +177,7 @@ export default function ConversationDetail() {
 					className="flex-1 overflow-y-auto min-h-0"
 				>
 					<MessageList
+						key={`${user.id}:${conversation.id}`}
 						conversationId={conversation.id}
 						scrollableContainerRef={scrollableContainerRef}
 					/>
@@ -186,6 +187,7 @@ export default function ConversationDetail() {
 				{conversationId && (
 					<div className="flex-shrink-0 lg:rounded-b-lg overflow-hidden">
 						<MessageInput
+							key={`${user.id}:${conversationId}`}
 							conversationId={conversationId}
 							onMessageSent={handleMessageSent}
 						/>

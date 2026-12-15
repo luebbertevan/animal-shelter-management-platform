@@ -23,11 +23,15 @@ jobs:
         working-directory: foster-app
         run: |
           bun install --frozen-lockfile
-          bun test
+          bun test ./tests/appointmentTime.test.ts
           bun run lint
           VITE_SUPABASE_URL=https://pilot.invalid VITE_SUPABASE_ANON_KEY=fixture bun run build
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
       - name: Verify mobile and desktop scheduling with synthetic API responses
         working-directory: foster-app
         run: |
-          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.56.1
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.62.1
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node e2e/schedule.cjs
+          CHROMIUM_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test tests/mobile-chat.test.mjs
