@@ -1,4 +1,4 @@
-// From foster-app with dependencies installed and Playwright + Chromium available:
+// From foster-app after a production build with dependencies installed and Playwright + Chromium available:
 // node --test tests/mobile-chat.test.mjs (optional CHROMIUM_PATH for system Chromium).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -40,7 +40,10 @@ async function openChat(t, width, mode = "") {
 	t.after(() => page.close());
 	page.setDefaultTimeout(8000);
 	page.on("pageerror", err => t.diagnostic(err.stack));
-	const posts = [], uploads = [], checks = [];
+	const posts = [], uploads = [], checks = [], inbox = [];
+	const incoming = new Map();
+	if (mode.includes("unread")) incoming.set("b", "initial");
+	if (mode.includes("foster")) incoming.set("a", "initial");
 	await page.routeWebSocket(/.*/, () => {});
 	await page.route("**/*", async route => {
 		const req = route.request();
@@ -56,6 +59,14 @@ async function openChat(t, width, mode = "") {
 		const reply = (json, status = 200) => route.fulfill({ json, status });
 		const id = url.searchParams.get("id")?.slice(3);
 		if (url.pathname.endsWith("/conversations")) {
+			if (url.searchParams.has("messages.limit")) {
+				inbox.push(url.searchParams);
+				if (mode === "offline") return reply({ message: "unavailable" }, 403);
+				return reply(chats.map(({ id }) => ({
+					id, messages: incoming.has(id) ? [{ id: incoming.get(id) }] : [],
+				})));
+			}
+			if (url.searchParams.get("select") === "id") return reply([{ id: "a" }]);
 			return reply(id ? chats.find(c => c.id === id) : chats);
 		}
 		if (url.pathname.startsWith("/storage/")) {
@@ -84,10 +95,11 @@ async function openChat(t, width, mode = "") {
 			message_links: [],
 		}]);
 	});
+	if (mode === "switch") await page.clock.install();
 	await page.goto(origin + "?" + mode);
 	const input = page.getByRole("textbox", { name: "Message" });
 	await input.waitFor();
-	return { page, input, posts, uploads, checks };
+	return { page, input, posts, uploads, checks, inbox, incoming };
 }
 
 for (const width of [320, 390, 768, 1280]) {
@@ -189,4 +201,126 @@ test("IME confirmation does not send and back-to-back submissions insert once", 
 	});
 	await page.waitForFunction(() => document.querySelector("textarea").value === "");
 	assert.equal(posts.length, 1);
+});
+
+test("inbox shows unread chats, survives reload and isolates accounts", async t => {
+	const { page, inbox, incoming } = await openChat(t, 1280, "sidebar-unread");
+	const badge = page.getByRole("button", { name: "Chat, 1 unread conversation", exact: true });
+	const clear = page.getByRole("button", { name: "Chat", exact: true });
+	await badge.waitFor();
+	assert.equal(inbox[0].get("messages.sender_id"), "neq.tester");
+	assert.equal(inbox[0].get("organization_id"), "eq.rescue");
+	assert.equal(inbox[0].get("messages.limit"), "1");
+	assert.equal(inbox[0].get("messages.order"), "created_at.desc,id.desc");
+	assert.equal(inbox[0].get("select"), "id,messages(id)");
+	await page.getByRole("button", { name: "Foster B Unread" }).click();
+	await clear.waitFor();
+	await page.reload();
+	await page.getByRole("button", { name: "Foster B", exact: true }).waitFor();
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:b") === "initial");
+	await page.goto(origin + "?sidebar-unread-second");
+	await badge.waitFor();
+	assert.equal(inbox.at(-1).get("messages.sender_id"), "neq.second");
+	incoming.set("b", "newer");
+	await page.goto(origin + "?sidebar-unread");
+	await badge.waitFor();
+	await page.getByRole("button", { name: "Foster B Unread" }).click();
+	await page.getByRole("heading", { name: "Foster B" }).waitFor();
+	await page.getByText(/^hello/).waitFor();
+	// The inbox is ahead of the message list. Opening a stale thread cannot clear it.
+	assert.ok(await badge.isVisible());
+	assert.equal(await page.evaluate(() => localStorage.getItem("fosty:read:rescue:tester:b")), "initial");
+});
+
+test("mobile foster reads only their own thread and only in a visible tab", async t => {
+	const { page, inbox } = await openChat(t, 320, "foster");
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "initial");
+	assert.equal(inbox[0].get("type"), "eq.foster_chat");
+	assert.equal(inbox[0].get("foster_profile_id"), "eq.tester");
+	await page.addInitScript(() => {
+		Object.defineProperty(document, "hidden", { value: true, configurable: true });
+	});
+	await page.goto(origin + "?foster-second");
+	await page.getByRole("button", { name: /1 unread/ }).waitFor();
+	await page.getByText(/^hello/).waitFor();
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+	await page.evaluate(() => {
+		delete document.hidden;
+		document.dispatchEvent(new Event("visibilitychange"));
+	});
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:second:a") === "initial");
+});
+
+test("alert lookup failure keeps chat usable and exposes unknown status", async t => {
+	const { page, input } = await openChat(t, 390, "offline");
+	await page.getByRole("button", { name: "Chat, unread status unavailable" }).waitFor();
+	await input.fill("still usable");
+	assert.equal(await input.inputValue(), "still usable");
+});
+
+test("polling finds a missed insert and a live account switch isolates cached chat and drafts", async t => {
+	const { page, input, incoming } = await openChat(t, 390, "switch");
+	await page.getByText(/^hello/).waitFor();
+	await input.fill("first account only");
+	incoming.set("a", "initial");
+	await page.clock.fastForward(31_000);
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "initial");
+	// Hold the next account's lookup. Neither the previous data nor draft may appear.
+	let release;
+	const blocked = new Promise(resolve => { release = resolve; });
+	await page.route("**/rest/v1/conversations?*", async route => {
+		if (new URL(route.request().url()).searchParams.get("id")) await blocked;
+		return route.fallback();
+	});
+	await page.evaluate(() => window.dispatchEvent(new Event("switch-account")));
+	await page.getByRole("button", { name: /1 unread/ }).waitFor();
+	assert.equal(await page.getByText(/^hello/).count(), 0);
+	assert.equal(await input.count(), 0);
+	release();
+	await input.waitFor();
+	assert.equal(await input.inputValue(), "");
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:second:a") === "initial");
+});
+
+test("the production service worker keeps private REST responses out of the offline cache", async t => {
+	const { preview } = await import("vite");
+	const app = await preview({
+		configFile: false, envFile: false,
+		preview: { host: "127.0.0.1", port: 0 },
+	});
+	t.after(() => app.close());
+	const page = await browser.newPage();
+	t.after(() => page.close());
+	const local = app.resolvedUrls.local[0];
+	const api = "https://pilot-fixture.supabase.co/rest/v1/messages";
+	let online = true;
+	await page.context().route("**/*", route => {
+		const url = route.request().url();
+		if (url.startsWith(local)) return route.continue();
+		if (url !== api || !online) return route.abort();
+		return route.fulfill({
+			json: [{ id: "synthetic" }],
+			headers: { "access-control-allow-origin": "*" },
+		});
+	});
+	// Start with a blank same-origin document and install the built worker.
+	await page.goto(local + "manifest.json");
+	await page.evaluate(async () => {
+		await navigator.serviceWorker.register("/sw.js");
+		await navigator.serviceWorker.ready;
+	});
+	await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 8000 });
+	const fetchInbox = () => page.evaluate(async url => {
+		try { return await (await fetch(url)).json(); }
+		catch { return null; }
+	}, api);
+	assert.deepEqual(await fetchInbox(), [{ id: "synthetic" }]);
+	assert.equal(await page.evaluate(async url => !!(await caches.match(url)), api), false);
+	await page.evaluate(async url => {
+		const legacy = await caches.open("supabase-data");
+		await legacy.put(url, Response.json([{ id: "previous-user" }]));
+	}, api);
+	online = false;
+	assert.equal(await fetchInbox(), null);
+	assert.ok(await page.evaluate(async () => !!(await caches.match("/index.html", { ignoreSearch: true }))));
 });

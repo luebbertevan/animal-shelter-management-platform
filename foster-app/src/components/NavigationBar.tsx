@@ -1,3 +1,4 @@
+import { useUnreadChats } from "../hooks/useUnreadChats";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import {
 	CalendarDaysIcon,
@@ -86,6 +87,7 @@ export default function NavigationBar() {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const { user, profile, isFoster, isCoordinator } = useProtectedAuth();
+	const { unread, isError: alertsFailed } = useUnreadChats(true);
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement>(null);
 
@@ -204,14 +206,19 @@ export default function NavigationBar() {
 							</Link>
 							<button
 								onClick={handleChatClick}
-								className={`flex items-center justify-center p-1.5 sm:p-2 md:p-3 rounded-lg transition-all duration-200 ${
+								className={`relative flex items-center justify-center p-1.5 sm:p-2 md:p-3 rounded-lg transition-all duration-200 ${
 									location.pathname.startsWith("/chat")
 										? "bg-pink-50 text-pink-600"
 										: "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
 								}`}
-								aria-label="Chat"
+								aria-label={unread.size ? `Chat, ${unread.size} unread ${unread.size === 1 ? "conversation" : "conversations"}` : alertsFailed ? "Chat, unread status unavailable" : "Chat"}
 							>
 								<ChatBubbleLeftIcon className="h-5 w-5 md:h-6 md:w-6" />
+								{(unread.size > 0 || alertsFailed) && (
+									<span aria-hidden="true" className="absolute -top-1 -right-1 rounded-full bg-pink-700 text-white text-xs font-bold min-w-4 px-1">
+										{unread.size > 99 ? "99+" : unread.size || "!"}
+									</span>
+								)}
 							</button>
 
 							{/* Hamburger menu button - only for coordinators on mobile */}

@@ -1,3 +1,4 @@
+import { useReadReceipt } from "../../hooks/useUnreadChats";
 import { useRef, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
@@ -129,10 +130,15 @@ export default function MessageList({
 		error,
 		refetch,
 	} = useQuery<MessageWithMetadata[]>({
-		queryKey: ["messages", conversationId],
+		queryKey: ["messages", conversationId, profile.organization_id, user.id],
 		queryFn: () => fetchMessages(conversationId),
 		enabled: !!conversationId,
 	});
+
+	useReadReceipt(
+		conversationId, messages, messagesEndRef,
+		hasScrolledToBottom && !isError, refetch
+	);
 
 	// Collect unique animal IDs for any GROUP tags currently in the message list.
 	// This lets GroupCard fall back to individual animal photos when a group has no group photos.
@@ -284,7 +290,7 @@ export default function MessageList({
 			if (olderMessages.length > 0) {
 				// Prepend older messages to the cached messages
 				queryClient.setQueryData<MessageWithMetadata[]>(
-					["messages", conversationId],
+					["messages", conversationId, profile.organization_id, user.id],
 					(cachedMessages) => {
 						if (!cachedMessages) return olderMessages;
 
@@ -432,7 +438,7 @@ export default function MessageList({
 
 					// Update React Query cache by appending the new message
 					queryClient.setQueryData<MessageWithMetadata[]>(
-						["messages", conversationId],
+						["messages", conversationId, profile.organization_id, user.id],
 						(cachedMessages) => {
 							// Check if message already exists (prevent duplicates)
 							if (
@@ -457,6 +463,12 @@ export default function MessageList({
 						}
 					);
 
+					if (newMessage.sender_id !== user.id) {
+						void queryClient.invalidateQueries({
+							queryKey: ["incoming", profile.organization_id, user.id],
+						});
+					}
+
 					// Mark that this is not the first load, so we use smooth scroll
 					isFirstLoadRef.current = false;
 				}
@@ -476,7 +488,7 @@ export default function MessageList({
 		return () => {
 			supabase.removeChannel(channel);
 		};
-	}, [conversationId, queryClient]);
+	}, [conversationId, queryClient, profile.organization_id, user.id]);
 
 	// Scroll to bottom only on initial load (not when loading older messages or real-time updates)
 	useEffect(() => {
@@ -642,7 +654,7 @@ export default function MessageList({
 					/>
 				);
 			})}
-			<div ref={messagesEndRef} />
+			<div ref={messagesEndRef} className="h-px" />
 		</div>
 	);
 }

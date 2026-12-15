@@ -85,6 +85,7 @@ export default function MessagingPage() {
 			"conversation",
 			selectedConversationId,
 			profile.organization_id,
+			user.id,
 		],
 		queryFn: async () => {
 			if (!selectedConversationId) {

@@ -19,6 +19,12 @@ export default defineConfig({
 				globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
 				runtimeCaching: [
 					{
+						// Authenticated responses must never fall back to a previous session.
+						urlPattern: ({ url }) => url.pathname.startsWith("/rest/v1/"),
+						handler: "NetworkOnly",
+						options: { fetchOptions: { cache: "no-store" } },
+					},
+					{
 						// Navigation requests (HTML pages) - CacheFirst for iOS Safari offline support
 						// iOS Safari tries to fetch HTML before service worker can intercept
 						// CacheFirst ensures HTML is served from precache/cache immediately
@@ -35,8 +41,8 @@ export default defineConfig({
 					},
 					{
 						// Cache static assets (JS, CSS, images) and fall back to cache while updating in background
-						urlPattern: ({ request }) =>
-							[
+						urlPattern: ({ request, sameOrigin }) =>
+							sameOrigin && [
 								"style",
 								"script",
 								"worker",
@@ -49,31 +55,6 @@ export default defineConfig({
 							expiration: {
 								maxEntries: 60,
 								maxAgeSeconds: 60 * 60 * 24, // 24 hours
-							},
-						},
-					},
-					{
-						// Appointment responses contain participant locations and must stay current.
-						urlPattern: ({ url }) => url.pathname === "/rest/v1/appointments",
-						handler: "NetworkOnly",
-					},
-					{
-						// Supabase REST API calls
-						// NetworkFirst: Try network first, fall back to cache if offline
-						// Only cache successful responses (200, 204) - never cache errors
-						urlPattern:
-							/^https:\/\/[a-z0-9-]+\.supabase\.co\/rest\/v1\/.*$/i,
-						handler: "NetworkFirst",
-						options: {
-							cacheName: "supabase-data",
-							networkTimeoutSeconds: 10,
-							expiration: {
-								maxEntries: 50,
-								maxAgeSeconds: 60 * 5, // 5 minutes
-							},
-							cacheableResponse: {
-								// Only cache successful responses - never cache errors (4xx, 5xx)
-								statuses: [200, 204],
 							},
 						},
 					},

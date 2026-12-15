@@ -141,7 +141,7 @@ async function check(browser, role) {
 }
 
 (async () => {
-	const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL });
+	const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL, executablePath: process.env.CHROMIUM_PATH });
 	try {
 		await check(browser, "coordinator");
 		await check(browser, "foster");

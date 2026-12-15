@@ -61,7 +61,7 @@ export default function ConversationDetail() {
 		isError,
 		error,
 	} = useQuery<Conversation & { foster_name?: string }, Error>({
-		queryKey: ["conversation", conversationId, profile.organization_id],
+		queryKey: ["conversation", conversationId, profile.organization_id, user.id],
 		queryFn: async () => {
 			if (!conversationId) {
 				throw new Error("Conversation ID is required");
