@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import Login from "./pages/Login";
 import SignUp from "./pages/SignUp";
+import Schedule from "./pages/Schedule";
 import Dashboard from "./pages/Dashboard";
 import AnimalsList from "./pages/animals/AnimalsList";
 import AnimalDetail from "./pages/animals/AnimalDetail";
@@ -25,6 +26,11 @@ function App() {
 	return (
 		<BrowserRouter>
 			<Routes>
+				<Route path="/schedule" element={
+					<ProtectedRoute>
+						<ProtectedLayout><Schedule /></ProtectedLayout>
+					</ProtectedRoute>
+				} />
 				<Route path="/login" element={<Login />} />
 				<Route path="/signup" element={<SignUp />} />
 				<Route

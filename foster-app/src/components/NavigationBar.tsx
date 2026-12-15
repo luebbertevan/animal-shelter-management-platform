@@ -1,5 +1,6 @@
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import {
+	CalendarDaysIcon,
 	HomeIcon,
 	ChatBubbleLeftIcon,
 	Bars3Icon,
@@ -148,14 +149,14 @@ export default function NavigationBar() {
 							className="h-8 sm:h-12 md:h-full md:max-h-full w-auto object-contain"
 						/>
 						<span
-							className="shrink-0 font-logo font-black text-pink-600 text-base sm:text-lg md:text-2xl lg:text-3xl"
+							className="hidden min-[480px]:block shrink-0 font-logo font-black text-pink-600 text-base sm:text-lg md:text-2xl lg:text-3xl"
 							translate="no"
 						>
 							Fosty
 						</span>
 					</div>
 
-					<div className="flex items-center gap-2 sm:gap-3 md:gap-4 lg:gap-6">
+					<div className="flex items-center sm:gap-3 md:gap-4 lg:gap-6">
 						{/* Desktop navigation - hidden on mobile for coordinators */}
 						{isFoster ? (
 							// Fosters see "Fosters Needed" instead of "Animals" and "Groups"
@@ -164,7 +165,7 @@ export default function NavigationBar() {
 							</NavLink>
 						) : (
 							// Coordinators see "Animals", "Groups", and "Fosters Needed" on desktop
-							<div className="hidden min-[800px]:flex items-center gap-2 sm:gap-3 md:gap-4 lg:gap-6">
+							<div className="hidden min-[1120px]:flex items-center gap-2 sm:gap-3 md:gap-4 lg:gap-6">
 								<NavLink to="/animals">Animals</NavLink>
 								<NavLink to="/groups">Groups</NavLink>
 								<NavLink to="/fosters-needed">
@@ -173,7 +174,7 @@ export default function NavigationBar() {
 							</div>
 						)}
 						{isCoordinator && (
-							<div className="hidden min-[800px]:flex items-center gap-2 sm:gap-3 md:gap-4 lg:gap-6">
+							<div className="hidden min-[1120px]:flex items-center gap-2 sm:gap-3 md:gap-4 lg:gap-6">
 								<NavLink to="/fosters">Fosters</NavLink>
 								<NavLink to="/foster-requests">Requests</NavLink>
 							</div>
@@ -192,6 +193,15 @@ export default function NavigationBar() {
 								<HomeIcon className="h-5 w-5 md:h-6 md:w-6" />
 							</button>
 
+							<Link
+								to="/schedule"
+								aria-label="Schedule"
+								title="Schedule"
+								aria-current={location.pathname === "/schedule" ? "page" : undefined}
+								className="p-1.5 sm:p-2 md:p-3 rounded-lg text-gray-600 hover:bg-gray-100 aria-[current=page]:bg-pink-50 aria-[current=page]:text-pink-600"
+							>
+								<CalendarDaysIcon className="h-5 w-5 md:h-6 md:w-6" />
+							</Link>
 							<button
 								onClick={handleChatClick}
 								className={`flex items-center justify-center p-1.5 sm:p-2 md:p-3 rounded-lg transition-all duration-200 ${
@@ -206,7 +216,7 @@ export default function NavigationBar() {
 
 							{/* Hamburger menu button - only for coordinators on mobile */}
 							{isCoordinator && (
-								<div className="min-[800px]:hidden relative" ref={menuRef}>
+								<div className="min-[1120px]:hidden relative" ref={menuRef}>
 									<button
 										onClick={() => setIsMenuOpen(!isMenuOpen)}
 										className={`flex items-center justify-center p-1.5 sm:p-2 md:p-3 rounded-lg transition-all duration-200 ${
