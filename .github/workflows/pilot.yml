@@ -1,0 +1,28 @@
+name: Pilot checks
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise appointment workflow in disposable Postgres
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb foster_test
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/appointments.sql
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.0
+      - name: Test and build the application
+        working-directory: foster-app
+        run: |
+          bun install --frozen-lockfile
+          bun test
+          bun run lint
+          bun run build
