@@ -53,6 +53,11 @@ export default defineConfig({
 						},
 					},
 					{
+						// Appointment responses contain participant locations and must stay current.
+						urlPattern: ({ url }) => url.pathname === "/rest/v1/appointments",
+						handler: "NetworkOnly",
+					},
+					{
 						// Supabase REST API calls
 						// NetworkFirst: Try network first, fall back to cache if offline
 						// Only cache successful responses (200, 204) - never cache errors
