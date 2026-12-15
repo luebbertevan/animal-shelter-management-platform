@@ -115,7 +115,7 @@ export default function MessageBubble({
 		>
 			{/* Sender name - only shown on first message in group, not for own messages */}
 			{isFirstInGroup && !isOwnMessage && (
-				<div className="text-xs font-medium mb-1 text-gray-600 ml-1">
+				<div className="text-xs font-medium mb-1 text-gray-600 ml-1 [overflow-wrap:anywhere]">
 					{message.sender_name}
 				</div>
 			)}
@@ -131,7 +131,7 @@ export default function MessageBubble({
 				>
 					{/* Text content */}
 					{hasContent && (
-						<div className="break-words leading-relaxed">
+						<div className="whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed">
 							{message.content}
 						</div>
 					)}
@@ -292,7 +292,7 @@ export default function MessageBubble({
 									<a
 										key={`${tag.type}-${tag.id}-${index}`}
 										href={linkTo}
-										className="inline-flex items-center gap-1 px-3 py-1.5 bg-pink-100 text-pink-800 rounded-xl text-sm hover:bg-pink-200 transition-colors border border-pink-200"
+										className="inline-flex max-w-full [overflow-wrap:anywhere] items-center gap-1 px-3 py-1.5 bg-pink-100 text-pink-800 rounded-xl text-sm hover:bg-pink-200 transition-colors border border-pink-200"
 									>
 										<span className="font-medium">
 											{tag.name}
