@@ -1,4 +1,4 @@
-import { changeGroupPlacement } from "../../lib/groupPlacement";
+import { changeAnimalPlacement } from "../../lib/animalPlacement";
 import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,7 +18,6 @@ import FosterRequestDialog from "../../components/fosters/FosterRequestDialog";
 import CancelRequestDialog from "../../components/fosters/CancelRequestDialog";
 import { fetchAnimalById } from "../../lib/animalQueries";
 import { fetchFosterById } from "../../lib/fosterQueries";
-import { assignAnimalToFoster, unassignAnimal } from "../../lib/assignmentUtils";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import type { AnimalStatus, FosterVisibility } from "../../types";
 import {
@@ -168,6 +167,7 @@ export default function AnimalDetail() {
 	const [selectedFosterName, setSelectedFosterName] = useState<string | null>(
 		null
 	);
+	const [review, setReview] = useState<Animal | null>(null);
 	const [assignmentError, setAssignmentError] = useState<string | null>(null);
 
 	// Foster request state
@@ -413,23 +413,20 @@ export default function AnimalDetail() {
 		newStatus?: AnimalStatus,
 		newVisibility?: FosterVisibility
 	) => {
-		if (!selectedFosterId || !id) {
+		if (!selectedFosterId || !id || !review || review.id !== id || review.current_foster_id) {
 			return;
 		}
 
 		setAssignmentError(null);
 
 		try {
-			await assignAnimalToFoster(
-				id,
-				selectedFosterId,
-				profile.organization_id,
-				message,
-				includeTag,
-				notifyFoster,
-				newStatus ?? "in_foster",
-				newVisibility ?? "not_visible"
-			);
+			await changeAnimalPlacement({
+				review, organizationId: profile.organization_id, fosterId: selectedFosterId,
+				message, includeTag, notifyFoster,
+				status: newStatus ?? "in_foster",
+				visibility: newVisibility ?? "not_visible",
+			});
+			await queryClient.invalidateQueries({ queryKey: ["fosters-needed-all-animals"] });
 
 			// Invalidate queries to refresh data
 			await queryClient.invalidateQueries({
@@ -596,40 +593,23 @@ export default function AnimalDetail() {
 		includeTag: boolean,
 		notifyFoster: boolean
 	) => {
-		if (!id || !animal?.current_foster_id) return;
+		if (!id || !review?.current_foster_id || review.id !== id) return;
 
 		setUnassignmentError(null);
 
 		try {
-			// If animal is in a group, unassign the entire group
-			if (animal.group_id) {
-				await changeGroupPlacement({
-					groupId: animal.group_id,
-					organizationId: profile.organization_id,
-					expectedFoster: animal.current_foster_id,
-					fosterId: null,
-					status: newStatus,
-					visibility: newVisibility,
-					message, includeTag, notifyFoster,
-				});
-			} else {
-				await unassignAnimal(
-					id,
-					profile.organization_id,
-					newStatus,
-					newVisibility,
-					message,
-					includeTag,
-					notifyFoster
-				);
-			}
+			await changeAnimalPlacement({
+				review, organizationId: profile.organization_id, fosterId: null,
+				message, includeTag, notifyFoster,
+				status: newStatus, visibility: newVisibility,
+			});
 
 			// Invalidate queries
 			await queryClient.invalidateQueries({
 				queryKey: ["animals", user.id, profile.organization_id, id],
 			});
 			await queryClient.invalidateQueries({
-				queryKey: ["foster", animal.current_foster_id],
+				queryKey: ["foster", review.current_foster_id],
 			});
 			await queryClient.invalidateQueries({
 				queryKey: ["fosters-needed-all-animals"],
@@ -646,16 +626,6 @@ export default function AnimalDetail() {
 			await queryClient.invalidateQueries({
 				queryKey: ["foster-requests"],
 			});
-			// If in a group, also invalidate group queries
-			if (animal.group_id) {
-				await queryClient.invalidateQueries({
-					queryKey: ["groups", user.id, profile.organization_id, animal.group_id],
-				});
-				await queryClient.invalidateQueries({
-					queryKey: ["group-animals", user.id, profile.organization_id],
-				});
-			}
-
 			// Close dialog
 			setIsUnassignmentDialogOpen(false);
 		} catch (error) {
@@ -799,6 +769,7 @@ export default function AnimalDetail() {
 														return;
 													}
 													setUnassignBlockedError(null);
+													setReview(animal);
 													setIsUnassignmentDialogOpen(true);
 												}}
 												className={`px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm font-medium transition-colors ${
@@ -830,6 +801,7 @@ export default function AnimalDetail() {
 													setIsGroupAssignmentDialogOpen(true);
 													return;
 												}
+												setReview(animal);
 												setIsFosterSelectorOpen(true);
 												setAssignmentError(null);
 											}}
@@ -1169,6 +1141,7 @@ export default function AnimalDetail() {
 						setAssignmentError(null);
 					}}
 					onConfirm={handleAssignmentConfirm}
+					error={assignmentError}
 					fosterName={selectedFosterName}
 					animalOrGroupName={animal.name || "Unnamed Animal"}
 					isGroup={false}
@@ -1299,6 +1272,7 @@ export default function AnimalDetail() {
 						setUnassignBlockedError(null);
 					}}
 					onConfirm={handleUnassign}
+					error={unassignmentError}
 					fosterName={fosterName}
 					animalOrGroupName={animal.name || "Unnamed Animal"}
 					isGroup={false}
@@ -1307,7 +1281,7 @@ export default function AnimalDetail() {
 			)}
 
 			{/* Unassignment Error Display */}
-			{unassignmentError && (
+			{unassignmentError && !isUnassignmentDialogOpen && (
 				<div className="fixed bottom-4 right-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded z-50">
 					<p className="text-sm">{unassignmentError}</p>
 					<button

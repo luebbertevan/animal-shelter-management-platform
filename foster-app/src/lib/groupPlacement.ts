@@ -1,7 +1,7 @@
 import type { Animal, AnimalGroup, AnimalStatus, FosterVisibility } from "../types";
 import { fetchAnimalsByIds } from "./animalQueries";
 import { fetchGroupById } from "./groupQueries";
-import { isNetworkError } from "./errorUtils";
+import { placementError } from "./placementError";
 import { supabase } from "./supabase";
 
 export interface PlacementReview {
@@ -52,13 +52,5 @@ export async function changeGroupPlacement(options: GroupPlacement) {
 		p_message: options.message.trim(),
 		p_include_tag: options.includeTag,
 	});
-	if (!error) return;
-	if (error.code === "P0001") throw new Error(error.message);
-	if (isNetworkError(error) || !error.code) {
-		throw new Error("Could not confirm placement. Refresh the group and check chat before retrying.");
-	}
-	if (error.code === "PGRST202") {
-		throw new Error("This database does not have the group placement update yet.");
-	}
-	throw new Error("Placement was not saved. Check group membership and notification settings.");
+	if (error) throw placementError(error);
 }
