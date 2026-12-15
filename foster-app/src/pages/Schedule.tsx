@@ -184,6 +184,7 @@ export default function Schedule() {
 		mutationFn: (run: () => Promise<void>) => run(),
 		onSuccess: () => {
 			setEditor(null);
+			setHistory(false);
 			setCancelId(undefined);
 		},
 		onSettled: () =>
@@ -196,8 +197,8 @@ export default function Schedule() {
 		if (value) window.scrollTo(0, 0);
 	};
 	const now = agenda.dataUpdatedAt;
-	const rows = (agenda.data ?? []).filter(
-		(row) => Date.parse(row.starts_at) < now === history
+	const rows = (agenda.data ?? []).filter((row) =>
+		history ? Date.parse(row.starts_at) < now : Date.parse(row.starts_at) >= now
 	);
 	if (history) rows.reverse();
 

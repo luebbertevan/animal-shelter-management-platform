@@ -61,13 +61,17 @@ async function check(browser, role) {
 		if (target === "appointments") json = rows;
 		if (target === "schedule_appointment") {
 			const data = req.postDataJSON();
-			assert.equal(data.p_starts_at, "2099-01-20T15:30:00.000Z");
+			assert.equal(
+				data.p_starts_at,
+				data.p_id ? "2099-01-21T15:30:00.000Z" : "2099-01-20T15:30:00.000Z"
+			);
+			assert.equal(data.p_revision, rows[0]?.revision ?? null);
 			assert.equal(data.p_animal_id, animal.id);
 			assert.equal(data.p_foster_id, foster.id);
 			rows = [
 				{
 					id: "demo",
-					revision: 1,
+					revision: (data.p_revision ?? 0) + 1,
 					status: "scheduled",
 					kind: data.p_kind,
 					animal_id: data.p_animal_id,
@@ -107,8 +111,8 @@ async function check(browser, role) {
 	await page.goto("https://app.invalid/schedule");
 	if (role === "coordinator") {
 		await button("New appointment").click();
-		await page.getByLabel("Foster", { exact: true }).selectOption("foster");
-		await page.getByLabel("Animal", { exact: true }).selectOption("kitten");
+		await page.getByRole("combobox", { name: "Foster" }).selectOption("foster");
+		await page.getByRole("combobox", { name: "Animal" }).selectOption("kitten");
 		await page.getByLabel("Date and time (Mountain)").fill("2099-01-20T08:30");
 		await page.getByLabel("Location", { exact: true }).fill("Clinic");
 		await widths();
@@ -117,6 +121,11 @@ async function check(browser, role) {
 	await page.getByText("Surgery · Bean").waitFor();
 	await widths();
 	if (role === "coordinator") {
+		await button("Reschedule").click();
+		await page.getByLabel("Date and time (Mountain)").fill("2099-01-21T08:30");
+		await page.getByLabel("Location", { exact: true }).fill("Second clinic");
+		await button("Save appointment").click();
+		await page.getByText("Second clinic", { exact: true }).waitFor();
 		await button("Cancel appointment").click();
 		await button("Confirm cancellation").click();
 		await page.getByText("Cancelled", { exact: true }).waitFor();
@@ -132,7 +141,7 @@ async function check(browser, role) {
 }
 
 (async () => {
-	const browser = await chromium.launch();
+	const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL });
 	try {
 		await check(browser, "coordinator");
 		await check(browser, "foster");
