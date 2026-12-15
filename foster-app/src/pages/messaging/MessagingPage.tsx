@@ -64,7 +64,7 @@ function useIsMobile() {
 }
 
 export default function MessagingPage() {
-	const { profile } = useProtectedAuth();
+	const { user, profile } = useProtectedAuth();
 	const [searchParams, setSearchParams] = useSearchParams();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -187,9 +187,9 @@ export default function MessagingPage() {
 						// Conversation loaded - show chat
 						<>
 							{/* Header */}
-							<div className="bg-white border-b border-gray-200 p-4 shadow-sm flex-shrink-0">
+							<div className="bg-white border-b border-gray-200 px-4 py-2 sm:py-4 shadow-sm flex-shrink-0">
 								{headerText && (
-									<h1 className="text-xl font-semibold text-gray-800">
+									<h1 className="min-w-0 truncate text-lg sm:text-xl font-semibold text-gray-800">
 										{selectedConversation.type === "foster_chat" &&
 										selectedConversation.foster_profile_id ? (
 											<Link
@@ -211,6 +211,7 @@ export default function MessagingPage() {
 								className="flex-1 overflow-y-auto min-h-0"
 							>
 								<MessageList
+									key={`${user.id}:${selectedConversation.id}`}
 									conversationId={selectedConversation.id}
 									scrollableContainerRef={scrollableContainerRef}
 								/>
@@ -219,6 +220,7 @@ export default function MessagingPage() {
 							{/* Message Input */}
 							<div className="flex-shrink-0">
 								<MessageInput
+									key={`${user.id}:${selectedConversationId}`}
 									conversationId={selectedConversationId}
 									onMessageSent={handleMessageSent}
 								/>
