@@ -11,13 +11,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Exercise appointment and placement workflows in disposable Postgres
+      - name: Exercise onboarding, appointments and placement in disposable Postgres
         run: |
           sudo systemctl start postgresql
           sudo -u postgres createdb foster_test
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/appointments.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/group_placement.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/request_placement.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/onboarding.sql
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.0
@@ -31,10 +32,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Verify mobile and desktop scheduling with synthetic API responses
+      - name: Verify pilot workflows with synthetic API responses
         working-directory: foster-app
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" playwright@1.62.1
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node e2e/schedule.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/onboarding.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/group-placement.cjs e2e/animal-placement.cjs
           CHROMIUM_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test tests/mobile-chat.test.mjs

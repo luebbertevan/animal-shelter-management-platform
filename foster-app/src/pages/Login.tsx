@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { getErrorMessage, checkOfflineAndThrow } from "../lib/errorUtils";
 import FormContainer from "../components/ui/FormContainer";
@@ -13,6 +13,7 @@ export default function Login() {
 	const [password, setPassword] = useState("");
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const { state } = useLocation();
 	const navigate = useNavigate();
 
 	const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
@@ -74,10 +75,16 @@ export default function Login() {
 				</div>
 			}
 		>
+			{state?.localLogout && (
+				<p role="status" className="mb-4 text-sm">
+					Signed out on this browser. We could not reach the server to revoke the session.
+				</p>
+			)}
 			<form onSubmit={handleLogin} className="space-y-4">
 				<Input
 					label="Email"
 					type="email"
+					autoComplete="username"
 					value={email}
 					onChange={(e) => setEmail(e.target.value)}
 					required
@@ -88,6 +95,7 @@ export default function Login() {
 				<Input
 					label="Password"
 					type="password"
+					autoComplete="current-password"
 					value={password}
 					onChange={(e) => setPassword(e.target.value)}
 					required

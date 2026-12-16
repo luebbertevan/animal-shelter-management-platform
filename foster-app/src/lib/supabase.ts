@@ -9,10 +9,8 @@ if (!supabaseUrl || !supabaseAnonKey) {
 	);
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
-
-// // Temporarily expose for testing RLS policies (remove after testing)
-// if (typeof window !== "undefined") {
-// 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-// 	(window as any).supabase = supabase;
-// }
+// Keep the SDK default key so existing sessions survive the update.
+export const authStorageKey = `sb-${new URL(supabaseUrl).hostname.split(".")[0]}-auth-token`;
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+	auth: { storageKey: authStorageKey },
+});

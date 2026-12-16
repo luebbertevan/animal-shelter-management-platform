@@ -7,14 +7,13 @@ import FormContainer from "../components/ui/FormContainer";
 import Input from "../components/ui/Input";
 import Button from "../components/ui/Button";
 import ErrorMessage from "../components/ui/ErrorMessage";
-import Toggle from "../components/ui/Toggle";
 
 export default function SignUp() {
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [passwordConfirm, setPasswordConfirm] = useState("");
-	const [isCoordinator, setIsCoordinator] = useState(false);
+	const [checkEmail, setCheckEmail] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const navigate = useNavigate();
@@ -24,7 +23,12 @@ export default function SignUp() {
 		setLoading(true);
 		setError(null);
 
-		// Client-side validation
+		if (!name.trim()) {
+			setError("Enter your name.");
+			setLoading(false);
+			return;
+		}
+
 		if (password.length < 6) {
 			setError("Password must be at least 6 characters long.");
 			setLoading(false);
@@ -46,25 +50,19 @@ export default function SignUp() {
 				password: password,
 				options: {
 					data: {
-						full_name: name.trim() || null,
-						role: isCoordinator ? "coordinator" : "foster",
+						full_name: name.trim(),
 					},
 				},
 			});
 
 			if (signUpError) {
-				setError(
-					getErrorMessage(
-						signUpError,
-						"Sign up failed. Please try again."
-					)
-				);
+				setError("Could not sign up. Check your approved email or ask your coordinator for help.");
 			} else if (data.session) {
-				// Session is available immediately in the response - user is automatically logged in
 				navigate("/dashboard", { replace: true });
 			} else {
-				// No session (shouldn't happen with email confirmation disabled, but handle gracefully)
-				navigate("/login", { replace: true });
+				setPassword("");
+				setPasswordConfirm("");
+				setCheckEmail(true);
 			}
 		} catch (err) {
 			setError(
@@ -78,10 +76,22 @@ export default function SignUp() {
 		}
 	};
 
+	if (checkEmail) {
+		return (
+			<FormContainer title="Check your email">
+				<p role="status" className="mb-4 text-sm">
+					Follow the confirmation link in your email, then log in.
+					If it does not arrive, check your spam folder or ask your coordinator for help.
+				</p>
+				<Link to="/login" className="text-pink-700 underline">Log in</Link>
+			</FormContainer>
+		);
+	}
+
 	return (
 		<FormContainer
 			title="Sign Up"
-			subtitle="Create a new account"
+			subtitle="Use the email your coordinator approved for fostering."
 			footer={
 				<div className="text-center">
 					<p className="text-sm text-gray-600">
@@ -112,6 +122,7 @@ export default function SignUp() {
 				<Input
 					label="Email"
 					type="email"
+					autoComplete="email"
 					value={email}
 					onChange={(e) => setEmail(e.target.value)}
 					required
@@ -122,6 +133,7 @@ export default function SignUp() {
 				<Input
 					label="Password"
 					type="password"
+					autoComplete="new-password"
 					value={password}
 					onChange={(e) => setPassword(e.target.value)}
 					required
@@ -133,18 +145,12 @@ export default function SignUp() {
 				<Input
 					label="Confirm Password"
 					type="password"
+					autoComplete="new-password"
 					value={passwordConfirm}
 					onChange={(e) => setPasswordConfirm(e.target.value)}
 					required
 					disabled={loading}
 					placeholder="Confirm your password"
-				/>
-
-				<Toggle
-					label="Coordinator"
-					checked={isCoordinator}
-					onChange={setIsCoordinator}
-					disabled={loading}
 				/>
 
 				{error && <ErrorMessage>{error}</ErrorMessage>}

@@ -1,6 +1,6 @@
-import { useNavigate } from "react-router-dom";
+import LogoutButton from "../components/LogoutButton";
 import { useMemo } from "react";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../lib/supabase";
 import { useProtectedAuth } from "../hooks/useProtectedAuth";
 import FosterUsPreview from "../components/dashboard/FosterUsPreview";
@@ -30,8 +30,6 @@ import type {
 } from "../types";
 
 export default function Dashboard() {
-	const navigate = useNavigate();
-	const queryClient = useQueryClient();
 	const { user, profile, isCoordinator, isFoster } = useProtectedAuth();
 
 	// Fetch assigned animals for Currently Fostering section
@@ -284,20 +282,6 @@ export default function Dashboard() {
 	// After loading completes, if there are no items, the section will not appear
 	const showFosteringSection = isLoadingFostering || hasAssignedItems;
 
-	const handleLogout = async () => {
-		const { error } = await supabase.auth.signOut();
-
-		if (error) {
-			console.error("Error signing out:", error);
-		}
-
-		// Clear React Query cache to prevent showing previous user's data
-		queryClient.clear();
-
-		// Always redirect - local session is cleared regardless of network errors
-		navigate("/login", { replace: true });
-	};
-
 	return (
 		<div className="min-h-screen bg-gray-50">
 			{profile.organization_name && (
@@ -526,12 +510,7 @@ export default function Dashboard() {
 				<div className="mt-8 pb-4 text-center">
 					<p className="text-sm text-gray-600">
 						Signed in as {user.email}{" "}
-						<button
-							onClick={handleLogout}
-							className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
-						>
-							Log out
-						</button>
+						<LogoutButton />
 					</p>
 				</div>
 			</div>
