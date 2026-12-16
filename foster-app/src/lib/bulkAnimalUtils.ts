@@ -42,12 +42,8 @@ export function getBulkCreateGroupDefaults(
  * (falls back to per-row values, then to defaults).
  * For "standalone" mode: each row carries its own status/visibility.
  */
-export async function bulkCreateAnimals(
-	rows: BulkAddAnimalRow[],
-	options: BulkCreateOptions,
-	signal?: AbortSignal
-) {
-	const inserts = rows.map((row) => ({
+export function bulkInserts(rows: BulkAddAnimalRow[], options: BulkCreateOptions) {
+	return rows.map((row) => ({
 		id: row.id,
 		name: row.name.trim() || null,
 		species: "cat" as const,
@@ -62,6 +58,13 @@ export async function bulkCreateAnimals(
 		created_by: options.createdBy,
 	}));
 
-	await saveIntake(inserts, signal);
+}
+
+export async function bulkCreateAnimals(
+	rows: BulkAddAnimalRow[],
+	options: BulkCreateOptions,
+	signal?: AbortSignal
+) {
+	await saveIntake(bulkInserts(rows, options), signal);
 	return rows.map(row => row.id);
 }

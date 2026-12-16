@@ -1,6 +1,5 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import type { Animal } from "../types";
-import { findGroupContainingAnimal } from "../lib/groupQueries";
 
 export interface DuplicateGroupModalState {
 	isOpen: boolean;
@@ -26,15 +25,14 @@ export function useGroupFormDuplicateCheck({
 	selectedAnimalIds,
 	toggleAnimalSelection,
 	animals,
-	organizationId,
 	excludeGroupId,
 }: {
 	selectedAnimalIds: string[];
 	toggleAnimalSelection: (animalId: string) => void;
 	animals: Animal[];
-	organizationId: string;
 	excludeGroupId?: string;
 }) {
+	const selections = useRef(new Map<string, string>());
 	const [duplicateModal, setDuplicateModal] =
 		useState<DuplicateGroupModalState>(INITIAL_DUPLICATE_MODAL);
 
@@ -43,45 +41,27 @@ export function useGroupFormDuplicateCheck({
 	}, []);
 
 	const handleAnimalSelection = useCallback(
-		async (animalId: string) => {
+		(animalId: string) => {
 			if (selectedAnimalIds.includes(animalId)) {
+				selections.current.delete(animalId);
 				toggleAnimalSelection(animalId);
 				return;
 			}
-			try {
-				const existingGroup = await findGroupContainingAnimal(
-					animalId,
-					organizationId,
-					excludeGroupId
-				);
-				if (existingGroup) {
-					const animal = animals.find((a) => a.id === animalId);
-					const animalName = animal?.name || "This animal";
-					setDuplicateModal({
-						isOpen: true,
-						animalId,
-						animalName,
-						existingGroupId: existingGroup.id,
-						existingGroupName: existingGroup.name,
-					});
-				} else {
-					toggleAnimalSelection(animalId);
-				}
-			} catch (err) {
-				console.error(
-					"Error checking for duplicate group assignment:",
-					err
-				);
+			const animal = animals.find(row => row.id === animalId);
+			if (!animal) return;
+			selections.current.set(animalId, animal.updated_at);
+			if (animal.group_id && animal.group_id !== excludeGroupId) {
+				setDuplicateModal({
+					isOpen: true, animalId, animalName: animal.name || "This animal",
+					existingGroupId: animal.group_id,
+					existingGroupName: ("group_name" in animal && typeof animal.group_name === "string")
+						? animal.group_name : "another group",
+				});
+			} else {
 				toggleAnimalSelection(animalId);
 			}
 		},
-		[
-			selectedAnimalIds,
-			toggleAnimalSelection,
-			animals,
-			organizationId,
-			excludeGroupId,
-		]
+		[selectedAnimalIds, toggleAnimalSelection, animals, excludeGroupId]
 	);
 
 	const handleMoveToNew = useCallback(() => {
@@ -94,6 +74,7 @@ export function useGroupFormDuplicateCheck({
 	}, [closeDuplicateModal]);
 
 	return {
+		selections,
 		duplicateModal,
 		handleAnimalSelection,
 		handleMoveToNew,

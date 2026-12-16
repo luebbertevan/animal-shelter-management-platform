@@ -586,6 +586,17 @@ export default function GroupForm({
 									return (
 										<div
 											key={animal.id}
+											role="checkbox"
+											aria-checked={isSelected}
+											aria-label={animal.name || "Unnamed animal"}
+											aria-disabled={loading}
+											tabIndex={loading ? -1 : 0}
+											onKeyDown={event => {
+												if (event.key === " " || event.key === "Enter") {
+													event.preventDefault();
+													if (!loading && !event.repeat) toggleAnimalSelection(animal.id);
+												}
+											}}
 											onClick={(e) => {
 												e.preventDefault();
 												e.stopPropagation();
@@ -606,6 +617,7 @@ export default function GroupForm({
 											}`}
 										>
 											<div
+												inert
 												style={{
 													pointerEvents: "none",
 												}}
@@ -667,7 +679,7 @@ export default function GroupForm({
 				</ErrorMessage>
 			)}
 
-			{submitError && <ErrorMessage>{submitError}</ErrorMessage>}
+			{submitError && <div role="alert"><ErrorMessage>{submitError}</ErrorMessage></div>}
 
 			{successMessage && (
 				<div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-md text-sm">
