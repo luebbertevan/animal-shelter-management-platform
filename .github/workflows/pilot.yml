@@ -26,7 +26,7 @@ jobs:
         working-directory: foster-app
         run: |
           bun install --frozen-lockfile
-          bun test ./tests/appointmentTime.test.ts
+          bun test ./tests/appointmentTime.test.ts ./tests/intakeRows.test.ts
           bun run lint
           VITE_SUPABASE_URL=https://pilot.invalid VITE_SUPABASE_ANON_KEY=fixture bun run build
       - uses: actions/setup-node@v6
@@ -38,5 +38,6 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/browser" playwright@1.62.1
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node e2e/schedule.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/onboarding.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/intake.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/group-placement.cjs e2e/animal-placement.cjs
           CHROMIUM_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test tests/mobile-chat.test.mjs

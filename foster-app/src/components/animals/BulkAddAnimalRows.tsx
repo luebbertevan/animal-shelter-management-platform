@@ -135,13 +135,14 @@ export default function BulkAddAnimalRows({
 						type="button"
 						onClick={() => onSetRowCount(rows.length - 1)}
 						disabled={disabled || rows.length === 0}
-						className="px-2 py-1 text-gray-500 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-l-md transition-colors"
+						className="min-w-11 min-h-11 px-2 py-1 text-gray-500 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-l-md transition-colors"
 						aria-label="Decrease count"
 					>
 						<MinusIcon className="h-4 w-4" />
 					</button>
 					<input
 						type="text"
+						aria-label="Number of animals"
 						inputMode="numeric"
 						pattern="[0-9]*"
 						value={displayValue}
@@ -168,7 +169,7 @@ export default function BulkAddAnimalRows({
 						type="button"
 						onClick={() => onSetRowCount(rows.length + 1)}
 						disabled={disabled || !canAddMore}
-						className="px-2 py-1 text-gray-500 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-r-md transition-colors"
+						className="min-w-11 min-h-11 px-2 py-1 text-gray-500 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-r-md transition-colors"
 						aria-label="Increase count"
 					>
 						<PlusIcon className="h-4 w-4" />
@@ -193,7 +194,7 @@ export default function BulkAddAnimalRows({
 							<span className="w-8" />
 						</div>
 					) : (
-						<div className="hidden sm:grid sm:grid-cols-[1fr_1fr_1fr_1fr_1fr_auto] sm:gap-2 sm:mb-2 sm:px-1">
+						<div className="hidden sm:grid sm:grid-cols-[repeat(5,minmax(0,1fr))_auto] sm:gap-2 sm:mb-2 sm:px-1">
 							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
 								Name
 							</span>
@@ -213,14 +214,15 @@ export default function BulkAddAnimalRows({
 						</div>
 					)}
 
-					{rows.map((row) => (
+					{rows.map((row, index) => (
 						<div key={row.id}>
 							{/* Mobile card layout */}
 							<div className="sm:hidden bg-gray-50 rounded-lg p-3 border border-gray-200">
 								<div className="flex items-start justify-between mb-2">
-									<div className="flex-1 space-y-2">
+									<div className="min-w-0 flex-1 space-y-2">
 										<input
 											type="text"
+											aria-label={`Name for animal ${index + 1}`}
 											value={row.name}
 											onChange={(e) =>
 												onUpdateRow(
@@ -231,10 +233,11 @@ export default function BulkAddAnimalRows({
 											}
 											placeholder="Name (optional)"
 											disabled={disabled}
-											className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
+											className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
 										/>
 										<div className="grid grid-cols-2 gap-2">
 											<select
+												aria-label={`Sex for animal ${index + 1}`}
 												value={row.sex}
 												onChange={(e) =>
 													onUpdateRow(
@@ -244,7 +247,7 @@ export default function BulkAddAnimalRows({
 													)
 												}
 												disabled={disabled}
-												className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+												className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 											>
 												{SEX_OPTIONS.map((opt) => (
 													<option
@@ -256,6 +259,7 @@ export default function BulkAddAnimalRows({
 												))}
 											</select>
 											<select
+												aria-label={`Life stage for animal ${index + 1}`}
 												value={row.lifeStage}
 												onChange={(e) =>
 													onUpdateRow(
@@ -265,7 +269,7 @@ export default function BulkAddAnimalRows({
 													)
 												}
 												disabled={disabled}
-												className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+												className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 											>
 												{LIFE_STAGE_OPTIONS.map(
 													(opt) => (
@@ -282,6 +286,7 @@ export default function BulkAddAnimalRows({
 										{showPerRowStatusVisibility && (
 											<div className="grid grid-cols-2 gap-2">
 												<select
+													aria-label={`Status for animal ${index + 1}`}
 													value={row.status}
 													onChange={(e) =>
 														handleStatusChange(
@@ -290,7 +295,7 @@ export default function BulkAddAnimalRows({
 														)
 													}
 													disabled={disabled}
-													className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+													className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 												>
 													{STATUS_OPTIONS.map(
 														(opt) => (
@@ -306,6 +311,7 @@ export default function BulkAddAnimalRows({
 													)}
 												</select>
 												<select
+													aria-label={`Visibility for animal ${index + 1}`}
 													value={
 														row.fosterVisibility
 													}
@@ -316,7 +322,7 @@ export default function BulkAddAnimalRows({
 														)
 													}
 													disabled={disabled}
-													className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+													className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 												>
 													{VISIBILITY_OPTIONS.map(
 														(opt) => (
@@ -339,7 +345,7 @@ export default function BulkAddAnimalRows({
 										onClick={() => onRemoveRow(row.id)}
 										disabled={disabled}
 										className="ml-2 p-1 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
-										aria-label="Remove animal"
+										aria-label={`Remove animal ${index + 1}`}
 									>
 										<XMarkIcon className="h-5 w-5" />
 									</button>
@@ -351,6 +357,7 @@ export default function BulkAddAnimalRows({
 								<div className="hidden sm:grid sm:grid-cols-[1fr_1fr_1fr_auto] sm:gap-2 sm:items-center">
 									<input
 										type="text"
+										aria-label={`Name for animal ${index + 1}`}
 										value={row.name}
 										onChange={(e) =>
 											onUpdateRow(
@@ -361,9 +368,10 @@ export default function BulkAddAnimalRows({
 										}
 										placeholder="Name (optional)"
 										disabled={disabled}
-										className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
+										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
 									/>
 									<select
+										aria-label={`Sex for animal ${index + 1}`}
 										value={row.sex}
 										onChange={(e) =>
 											onUpdateRow(
@@ -373,7 +381,7 @@ export default function BulkAddAnimalRows({
 											)
 										}
 										disabled={disabled}
-										className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 									>
 										{SEX_OPTIONS.map((opt) => (
 											<option
@@ -385,6 +393,7 @@ export default function BulkAddAnimalRows({
 										))}
 									</select>
 									<select
+										aria-label={`Life stage for animal ${index + 1}`}
 										value={row.lifeStage}
 										onChange={(e) =>
 											onUpdateRow(
@@ -394,7 +403,7 @@ export default function BulkAddAnimalRows({
 											)
 										}
 										disabled={disabled}
-										className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 									>
 										{LIFE_STAGE_OPTIONS.map((opt) => (
 											<option
@@ -410,15 +419,16 @@ export default function BulkAddAnimalRows({
 										onClick={() => onRemoveRow(row.id)}
 										disabled={disabled}
 										className="p-1.5 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
-										aria-label="Remove animal"
+										aria-label={`Remove animal ${index + 1}`}
 									>
 										<XMarkIcon className="h-4 w-4" />
 									</button>
 								</div>
 							) : (
-								<div className="hidden sm:grid sm:grid-cols-[1fr_1fr_1fr_1fr_1fr_auto] sm:gap-2 sm:items-center">
+								<div className="hidden sm:grid sm:grid-cols-[repeat(5,minmax(0,1fr))_auto] sm:gap-2 sm:items-center">
 									<input
 										type="text"
+										aria-label={`Name for animal ${index + 1}`}
 										value={row.name}
 										onChange={(e) =>
 											onUpdateRow(
@@ -429,9 +439,10 @@ export default function BulkAddAnimalRows({
 										}
 										placeholder="Name (optional)"
 										disabled={disabled}
-										className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
+										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
 									/>
 									<select
+										aria-label={`Sex for animal ${index + 1}`}
 										value={row.sex}
 										onChange={(e) =>
 											onUpdateRow(
@@ -441,7 +452,7 @@ export default function BulkAddAnimalRows({
 											)
 										}
 										disabled={disabled}
-										className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 									>
 										{SEX_OPTIONS.map((opt) => (
 											<option
@@ -453,6 +464,7 @@ export default function BulkAddAnimalRows({
 										))}
 									</select>
 									<select
+										aria-label={`Life stage for animal ${index + 1}`}
 										value={row.lifeStage}
 										onChange={(e) =>
 											onUpdateRow(
@@ -462,7 +474,7 @@ export default function BulkAddAnimalRows({
 											)
 										}
 										disabled={disabled}
-										className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 									>
 										{LIFE_STAGE_OPTIONS.map((opt) => (
 											<option
@@ -474,6 +486,7 @@ export default function BulkAddAnimalRows({
 										))}
 									</select>
 									<select
+										aria-label={`Status for animal ${index + 1}`}
 										value={row.status}
 										onChange={(e) =>
 											handleStatusChange(
@@ -482,7 +495,7 @@ export default function BulkAddAnimalRows({
 											)
 										}
 										disabled={disabled}
-										className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 									>
 										{STATUS_OPTIONS.map((opt) => (
 											<option
@@ -494,6 +507,7 @@ export default function BulkAddAnimalRows({
 										))}
 									</select>
 									<select
+										aria-label={`Visibility for animal ${index + 1}`}
 										value={row.fosterVisibility}
 										onChange={(e) =>
 											handleVisibilityChange(
@@ -502,7 +516,7 @@ export default function BulkAddAnimalRows({
 											)
 										}
 										disabled={disabled}
-										className="w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
+										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
 									>
 										{VISIBILITY_OPTIONS.map((opt) => (
 											<option
@@ -518,7 +532,7 @@ export default function BulkAddAnimalRows({
 										onClick={() => onRemoveRow(row.id)}
 										disabled={disabled}
 										className="p-1.5 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
-										aria-label="Remove animal"
+										aria-label={`Remove animal ${index + 1}`}
 									>
 										<XMarkIcon className="h-4 w-4" />
 									</button>

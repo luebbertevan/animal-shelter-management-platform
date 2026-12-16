@@ -1,3 +1,4 @@
+import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import { changeGroupPlacement } from "../../lib/groupPlacement";
 import { useState, useMemo } from "react";
 import type { FormEvent } from "react";
@@ -51,6 +52,7 @@ import { PAGE_SIZES } from "../../lib/paginationConfig";
 export default function EditGroup() {
 	const { id } = useParams<{ id: string }>();
 	const navigate = useNavigate();
+	const intakeSignal = useIntakeSignal();
 	const queryClient = useQueryClient();
 	const { user, profile, isCoordinator } = useProtectedAuth();
 
@@ -961,17 +963,11 @@ export default function EditGroup() {
 					stagedFosterVisibilityForAll,
 					messageState
 				);
-				const result = await bulkCreateAnimals(bulkAddRows, {
+				bulkCreatedIds = await bulkCreateAnimals(bulkAddRows, {
 					organizationId: profile.organization_id,
 					createdBy: user.id,
 					...defaults,
-				});
-				bulkCreatedIds = result.createdIds;
-				if (result.failedCount > 0) {
-					setSubmitError(
-						`${result.failedCount} animal(s) failed to create. ${bulkCreatedIds.length} created successfully.`
-					);
-				}
+				}, intakeSignal());
 			}
 
 			// Get the original animal_ids to compare

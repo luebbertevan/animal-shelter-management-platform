@@ -1,3 +1,4 @@
+import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import { changeGroupPlacement } from "../../lib/groupPlacement";
 import { useState, useMemo } from "react";
 import type { FormEvent } from "react";
@@ -38,6 +39,7 @@ import { PAGE_SIZES } from "../../lib/paginationConfig";
 
 export default function NewGroup() {
 	const navigate = useNavigate();
+	const intakeSignal = useIntakeSignal();
 	const queryClient = useQueryClient();
 	const { user, profile } = useProtectedAuth();
 
@@ -627,6 +629,23 @@ export default function NewGroup() {
 		try {
 			checkOfflineAndThrow();
 
+			// Confirm all new animals before changing existing memberships.
+			let bulkCreatedIds: string[] = [];
+			if (bulkAddRows.length > 0) {
+				const onlyBulkAdd = selectedAnimalIds.length === 0;
+				const defaults = getBulkCreateGroupDefaults(
+					onlyBulkAdd,
+					stagedStatusForAll,
+					stagedFosterVisibilityForAll,
+					messageState
+				);
+				bulkCreatedIds = await bulkCreateAnimals(bulkAddRows, {
+					organizationId: profile.organization_id,
+					createdBy: user.id,
+					...defaults,
+				}, intakeSignal());
+			}
+
 			// Check if any selected animals are in other groups and remove them
 			// This handles the "Move to new" scenario
 			if (selectedAnimalIds.length > 0) {
@@ -685,29 +704,6 @@ export default function NewGroup() {
 							}
 						}
 					}
-				}
-			}
-
-			// Create bulk-add animals if any
-			let bulkCreatedIds: string[] = [];
-			if (bulkAddRows.length > 0) {
-				const onlyBulkAdd = selectedAnimalIds.length === 0;
-				const defaults = getBulkCreateGroupDefaults(
-					onlyBulkAdd,
-					stagedStatusForAll,
-					stagedFosterVisibilityForAll,
-					messageState
-				);
-				const result = await bulkCreateAnimals(bulkAddRows, {
-					organizationId: profile.organization_id,
-					createdBy: user.id,
-					...defaults,
-				});
-				bulkCreatedIds = result.createdIds;
-				if (result.failedCount > 0) {
-					setSubmitError(
-						`${result.failedCount} animal(s) failed to create. ${bulkCreatedIds.length} created successfully.`
-					);
 				}
 			}
 
