@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 
 import type { PhotoMetadata } from "../../types";
 import { supabase } from "../../lib/supabase";
-import { uploadAnimalPhoto, deleteAnimalPhoto } from "../../lib/photoUtils";
+import { uploadAnimalPhoto, getStoragePathFromPublicUrl } from "../../lib/photoUtils";
 import { getErrorMessage, checkOfflineAndThrow } from "../../lib/errorUtils";
 
+import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import Button from "../ui/Button";
 import ErrorMessage from "../ui/ErrorMessage";
 import PhotoUpload from "./PhotoUpload";
@@ -13,7 +14,7 @@ import Textarea from "../ui/Textarea";
 import LoadingSpinner from "../ui/LoadingSpinner";
 
 interface FosterAdoptionEditorModalProps {
-	isOpen: boolean;
+	version: string;
 	onClose: () => void;
 
 	animalId: string;
@@ -28,7 +29,7 @@ interface FosterAdoptionEditorModalProps {
 }
 
 export default function FosterAdoptionEditorModal({
-	isOpen,
+	version,
 	onClose,
 	animalId,
 	organizationId,
@@ -38,226 +39,78 @@ export default function FosterAdoptionEditorModal({
 	onSaved,
 }: FosterAdoptionEditorModalProps) {
 	const [bioDraft, setBioDraft] = useState(initialBio ?? "");
-	const [displayPhotos, setDisplayPhotos] = useState<PhotoMetadata[]>(
-		initialPhotos ?? []
-	);
-	const [photosToDelete, setPhotosToDelete] = useState<string[]>([]);
-
+	// The parent mounts a new editor on each open. Background refreshes must
+	// never replace the reviewed photos or advance the expected version.
+	const [review] = useState(() => ({ version, photos: initialPhotos ?? [] }));
+	const [removed, setRemoved] = useState<string[]>([]);
 	const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
-	const [uploadingPhotos, setUploadingPhotos] = useState(false);
-	const [photoUploadError, setPhotoUploadError] = useState<string | null>(null);
-	const [deletionError, setDeletionError] = useState<string | null>(null);
 	const [submitError, setSubmitError] = useState<string | null>(null);
-
 	const [isSaving, setIsSaving] = useState(false);
-	const [resetSignal, setResetSignal] = useState(0);
-	const hasInitializedForAnimalRef = useRef<string | null>(null);
-
-	const existingPhotosForUi = useMemo(() => {
-		return displayPhotos.filter(
-			(photo) => !photosToDelete.includes(photo.url)
-		);
-	}, [displayPhotos, photosToDelete]);
-
-	// Reset modal state when opening / when a new animal is loaded.
-	useEffect(() => {
-		if (!isOpen) {
-			hasInitializedForAnimalRef.current = null;
-			return;
-		}
-
-		// Prevent parent refetches (which may change initialPhotos identity)
-		// from wiping the user's in-modal edits/errors.
-		if (hasInitializedForAnimalRef.current === animalId) return;
-		hasInitializedForAnimalRef.current = animalId;
-
-		setBioDraft(initialBio ?? "");
-		setDisplayPhotos(initialPhotos ?? []);
-		setPhotosToDelete([]);
-		setSelectedPhotos([]);
-		setUploadingPhotos(false);
-		setPhotoUploadError(null);
-		setDeletionError(null);
-		setSubmitError(null);
-		setIsSaving(false);
-		setResetSignal((n) => n + 1);
-	}, [isOpen, animalId, initialBio, initialPhotos]);
-
-	const handleRemoveExistingPhoto = (photoUrl: string) => {
-		setPhotosToDelete((prev) => {
-			if (prev.includes(photoUrl)) return prev;
-			return [...prev, photoUrl];
-		});
-	};
+	const uploads = useRef(new Map<File, string>());
+	const getSignal = useIntakeSignal();
 
 	const handleSubmit = async () => {
+		if (isSaving) return;
+		const signal = getSignal();
 		setSubmitError(null);
-		setPhotoUploadError(null);
-		setDeletionError(null);
 		setIsSaving(true);
-
 		try {
 			checkOfflineAndThrow();
-
-			// 1) Delete photos (storage first)
-			const deleteCandidates = photosToDelete;
-
-			const deleteSettled = await Promise.allSettled(
-				deleteCandidates.map(async (photoUrl) => {
-					await deleteAnimalPhoto(photoUrl, organizationId);
-					return photoUrl;
-				})
-			);
-
-			const failedDeleteUrls: string[] = [];
-			let hadPermissionFailure = false;
-
-			deleteSettled.forEach((result, index) => {
-				const photoUrl = deleteCandidates[index];
-				if (result.status === "fulfilled") {
-					// Successful deletions are removed from the final in-modal photo list below.
-				} else {
-					failedDeleteUrls.push(photoUrl);
-					const msg =
-						result.reason instanceof Error
-							? result.reason.message
-							: String(result.reason);
-					if (msg.toLowerCase().includes("permission denied")) {
-						hadPermissionFailure = true;
+			if (!review.version) throw new Error("Reopen this animal to check the latest placement.");
+			const added: string[] = [];
+			for (const file of selectedPhotos) {
+				let path = uploads.current.get(file);
+				if (!path) {
+					try {
+						const url = await uploadAnimalPhoto(file, organizationId, animalId);
+						path = getStoragePathFromPublicUrl(url) ?? undefined;
+						if (!path) throw new Error();
+						uploads.current.set(file, path);
+					} catch {
+						setSubmitError("Photo upload failed. Nothing was saved to the profile. Retry or remove the file.");
+						return;
 					}
 				}
+				signal?.throwIfAborted();
+				added.push(path);
+			}
+			const { data, error } = await supabase.rpc("save_foster_materials", {
+				p_id: animalId, p_org: organizationId, p_version: review.version,
+				p_bio: bioDraft.trim() || null, p_remove: removed, p_add: added,
 			});
-
-			if (failedDeleteUrls.length > 0) {
-				if (hadPermissionFailure) {
-					setDeletionError("You can only delete your own photos.");
-				} else {
-					setDeletionError(
-						`Some photos could not be deleted (${failedDeleteUrls.length} failed).`
-					);
-				}
+			if (signal?.aborted) return;
+			if (error?.code === "P0001") throw new Error(error.message);
+			if (error || data !== animalId) {
+				throw new Error("Could not confirm the save. Check the animal’s profile before retrying.");
 			}
-
-			// Apply deletions to the in-modal photo list:
-			// - successful deletions removed
-			// - failed deletions remain
-			const photosAfterDeletions = displayPhotos.filter(
-				(photo) =>
-					!deleteCandidates.includes(photo.url) ||
-					failedDeleteUrls.includes(photo.url)
-			);
-
-			// 2) Upload new photos
-			setUploadingPhotos(true);
-			const uploadResults = await Promise.allSettled(
-				selectedPhotos.map(async (file) => {
-					const url = await uploadAnimalPhoto(
-						file,
-						organizationId,
-						animalId
-					);
-					return url;
-				})
-			);
-
-			const successfulUploads: Array<{
-				url: string;
-				uploaded_at: string;
-				uploaded_by: string;
-			}> = [];
-			let failedUploads = 0;
-
-			uploadResults.forEach((result) => {
-				if (result.status === "fulfilled") {
-					successfulUploads.push({
-						url: result.value,
-						uploaded_at: new Date().toISOString(),
-						uploaded_by: fosterProfileId,
-					});
-				} else {
-					failedUploads += 1;
-				}
-			});
-
-			setUploadingPhotos(false);
-
-			if (failedUploads > 0) {
-				setPhotoUploadError(
-					`Saved adoption bio, but ${failedUploads} photo${
-						failedUploads !== 1 ? "s" : ""
-					} failed to upload.`
-				);
-			}
-
-			const finalPhotos: PhotoMetadata[] = [
-				...photosAfterDeletions,
-				...successfulUploads,
-			];
-
-			// 3) Update bio + photos with backend enforcement (RPC)
-			const finalBio =
-				bioDraft.trim().length > 0 ? bioDraft.trim() : null;
-
-			const { error: rpcError } = await supabase.rpc(
-				"update_animal_adoption_materials",
-				{
-					p_animal_id: animalId,
-					p_bio: finalBio,
-					p_photos: finalPhotos,
-				}
-			);
-
-			if (rpcError) {
-				throw new Error(getErrorMessage(rpcError, "Failed to save."));
-			}
-
-			// Update in-modal state to keep UI consistent, then ask parent to refetch.
-			setDisplayPhotos(finalPhotos);
-			setPhotosToDelete([]);
-			setResetSignal((n) => n + 1);
-
 			onSaved();
-
-			const hasAnyPhotoIssues =
-				failedUploads > 0 || failedDeleteUrls.length > 0;
-
-			if (!hasAnyPhotoIssues) {
-				onClose();
-			}
+			onClose();
 		} catch (err) {
-			setSubmitError(
-				getErrorMessage(
-					err,
-					"Failed to update adoption photos and bio. Please try again."
-				)
-			);
+			setSubmitError(getErrorMessage(err, "Could not update adoption details."));
 		} finally {
-			setUploadingPhotos(false);
 			setIsSaving(false);
 		}
 	};
-
-	if (!isOpen) return null;
 
 	return (
 		<div className="fixed inset-0 z-50 overflow-y-auto">
 			{/* Backdrop */}
 			<div
 				className="fixed inset-0 bg-black/50 transition-opacity"
-				onClick={onClose}
+				onClick={isSaving ? undefined : onClose}
 				aria-hidden="true"
 			/>
 
 			{/* Dialog */}
 			<div className="flex min-h-full items-center justify-center p-4">
-				<div className="relative w-full max-w-md transform rounded-lg bg-white shadow-xl transition-all">
+				<div role="dialog" aria-label="Adoption details" className="relative w-full max-w-md transform rounded-lg bg-white shadow-xl transition-all">
 					{/* Header */}
 					<div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
 						<h3 className="text-lg font-semibold text-gray-900">
 							Update Adoption Photos & Bio
 						</h3>
 						<button
-							type="button"
+							type="button" aria-label="Close"
 							onClick={onClose}
 							disabled={isSaving}
 							className="rounded-md p-1 text-gray-400 hover:text-gray-500 focus:outline-none focus:ring-2 focus:ring-pink-500"
@@ -269,20 +122,18 @@ export default function FosterAdoptionEditorModal({
 					{/* Content */}
 					<div className="px-4 py-4 space-y-4">
 						{submitError && <ErrorMessage>{submitError}</ErrorMessage>}
-						{deletionError && <ErrorMessage>{deletionError}</ErrorMessage>}
+						<p className="text-sm">You can remove your own photos from this profile. Existing files are kept.</p>
 
 						<PhotoUpload
 							maxPhotos={10}
 							onPhotosChange={setSelectedPhotos}
-							existingPhotos={existingPhotosForUi}
-							onRemovePhoto={handleRemoveExistingPhoto}
+							existingPhotos={review.photos.filter(photo => !removed.includes(photo.url))}
+							onRemovePhoto={url => setRemoved(previous => [...previous, url])}
 							canRemoveExistingPhoto={(photo) =>
 								(photo.uploaded_by ?? null) === fosterProfileId
 							}
 							viewOnlyHoverLabel="View-only"
-							disabled={isSaving || uploadingPhotos}
-							error={photoUploadError}
-							resetSignal={resetSignal}
+							disabled={isSaving}
 						/>
 
 						<Textarea
@@ -291,7 +142,7 @@ export default function FosterAdoptionEditorModal({
 							onChange={(e) => setBioDraft(e.target.value)}
 							placeholder="Enter adoption bio (optional)"
 							rows={4}
-							disabled={isSaving || uploadingPhotos}
+							disabled={isSaving}
 						/>
 					</div>
 

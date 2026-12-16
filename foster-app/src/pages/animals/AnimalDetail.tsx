@@ -1090,9 +1090,10 @@ export default function AnimalDetail() {
 			)}
 
 			{/* Foster Adoption Editor Modal */}
-			{!isCoordinator && animal.current_foster_id === user.id && (
+			{isFosterAdoptionEditorOpen && !isCoordinator && animal.current_foster_id === user.id && (
 				<FosterAdoptionEditorModal
-					isOpen={isFosterAdoptionEditorOpen}
+					key={animal.id}
+					version={animal.updated_at}
 					onClose={() => setIsFosterAdoptionEditorOpen(false)}
 					animalId={id || ""}
 					organizationId={profile.organization_id}

@@ -49,7 +49,7 @@ function stripQueryAndHash(value: string): string {
 	return value.split("#")[0].split("?")[0];
 }
 
-function getStoragePathFromPublicUrl(photoUrl: string): string | null {
+export function getStoragePathFromPublicUrl(photoUrl: string): string | null {
 	// Expected format:
 	// - https://<project>.supabase.co/storage/v1/object/public/photos/<path>
 	// - https://<project>.supabase.co/storage/v1/render/image/public/photos/<path>

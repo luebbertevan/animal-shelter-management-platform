@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-async function openAnimal(t, role, pending = false) {
+async function openAnimal(t, role, pending = false, adoption = false) {
 	const browser = await chromium.launch({
 		executablePath: process.env.CHROMIUM_PATH, channel: process.env.BROWSER_CHANNEL,
 	});
@@ -22,6 +22,11 @@ async function openAnimal(t, role, pending = false) {
 	const animal = { id: "solo", name: "Bean", group_id: null, status: "in_shelter",
 		current_foster_id: null, updated_at: initial, created_at: initial,
 		foster_visibility: pending ? "foster_pending" : "available_now" };
+	const uploads = [];
+	if (adoption) Object.assign(animal, {
+		current_foster_id: user, status: "in_foster", foster_visibility: "not_visible",
+		photos: [{ url: "mine.jpg", uploaded_by: user }, { url: "kept.jpg", uploaded_by: "lead" }],
+	});
 	const foster = { id: "home", full_name: "Demo Foster", role: "foster" };
 	const request = { id: "request", animal_id: animal.id, foster_profile_id: foster.id,
 		profiles: foster, status: "pending", created_at: initial, organization_id: "rescue" };
@@ -34,10 +39,21 @@ async function openAnimal(t, role, pending = false) {
 		}
 		if (url.origin !== "https://pilot.invalid") return route.abort();
 		const reply = (json, status = 200) => route.fulfill({ json, status });
+		if (url.pathname.startsWith("/storage/v1/object/photos/") && req.method() === "POST") {
+			uploads.push(url.pathname.split("/photos/")[1]);
+			if (uploads.length === 2) return reply({ message: "Failed" }, 400);
+			return reply({ Key: url.pathname, Id: "file" });
+		}
 		const target = url.pathname.split("/").pop();
 		if (!["GET", "HEAD"].includes(req.method())) {
 			const data = req.postDataJSON();
 			writes.push({ target, data });
+			if (target === "save_foster_materials") {
+				if (uploads.length) return reply({ code: "P0001", message: "Animal or placement changed." }, 400);
+				animal.bio = data.p_bio;
+				animal.photos = animal.photos.filter(photo => !data.p_remove.includes(photo.url));
+				return reply(animal.id);
+			}
 			if (target === "change_animal_placement") {
 				Object.assign(animal, { current_foster_id: data.p_foster_id,
 					status: data.p_status, foster_visibility: data.p_visibility,
@@ -60,7 +76,7 @@ async function openAnimal(t, role, pending = false) {
 		return reply([]);
 	});
 	await page.goto("https://app.invalid/animals/solo");
-	return { page, writes, button: name => page.getByRole("button", { name, exact: true }) };
+	return { page, writes, uploads, button: name => page.getByRole("button", { name, exact: true }) };
 }
 
 test("direct placement and return submit the version shown and one notice instruction per action", async t => {
@@ -115,4 +131,45 @@ test("stale approval stays open with draft intact and no follow-up send", async 
 	assert.deepEqual(writes.map(w => w.data.p_approve), [true, false]);
 	assert.equal(writes[0].data.p_message, "First draft");
 	assert.equal(writes[0].data.p_coordinator_id, "lead");
+});
+
+test("foster removes only their own reference and saves the reviewed bio without deleting files", async t => {
+	const { page, writes, button } = await openAnimal(t, "foster", false, true);
+	await page.setViewportSize({ width: 320, height: 640 });
+	await button("Update Adoption Photos & Bio").click();
+	const dialog = page.getByRole("dialog", { name: "Adoption details" });
+	await dialog.waitFor();
+	assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+	assert.equal(await button("Remove photo").count(), 1);
+	await button("Remove photo").click();
+	await dialog.getByRole("textbox").fill(" Playful ");
+	await button("Save").click();
+	await dialog.waitFor({ state: "hidden" });
+	await page.getByText("Playful", { exact: true }).waitFor();
+	assert.deepEqual(writes, [{ target: "save_foster_materials", data: {
+		p_id: "solo", p_org: "rescue", p_version: "2026-01-01T00:00:00Z",
+		p_bio: "Playful", p_remove: ["mine.jpg"], p_add: [],
+	} }]);
+});
+
+test("partial foster upload holds the bio, retry reuses the first file and stale rejection keeps the draft", async t => {
+	const { page, writes, uploads, button } = await openAnimal(t, "foster", false, true);
+	await button("Update Adoption Photos & Bio").click();
+	const dialog = page.getByRole("dialog", { name: "Adoption details" });
+	await dialog.getByRole("textbox").fill("Loves toys");
+	const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+	const files = ["a.png", "b.png"].map(name => ({ name, mimeType: "image/png", buffer: Buffer.from(png, "base64") }));
+	await dialog.locator('input[type="file"]').setInputFiles(files);
+	await dialog.getByAltText("b.png").waitFor();
+	await button("Save").click();
+	await dialog.getByText(/Photo upload failed/).waitFor();
+	assert.deepEqual(writes, []);
+	assert.equal(uploads.length, 2);
+	await button("Save").click();
+	await dialog.getByText(/Animal or placement changed/).waitFor();
+	assert.equal(uploads.length, 3);
+	assert.equal(writes.length, 1);
+	assert.equal(writes[0].target, "save_foster_materials");
+	assert.deepEqual(writes[0].data.p_add, [uploads[0], uploads[2]]);
+	assert.equal(await dialog.getByRole("textbox").inputValue(), "Loves toys");
 });
