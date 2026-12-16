@@ -1,6 +1,8 @@
 import { useMembershipSave } from "../../hooks/useMembershipSave";
 import type { PlacementChoice } from "../../lib/groupDraft";
-import { changeGroupPlacement } from "../../lib/groupPlacement";
+import { groupReview } from "../../lib/animalUtils";
+import { saveRecord } from "../../lib/recordLifecycle";
+import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import { useState, useMemo } from "react";
 import type { FormEvent } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
@@ -13,11 +15,8 @@ import ErrorMessage from "../../components/ui/ErrorMessage";
 import GroupForm from "../../components/animals/GroupForm";
 import Button from "../../components/ui/Button";
 import ConfirmModal from "../../components/ui/ConfirmModal";
-import { getErrorMessage, checkOfflineAndThrow } from "../../lib/errorUtils";
-import {
-	fetchGroupById,
-	deleteGroup,
-} from "../../lib/groupQueries";
+import { getErrorMessage } from "../../lib/errorUtils";
+import { fetchGroupById } from "../../lib/groupQueries";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import AssignmentConfirmationDialog from "../../components/animals/AssignmentConfirmationDialog";
 import { fetchFosterById } from "../../lib/fosterQueries";
@@ -45,8 +44,13 @@ import { PAGE_SIZES } from "../../lib/paginationConfig";
 
 export default function EditGroup() {
 	const { id } = useParams<{ id: string }>();
+	return <Editor key={id} id={id} />;
+}
+
+function Editor({ id }: { id: string | undefined }) {
 	const navigate = useNavigate();
 	const membership = useMembershipSave();
+	const getSignal = useIntakeSignal();
 	const queryClient = useQueryClient();
 	const { user, profile, isCoordinator } = useProtectedAuth();
 
@@ -66,7 +70,7 @@ export default function EditGroup() {
 			}
 			const initial = await fetchGroupById(id, profile.organization_id);
 			const reviewed = await fetchAnimalsByIds(initial.animal_ids, profile.organization_id, {
-				fields: ["id", "updated_at"],
+				fields: ["id", "updated_at", "name"],
 			});
 			return { ...initial, reviewed };
 		},
@@ -358,13 +362,13 @@ export default function EditGroup() {
 	const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
 	const [photosToDelete, setPhotosToDelete] = useState<string[]>([]);
 
-	// Delete group confirmation modal state
+	// Archive confirmation state
 	const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 	const [deleteError, setDeleteError] = useState<string | null>(null);
-	const [unassignBeforeDelete, setUnassignBeforeDelete] = useState(true);
+	const [unassignBeforeDelete, setUnassignBeforeDelete] = useState(false);
 
-	// When true, user confirmed delete with "unassign" on – show UnassignmentDialog then delete
+	// Confirm the optional return and notice before archiving.
 	const [showUnassignmentForDelete, setShowUnassignmentForDelete] =
 		useState(false);
 
@@ -437,119 +441,33 @@ export default function EditGroup() {
 		setPhotosToDelete((prev) => [...prev, photoUrl]);
 	};
 
-	// Handle delete group
-	const handleDelete = async () => {
-		if (!id || !group) {
-			setDeleteError("Group ID is required");
-			return;
-		}
-
-		// First click: show confirm (default unassign toggle on)
-		if (!showDeleteConfirm) {
-			setShowDeleteConfirm(true);
-			setUnassignBeforeDelete(true);
-			return;
-		}
-
-		// If unassign toggle is on and group has animals, show full unassignment dialog instead of deleting immediately
-		const hasAnimals = (group.animal_ids?.length ?? 0) > 0;
-		if (unassignBeforeDelete && group.current_foster_id && hasAnimals) {
-			setShowDeleteConfirm(false);
-			setShowUnassignmentForDelete(true);
-			return;
-		}
-
+	const archiveGroup = async (decision: {
+		status: AnimalStatus; visibility: FosterVisibility; message: string; tag: boolean; notify: boolean;
+	} | null) => {
+		if (!id || !group || group.id !== id || deleting || loading) return;
+		const signal = getSignal();
 		setDeleting(true);
 		setDeleteError(null);
-
 		try {
-			checkOfflineAndThrow();
-			await deleteGroup(id, profile.organization_id, group.group_photos);
-
-			queryClient.removeQueries({
-				queryKey: ["groups", user.id, profile.organization_id, id],
+			await saveRecord(queryClient, "archive_animal_group", {
+				p_id: id, p_org: profile.organization_id, p_version: group.updated_at,
+				p_versions: groupReview(group).p_versions, p_return: decision,
 			});
-			queryClient.invalidateQueries({
-				queryKey: ["groups", user.id, profile.organization_id],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["animals", user.id, profile.organization_id],
-			});
-			navigate("/groups", { replace: true });
+			if (!signal?.aborted) navigate("/groups", { replace: true });
 		} catch (err) {
-			console.error("Error deleting group:", err);
-			setDeleteError(
-				getErrorMessage(
-					err,
-					"Failed to delete group. Please try again."
-				)
-			);
+			setDeleteError(getErrorMessage(err, "Could not archive the group."));
 			setDeleting(false);
-			setShowDeleteConfirm(false);
 		}
 	};
 
-	// After user confirms in UnassignmentDialog for delete: unassign then delete
-	const handleUnassignForDeleteConfirm = async (
-		newStatus: AnimalStatus,
-		newVisibility: FosterVisibility,
-		message: string,
-		includeTag: boolean,
-		notifyFoster: boolean
-	) => {
-		if (!id || !group) return;
-		setDeleteError(null);
-		try {
-			checkOfflineAndThrow();
-			await changeGroupPlacement({
-				groupId: id,
-				organizationId: profile.organization_id,
-				expectedFoster: group.current_foster_id ?? null,
-				fosterId: null,
-				status: newStatus,
-				visibility: newVisibility,
-				message, includeTag, notifyFoster,
-			});
-			await deleteGroup(id, profile.organization_id, group.group_photos);
-
-			queryClient.removeQueries({
-				queryKey: ["groups", user.id, profile.organization_id, id],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["groups", user.id, profile.organization_id],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["animals", user.id, profile.organization_id],
-			});
-			if (group.current_foster_id) {
-				queryClient.invalidateQueries({
-					queryKey: ["foster", group.current_foster_id],
-				});
-			}
-			queryClient.invalidateQueries({
-				queryKey: ["fosters-needed-all-animals"],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["fosters-needed-groups"],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["org-pending-requests"],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["foster-requests"],
-			});
-
-			setShowUnassignmentForDelete(false);
-			navigate("/groups", { replace: true });
-		} catch (err) {
-			console.error("Error unassigning/deleting group:", err);
-			setDeleteError(
-				getErrorMessage(
-					err,
-					"Failed to unassign or delete group. Please try again."
-				)
-			);
+	const handleDelete = async () => {
+		if (!group || !showDeleteConfirm) return;
+		setShowDeleteConfirm(false);
+		if (unassignBeforeDelete && group.current_foster_id && group.animal_ids.length) {
+			setShowUnassignmentForDelete(true);
+			return;
 		}
+		await archiveGroup(null);
 	};
 
 	// "Just remove" keeps the animal's individual placement.
@@ -692,6 +610,7 @@ export default function EditGroup() {
 
 	const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
+		if (showDeleteConfirm || showUnassignmentForDelete || loading || deleting) return;
 		try {
 			await reviewChanges();
 		} catch (err) {
@@ -936,9 +855,13 @@ export default function EditGroup() {
 						bulkCanAddMore={bulkCanAddMore}
 						bulkMaxRows={bulkMaxRows}
 						showDeleteButton={true}
-						deleteError={deleteError}
+						deleteError={showUnassignmentForDelete ? null : deleteError}
 						showDeleteConfirm={showDeleteConfirm}
-						onDeleteClick={() => setShowDeleteConfirm(true)}
+						onDeleteClick={() => {
+							setDeleteError(null);
+							setUnassignBeforeDelete(false);
+							setShowDeleteConfirm(true);
+						}}
 						onDeleteCancel={() => {
 							setShowDeleteConfirm(false);
 							setDeleteError(null);
@@ -1227,7 +1150,7 @@ export default function EditGroup() {
 					/>
 				)}
 
-				{/* Unassignment dialog for delete (when user confirmed delete with unassign toggle on); status/visibility from group form */}
+				{/* Archive notices link the remaining animal records. */}
 				{showUnassignmentForDelete && group && (
 					<UnassignmentDialog
 						isOpen={true}
@@ -1235,29 +1158,20 @@ export default function EditGroup() {
 							setShowUnassignmentForDelete(false);
 							setDeleteError(null);
 						}}
-						onConfirm={handleUnassignForDeleteConfirm}
+						error={deleteError}
+						onConfirm={(status, visibility, message, tag, notify) =>
+							archiveGroup({ status, visibility, message, tag, notify })}
 						fosterName={fosterNameForRemoved ?? "Foster"}
-						animalOrGroupName={group.name || "Unnamed Group"}
-						isGroup={true}
+						animalOrGroupName={group.reviewed[0]?.name || "Unnamed animal"}
+						animalNames={group.reviewed.map(pet => pet.name || "Unnamed animal")}
+						isGroup={false}
 						animalCount={group.animal_ids?.length ?? 0}
 						hideStatusVisibility={true}
-						fixedVisibility={(stagedFosterVisibilityForAll as FosterVisibility) || "available_now"}
+						fixedVisibility="available_now"
 					/>
 				)}
 
-				{deleteError && (
-					<div className="fixed bottom-4 right-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded z-50">
-						<p className="text-sm">{deleteError}</p>
-						<button
-							type="button"
-							onClick={() => setDeleteError(null)}
-							className="absolute top-1 right-1 text-red-700 hover:text-red-900"
-							aria-label="Dismiss"
-						>
-							×
-						</button>
-					</div>
-				)}
+
 			</div>
 		</div>
 	);

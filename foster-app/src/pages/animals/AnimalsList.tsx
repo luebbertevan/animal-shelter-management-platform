@@ -1,3 +1,4 @@
+import ArchivePanel from "../../components/animals/ArchivePanel";
 import { useMemo } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -268,7 +269,7 @@ export default function AnimalsList() {
 		<div className="min-h-screen p-4 bg-gray-50">
 			<div className="max-w-5xl mx-auto">
 				<div className="mb-6">
-					<div className="flex items-center justify-between mb-2">
+					<div className="flex flex-wrap gap-2 items-center justify-between mb-2">
 						<h1 className="text-2xl font-bold text-gray-900">
 							Animals
 						</h1>
@@ -318,6 +319,7 @@ export default function AnimalsList() {
 					</div>
 				</div>
 
+				<ArchivePanel kind="animal" />
 				{isLoading && (
 					<div className="bg-white rounded-lg shadow-sm p-6">
 						<LoadingSpinner message="Loading animals..." />
