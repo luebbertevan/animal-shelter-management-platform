@@ -105,14 +105,14 @@ function FosterCard({
 		: null;
 
 	return (
-		<div className="bg-white rounded-lg shadow-sm p-5 border border-pink-100 hover:shadow-md transition-shadow relative">
-			<div className="flex items-start justify-between mb-3">
-				<Link to={`/fosters/${foster.id}`} className="flex-1">
+		<div className="min-w-0 bg-white rounded-lg shadow-sm p-5 border border-pink-100 hover:shadow-md transition-shadow relative">
+			<div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+				<Link to={`/fosters/${foster.id}`} className="min-w-0 flex-1 basis-32 break-words">
 					<h2 className="text-lg font-semibold text-gray-900">
 						{foster.full_name?.trim() || "Unnamed Foster"}
 					</h2>
 				</Link>
-				<div className="flex items-center gap-2 ml-2">
+				<div className="flex flex-wrap items-center gap-2 empty:hidden">
 					{assignmentBadgeText && (
 						<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
 							{assignmentBadgeText}
@@ -147,7 +147,7 @@ function FosterCard({
 			</div>
 
 			<Link to={`/fosters/${foster.id}`} className="block">
-				<div className="space-y-2 text-sm">
+				<div className="space-y-2 break-words text-sm">
 					{foster.email && (
 						<p>
 							<span className="text-gray-500">Email:</span>{" "}

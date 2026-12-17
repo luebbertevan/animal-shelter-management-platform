@@ -124,4 +124,5 @@ begin
         or exists (select from profiles where organization_id <> md5('one')::uuid)
         then raise exception 'Coordinator profile visibility'; end if;
 end $$;
+\ir foster_phone.sql
 rollback;

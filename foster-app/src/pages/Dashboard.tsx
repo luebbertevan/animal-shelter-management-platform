@@ -1,3 +1,4 @@
+import FosterContact from "../components/dashboard/FosterContact";
 import LogoutButton from "../components/LogoutButton";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -287,7 +288,7 @@ export default function Dashboard() {
 			{profile.organization_name && (
 				<div className="w-full bg-gradient-to-b from-pink-50 via-pink-50/70 to-transparent pb-4 pt-5 sm:pb-5 sm:pt-6">
 					<header className="mx-auto max-w-5xl px-4 text-center sm:px-6">
-						<h1 className="dashboard-org-title-entrance pb-0.5 text-3xl font-semibold tracking-tight text-pink-600 min-[400px]:text-4xl sm:text-5xl md:text-6xl lg:text-7xl">
+						<h1 className="dashboard-org-title-entrance break-words pb-0.5 text-3xl font-semibold tracking-tight text-pink-600 min-[400px]:text-4xl sm:text-5xl md:text-6xl lg:text-7xl">
 							{profile.organization_name}
 						</h1>
 						<div className="dashboard-org-title-divider" aria-hidden="true" />
@@ -507,7 +508,11 @@ export default function Dashboard() {
 					</div>
 				)}
 
-				<div className="mt-8 pb-4 text-center">
+				{isFoster && (
+					<FosterContact key={user.id + profile.organization_id} id={user.id} org={profile.organization_id} />
+				)}
+
+				<div className="mt-8 pb-4 text-center break-words">
 					<p className="text-sm text-gray-600">
 						Signed in as {user.email}{" "}
 						<LogoutButton />

@@ -435,7 +435,7 @@ export default function FosterDetail() {
 				<div className="bg-white rounded-lg shadow-sm p-6 mb-6">
 					<div className={DETAIL_HEADER_BOTTOM}>
 						<div className="flex flex-wrap items-center gap-3 mb-2">
-							<h1 className="text-2xl font-bold text-gray-900">
+							<h1 className="min-w-0 break-words text-2xl font-bold text-gray-900">
 								{foster.full_name?.trim() ||
 									foster.email ||
 									"Unnamed Foster"}
@@ -463,7 +463,7 @@ export default function FosterDetail() {
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Email
 								</label>
-								<p className="text-lg font-medium">
+								<p className="text-lg font-medium break-words">
 									{foster.email}
 								</p>
 							</div>
@@ -474,7 +474,7 @@ export default function FosterDetail() {
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Phone Number
 								</label>
-								<p className="text-lg font-medium">
+								<p className="text-lg font-medium break-words">
 									{foster.phone_number}
 								</p>
 							</div>
@@ -485,7 +485,7 @@ export default function FosterDetail() {
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Address
 								</label>
-								<p className="text-lg font-medium">
+								<p className="text-lg font-medium break-words">
 									{foster.full_address}
 								</p>
 							</div>

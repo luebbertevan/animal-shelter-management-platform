@@ -14,7 +14,7 @@ async function fixture(t, width = 390) {
 	t.after(() => browser.close());
 	const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height: 700 } });
 	context.setDefaultTimeout(10000);
-	const state = { reads: [], logouts: [], profiles: {
+	const state = { saves: [], reads: [], logouts: [], profiles: {
 		lead: { role: "coordinator", organization_id: "one", organizations: { name: "First Rescue" } },
 		home: { role: "foster", organization_id: "two", organizations: { name: "Second Rescue" } },
 	} };
@@ -44,7 +44,24 @@ async function fixture(t, width = 390) {
 				if (state.failLogout) return reply({ message: "Unavailable" }, 500);
 				return route.fulfill({ status: 204 });
 		}
+		if (url.pathname === "/rest/v1/rpc/save_foster_phone") {
+			const payload = req.postDataJSON();
+			state.saves.push(payload);
+			if (state.failSave) return reply({ code: "P0001", message: "Rejected" }, 400);
+			const home = state.profiles.home;
+			if (payload.p_previous !== home.phone_number && payload.p_phone !== home.phone_number) {
+				return reply({ code: "PT409", message: "Changed" }, 409);
+			}
+			home.phone_number = payload.p_phone;
+			if (state.loseSave) return reply({ message: "Unknown" }, 400);
+			return reply(payload.p_id);
+		}
 		state.reads.push(url);
+		if (url.pathname === "/rest/v1/profiles") {
+			if (state.failRead && url.searchParams.get("select") === "phone_number") return reply({}, 400);
+			if (req.method() === "HEAD") return route.fulfill({ status: 200, headers: { "content-range": "0-0/1" } });
+			if (!url.searchParams.has("id")) return reply([state.profiles.home]);
+		}
 		if (url.pathname === "/rest/v1/profiles" && url.searchParams.get("id")?.startsWith("eq.")) {
 			return reply(state.profiles[url.searchParams.get("id").slice(3)] ?? null);
 		}
@@ -155,3 +172,109 @@ for (const offline of [true, false]) {
 		await page.waitForURL("**/login");
 	});
 }
+
+async function contact(t, initial = null) {
+	const { context, page, state } = await fixture(t, 320);
+	Object.assign(state.profiles.home, { id: "home", full_name: "Demo Home", phone_number: initial });
+	await login(page, "home");
+	const button = name => page.getByRole("button", { name, exact: true });
+	const toggle = button("My phone number");
+	await toggle.waitFor();
+	const input = page.getByLabel("Phone number (optional)");
+	return { context, page, state, button, toggle, input, save: button("Save number") };
+}
+
+test("optional phone works by keyboard, stays scoped and clears with a blank save", async t => {
+	const { page, state, input, toggle, save } = await contact(t);
+	await toggle.press("Enter");
+	await input.waitFor();
+	const read = state.reads.find(url => url.searchParams.get("select") === "phone_number");
+	assert.equal(read.searchParams.get("id"), "eq.home");
+	assert.equal(read.searchParams.get("organization_id"), "eq.two");
+	assert.equal(read.searchParams.get("role"), "eq.foster");
+	for (const width of [320, 390, 768, 1280]) {
+		await page.setViewportSize({ width, height: 640 });
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+		assert.ok((await save.boundingBox()).height >= 44);
+	}
+	await page.setViewportSize({ width: 320, height: 560 });
+	await input.fill("555");
+	await input.press("Enter");
+	await page.getByText(/Use 7 to 15 digits/).waitFor();
+	assert.deepEqual(state.saves, []);
+	await input.fill(" (303) 555-0100 ");
+	await input.press("Enter");
+	await page.getByText("Phone number saved.").waitFor();
+	assert.deepEqual(state.saves, [{ p_id: "home", p_org: "two", p_previous: null, p_phone: "(303) 555-0100" }]);
+	await page.reload();
+	await toggle.click();
+	assert.equal(await input.inputValue(), "(303) 555-0100");
+	await input.fill("   ");
+	await save.click();
+	await page.getByText("Phone number removed.").waitFor();
+	assert.equal(state.saves[1].p_phone, null);
+	assert.equal(state.profiles.home.phone_number, null);
+});
+
+test("read failure, rejected save and lost reply keep contact changes recoverable", async t => {
+	const { page, input, state, button, toggle, save } = await contact(t, "3035550101");
+	state.failRead = true;
+	await toggle.click();
+	await page.getByText(/Could not load your number/).waitFor();
+	assert.equal(await input.count(), 0);
+	state.failRead = false;
+	await button("Try again").click();
+	await input.fill("3035550102");
+	state.failSave = true;
+	await save.click();
+	await page.getByText(/Could not confirm the save/).waitFor();
+	assert.equal(await input.inputValue(), "3035550102");
+	assert.equal(state.profiles.home.phone_number, "3035550101");
+	state.failSave = false;
+	state.loseSave = true;
+	await save.click();
+	await page.getByText(/Could not confirm the save/).waitFor();
+	assert.equal(state.profiles.home.phone_number, "3035550102");
+	state.loseSave = false;
+	await save.click();
+	await page.getByText("Phone number saved.").waitFor();
+	assert.deepEqual(state.saves, Array(3).fill(state.saves[0]));
+});
+
+test("a stale draft waits for explicit reload, and cancel never writes", async t => {
+	const { page, state, input, toggle, save, button } = await contact(t);
+	await toggle.click();
+	await input.fill("3035550103");
+	state.profiles.home.phone_number = "3035550104";
+	await save.click();
+	await page.getByText(/Your number changed elsewhere/).waitFor();
+	assert.equal(await input.inputValue(), "3035550103");
+	assert.equal(await input.isEditable(), false);
+	await button("Reload number").click();
+	await page.waitForFunction(() => document.querySelector('input[type="tel"]')?.value === "3035550104");
+	await input.fill("3035550105");
+	await button("Cancel").click();
+	assert.equal(state.saves.length, 1);
+	assert.equal(state.profiles.home.phone_number, "3035550104");
+});
+
+test("switching accounts discards the draft and coordinator contact views are read only", async t => {
+	const { page, context, state, input, toggle } = await contact(t, "3035550106");
+	await toggle.click();
+	await input.fill("3035550107");
+	state.profiles.lead.organization_id = state.profiles.home.organization_id;
+	state.profiles.home.full_name = "LongName".repeat(10);
+	state.profiles.home.email = "contact".repeat(8) + "@example.invalid";
+	const other = await context.newPage();
+	await login(other, "lead");
+	await page.getByText("First Rescue", { exact: true }).first().waitFor();
+	assert.equal(await input.count(), 0);
+	assert.equal(await toggle.count(), 0);
+	for (const path of ["/fosters", "/fosters/home"]) {
+		await page.goto(origin + path);
+		await page.getByText("3035550106", { exact: true }).waitFor();
+		assert.equal(await page.locator('input[type="tel"]').count(), 0);
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
+	}
+	assert.deepEqual(state.saves, []);
+});
