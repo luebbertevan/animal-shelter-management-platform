@@ -510,6 +510,7 @@ export default function GroupForm({
 							{/* Search Input */}
 							{onAnimalSearch && (
 								<SearchInput
+									label="Search animals"
 									value={animalSearchTerm || ""}
 									onSearch={onAnimalSearch}
 									disabled={loading || isLoadingAnimals}

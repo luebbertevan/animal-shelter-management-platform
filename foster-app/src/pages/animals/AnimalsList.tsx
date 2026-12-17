@@ -390,6 +390,7 @@ export default function AnimalsList() {
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search animals"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}

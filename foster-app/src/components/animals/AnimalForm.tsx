@@ -180,13 +180,13 @@ export default function AnimalForm({
 					error={errors.dateOfBirth}
 				/>
 				<div>
-					<label className="block text-sm font-medium text-gray-700 mb-1">
+					<label htmlFor="animal-age" className="block text-sm font-medium text-gray-700 mb-1">
 						Age Estimate
 					</label>
 					<div className="flex gap-2">
 						<div className="flex-1">
 							<input
-								type="number"
+								id="animal-age" type="number" inputMode="numeric"
 								min="0"
 								step="1"
 								value={formState.ageValue}
@@ -216,6 +216,7 @@ export default function AnimalForm({
 							/>
 						</div>
 						<select
+							aria-label="Age unit"
 							value={formState.ageUnit}
 							onChange={(e) =>
 								handleAgeUnitChange(

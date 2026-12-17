@@ -331,6 +331,7 @@ export default function FosterRequests() {
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search requests"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}

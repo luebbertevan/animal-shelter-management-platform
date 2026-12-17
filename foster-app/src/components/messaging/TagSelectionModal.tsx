@@ -467,6 +467,7 @@ export default function TagSelectionModal({
 								{/* Search and Filters */}
 								<div className="flex items-center gap-2">
 									<SearchInput
+										label="Search animals"
 										value={animalSearchTerm}
 										onSearch={handleAnimalSearch}
 									/>
@@ -557,6 +558,7 @@ export default function TagSelectionModal({
 								{/* Search and Filters */}
 								<div className="flex items-center gap-2">
 									<SearchInput
+										label="Search groups"
 										value={groupSearchTerm}
 										onSearch={handleGroupSearch}
 									/>

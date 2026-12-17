@@ -4,87 +4,64 @@ import { MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 interface SearchInputProps {
 	value: string;
 	onSearch: (searchTerm: string) => void;
+	label: string;
 	placeholder?: string;
 	disabled?: boolean;
 }
 
 export default function SearchInput({
-	value,
-	onSearch,
-	placeholder = "",
-	disabled = false,
+	value, onSearch, label, placeholder = label, disabled = false,
 }: SearchInputProps) {
 	const [localValue, setLocalValue] = useState(value);
 	const inputRef = useRef<HTMLInputElement>(null);
 
-	// Sync local value with prop value
 	useEffect(() => {
 		setLocalValue(value);
 	}, [value]);
 
-	const handleSearch = () => {
-		onSearch(localValue.trim());
-	};
-
-	const handleClear = () => {
-		setLocalValue("");
-		onSearch("");
-		// Focus back on input after clearing
-		inputRef.current?.focus();
-	};
-
-	const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-		if (e.key === "Enter") {
-			e.preventDefault();
-			handleSearch();
-		}
-	};
+	const search = () => onSearch(localValue.trim());
 
 	return (
-		<div className="flex items-center gap-2 flex-1">
-			{/* Search Input */}
-			<div className="relative flex-1 flex items-center">
-				{/* Search Icon */}
-				<div className="absolute left-3 pointer-events-none">
-					<MagnifyingGlassIcon className="h-5 w-5 text-gray-400" />
-				</div>
-
-			{/* Input Field */}
-			<input
-				ref={inputRef}
-				type="text"
-				value={localValue}
-				onChange={(e) => setLocalValue(e.target.value)}
-				onKeyDown={handleKeyDown}
-				placeholder={placeholder}
-				disabled={disabled}
-				className="w-full pl-10 pr-10 py-2 sm:py-2.5 text-base border border-pink-300 rounded-[36px] shadow-sm focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed text-gray-900 placeholder:text-gray-400"
-			/>
-
-				{/* Clear Button */}
+		<div className="flex min-w-0 flex-1 items-center gap-2">
+			<div className="relative min-w-0 flex-1">
+				<input
+					ref={inputRef}
+					type="text"
+					role="searchbox"
+					aria-label={label}
+					enterKeyHint="search"
+					value={localValue}
+					onChange={event => setLocalValue(event.target.value)}
+					onKeyDown={event => {
+						if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+						event.preventDefault();
+						search();
+					}}
+					placeholder={placeholder}
+					disabled={disabled}
+					className="min-h-11 w-full rounded-full border border-pink-300 bg-white px-11 py-2 text-base text-gray-900 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-pink-500 disabled:bg-gray-100"
+				/>
+				<button type="button" onClick={search} disabled={disabled} aria-label="Search"
+					className="absolute inset-y-0 left-0 grid w-11 place-items-center rounded-full text-pink-700 focus:ring-2 focus:ring-pink-500 sm:hidden">
+					<MagnifyingGlassIcon className="size-5" aria-hidden="true" />
+				</button>
+				<MagnifyingGlassIcon aria-hidden="true" className="pointer-events-none absolute left-3 top-3 hidden size-5 text-gray-500 sm:block" />
 				{localValue && (
-					<button
-						type="button"
-						onClick={handleClear}
-						disabled={disabled}
-						className="absolute right-2 p-1.5 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-						aria-label="Clear search"
-					>
-						<XMarkIcon className="h-4 w-4 sm:h-5 sm:w-5" />
+					<button type="button" aria-label="Clear search" disabled={disabled}
+						className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-full text-gray-600 focus:ring-2 focus:ring-pink-500"
+						onClick={() => {
+							setLocalValue("");
+							onSearch("");
+							inputRef.current?.focus();
+						}}>
+						<XMarkIcon className="size-5" aria-hidden="true" />
 					</button>
 				)}
 			</div>
-
-		{/* Search Button - Hidden on mobile (users can press Enter), visible on larger screens */}
-		<button
-			type="button"
-			onClick={handleSearch}
-			disabled={disabled}
-			className="hidden sm:block px-4 py-2.5 text-base font-medium bg-pink-500 text-white rounded-[36px] hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:bg-pink-300 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-			aria-label="Search"
-		>
-			Search
-		</button>
+			<button type="button" onClick={search} disabled={disabled}
+				className="hidden min-h-11 rounded-full bg-pink-700 px-4 font-medium text-white hover:bg-pink-800 focus:ring-2 focus:ring-pink-500 disabled:opacity-50 sm:block">
+				Search
+			</button>
 		</div>
 	);
 }

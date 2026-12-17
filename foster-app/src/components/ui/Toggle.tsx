@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 interface ToggleProps {
 	label: string;
 	checked: boolean;
@@ -11,7 +13,7 @@ const switchButtonClasses = (
 	checked: boolean,
 	disabled: boolean
 ) =>
-	`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 ${
+	`relative inline-flex shrink-0 h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 ${
 		checked ? "bg-pink-500" : "bg-gray-300"
 	} ${
 		disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
@@ -29,24 +31,12 @@ export default function Toggle({
 	disabled = false,
 	switchOnLeft = false,
 }: ToggleProps) {
-	if (!label) {
-		return (
-			<button
-				type="button"
-				role="switch"
-				aria-checked={checked}
-				disabled={disabled}
-				onClick={() => onChange(!checked)}
-				className={switchButtonClasses(checked, disabled)}
-			>
-				<span className={switchThumbClasses(checked)} />
-			</button>
-		);
-	}
+	const id = useId();
 
 	const switchButton = (
 		<button
 			type="button"
+			id={id}
 			role="switch"
 			aria-checked={checked}
 			disabled={disabled}
@@ -58,7 +48,7 @@ export default function Toggle({
 	);
 
 	const labelEl = (
-		<label
+		<label htmlFor={id}
 			className={`text-sm font-medium text-gray-700 ${
 				switchOnLeft ? "text-left" : "block"
 			}`}
@@ -69,7 +59,7 @@ export default function Toggle({
 
 	return (
 		<div
-			className={`flex items-center gap-2 ${
+			className={`flex min-h-11 items-center gap-2 ${
 				switchOnLeft ? "justify-start" : "justify-between"
 			}`}
 		>

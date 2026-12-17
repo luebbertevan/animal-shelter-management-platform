@@ -470,6 +470,7 @@ export default function FostersNeeded() {
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search animals and groups"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}

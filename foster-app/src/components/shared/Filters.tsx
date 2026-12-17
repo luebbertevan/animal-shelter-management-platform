@@ -22,24 +22,9 @@ export function PriorityFilter({
 	disabled = false,
 	compact = false,
 }: PriorityFilterProps) {
-	if (compact) {
-		return (
-			<div className="flex items-center justify-between gap-4 w-full">
-				<label className="text-sm font-medium text-gray-700 whitespace-nowrap">
-					High Priority:
-				</label>
-				<Toggle
-					label=""
-					checked={value}
-					onChange={onChange}
-					disabled={disabled}
-				/>
-			</div>
-		);
-	}
 	return (
 		<Toggle
-			label="High Priority"
+			label={compact ? "High Priority:" : "High Priority"}
 			checked={value}
 			onChange={onChange}
 			disabled={disabled}
@@ -98,24 +83,9 @@ export function ToggleFilter({
 	disabled = false,
 	compact = false,
 }: ToggleFilterProps) {
-	if (compact) {
-		return (
-			<div className="flex items-center justify-between gap-4 w-full">
-				<label className="text-sm font-medium text-gray-700 whitespace-nowrap">
-					{label}:
-				</label>
-				<Toggle
-					label=""
-					checked={value}
-					onChange={onChange}
-					disabled={disabled}
-				/>
-			</div>
-		);
-	}
 	return (
 		<Toggle
-			label={label}
+			label={compact ? label + ":" : label}
 			checked={value}
 			onChange={onChange}
 			disabled={disabled}

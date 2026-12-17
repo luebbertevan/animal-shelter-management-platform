@@ -278,3 +278,54 @@ test("switching accounts discards the draft and coordinator contact views are re
 	}
 	assert.deepEqual(state.saves, []);
 });
+
+test("foster search supports touch, clear, IME and keyboard across pilot widths", async t => {
+	const { page } = await fixture(t, 320);
+	await login(page, "home");
+	await page.goto(origin + "/fosters-needed");
+	const input = page.getByRole("searchbox", { name: "Search animals and groups" });
+	const search = page.getByRole("button", { name: "Search", exact: true });
+	const clear = page.getByRole("button", { name: "Clear search" });
+	await input.fill("  Bean  ");
+	for (const width of [320, 390, 768, 1280]) {
+		await page.setViewportSize({ width, height: 640 });
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+		for (const control of [search, clear]) {
+			const box = await control.boundingBox();
+			assert.ok(box.width >= 44 && box.height >= 44);
+		}
+	}
+	await page.setViewportSize({ width: 320, height: 640 });
+	await input.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+	assert.equal(new URL(page.url()).searchParams.has("search"), false);
+	await search.click();
+	await page.waitForURL(url => url.searchParams.get("search") === "Bean");
+	await clear.click();
+	await page.waitForURL(url => !url.searchParams.has("search"));
+	assert.equal(await input.inputValue(), "");
+	await input.fill("Pea");
+	await input.press("Enter");
+	await page.waitForURL(url => url.searchParams.get("search") === "Pea");
+});
+
+test("coordinator search and intake controls have accessible names at 320px", async t => {
+	const { page } = await fixture(t, 320);
+	await login(page, "lead");
+	for (const [route, name] of [["animals", "Search animals"], ["groups", "Search groups"],
+		["fosters", "Search fosters"], ["foster-requests", "Search requests"], ["groups/new", "Search animals"]]) {
+		await page.goto(origin + "/" + route);
+		await page.getByRole("searchbox", { name, exact: true }).waitFor();
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route);
+	}
+	await page.goto(origin + "/animals/new");
+	const priority = page.getByRole("switch", { name: "High Priority" });
+	await priority.press("Space");
+	assert.equal(await priority.getAttribute("aria-checked"), "true");
+	await page.getByText("High Priority", { exact: true }).click();
+	assert.equal(await priority.getAttribute("aria-checked"), "false");
+	await page.getByRole("spinbutton", { name: "Age Estimate" }).waitFor();
+	await page.getByRole("combobox", { name: "Age unit" }).waitFor();
+	for (const field of ["Primary Breed", "Physical Characteristics"]) {
+		await page.getByRole("button", { name: "Show " + field + " suggestions" }).waitFor();
+	}
+});
