@@ -13,7 +13,11 @@ function fixture(file) {
 		.replace(/^\\ir (.*)$/gm, (_, relative) => fixture(path.resolve(path.dirname(file), relative)));
 }
 
-test("only the winning decision changes placement and posts a linked notice", async () => {
+function raceTest(name, setup, run) {
+	test(name, () => withCluster(setup, run));
+}
+
+async function withCluster(setup, run) {
 	const root = fs.mkdtempSync("/tmp/fosty-race-");
 	const dir = path.join(root, "cluster");
 	const { randomInt, randomBytes } = require("node:crypto");
@@ -29,11 +33,32 @@ test("only the winning decision changes placement and posts a linked notice", as
 		"-p " + port + " -c listen_addresses=127.0.0.1 -c unix_socket_directories=''", "-w", "start"]);
 	try {
 		await Promise.all([lead.connect(), home.connect()]);
-		await lead.query(fixture(path.join(__dirname, "request_fixture.sql")) + "\ncommit;");
+		await lead.query(setup + "\ncommit;");
 		for (const [client, person] of [[lead, "lead"], [home, "foster"]]) {
 			await client.query("set role authenticated; set statement_timeout='8s'");
 			await client.query("select set_config('test.uid',md5($1),false)", [person]);
 		}
+		await run(lead, home);
+	} finally {
+		await Promise.allSettled([home.end(), lead.end()]);
+		execFileSync("pg_ctl", ["-D", dir, "-w", "stop"]);
+		fs.rmSync(root, { recursive: true });
+	}
+}
+
+async function releaseAfterWait(first, second) {
+	let blocked = false;
+	for (let i = 0; i < 100 && !blocked; ++i) {
+		const result = await first.query("select pg_backend_pid() = any(pg_blocking_pids($1)) as blocked", [second.processID]);
+		blocked = result.rows[0].blocked;
+		if (!blocked) await sleep(15);
+	}
+	await first.query("commit");
+	assert.ok(blocked, "second session must actually wait on the database lock");
+}
+
+raceTest("only the winning decision changes placement and posts a linked notice",
+	fixture(path.join(__dirname, "request_fixture.sql")), async (lead, home) => {
 		const org = "md5('one')::uuid";
 		const solo = "md5('solo')::uuid";
 		const pair = "md5('group')::uuid";
@@ -50,14 +75,7 @@ test("only the winning decision changes placement and posts a linked notice", as
 			else await lead.query(decide, [id, winner === "approved"]);
 			const waiting = (second === home ? home.query(cancel, [id]) : lead.query(decide, [id, true]))
 				.then(() => "unexpected success", err => err.message);
-			let blocked = false;
-			for (let i = 0; i < 100 && !blocked; ++i) {
-				const result = await first.query("select pg_backend_pid() = any(pg_blocking_pids($1)) as blocked", [second.processID]);
-				blocked = result.rows[0].blocked;
-				if (!blocked) await sleep(15);
-			}
-			await first.query("commit");
-			assert.ok(blocked, "second session must actually wait on the placement lock");
+			await releaseAfterWait(first, second);
 			assert.match(await waiting, /Request is no longer pending/);
 			const saved = await lead.query("select status, resolved_by=md5($2)::uuid as actor from foster_requests where id=$1",
 				[id, first === home ? "foster" : "lead"]);
@@ -73,9 +91,32 @@ test("only the winning decision changes placement and posts a linked notice", as
 				[first === home ? "foster" : "lead", first === home ? "Change of plans" : "%Decision"]);
 			assert.equal(linked.rows[0].n, 1);
 		}
-	} finally {
-		await Promise.allSettled([home.end(), lead.end()]);
-		execFileSync("pg_ctl", ["-D", dir, "-w", "stop"]);
-		fs.rmSync(root, { recursive: true });
-	}
-});
+	});
+
+raceTest("duplicate booking waits, stale cancellation and confirmation lose to rescheduling",
+	fixture(path.join(__dirname, "lifecycle_fixture.sql")) +
+	fixture(path.join(__dirname, "../migrations/20261217221500_retry_booking.sql")), async (lead, second) => {
+		await second.query("select set_config('test.uid',md5('lead'),false)");
+		const book = `select id,revision from book_appointment(md5('slot')::uuid,md5('one')::uuid,
+			md5('lead')::uuid,md5('foster')::uuid,'surgery','2099-02-10T17:00:00Z','Clinic',md5('a')::uuid)`;
+		await lead.query("begin");
+		const saved = (await lead.query(book)).rows;
+		const replay = second.query(book).then(r => r.rows, err => err.message);
+		await releaseAfterWait(lead, second);
+		assert.deepEqual(await replay, saved);
+		assert.equal((await lead.query("select count(*)::int n from appointments")).rows[0].n, 1);
+		const id = saved[0].id;
+		for (const [rev, action, actor] of [[1, "cancelled", "lead"], [2, "confirmed", "foster"]]) {
+			await second.query("select set_config('test.uid',md5($1),false)", [actor]);
+			await lead.query("begin");
+			const time = new Date(Date.UTC(2099, 1, 10 + rev, 17));
+			await lead.query(`select schedule_appointment(md5('foster')::uuid,'surgery',$1,'Clinic',
+				md5('a')::uuid,$2,$3)`, [time, id, rev]);
+			const stale = second.query("select respond_to_appointment($1,$2,$3)", [id, rev, action])
+				.then(() => "unexpected success", err => err.message);
+			await releaseAfterWait(lead, second);
+			assert.match(await stale, /Response unavailable/);
+			const row = await second.query("select revision,starts_at,status from appointments where id=$1", [id]);
+			assert.deepEqual(row.rows, [{ revision: rev+1, starts_at: time, status: "scheduled" }]);
+		}
+	});

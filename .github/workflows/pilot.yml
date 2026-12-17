@@ -24,6 +24,7 @@ jobs:
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/foster_materials.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/pilot_walkthrough.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/reviewed_request.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/booking_recovery.sql
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.0
@@ -31,7 +32,7 @@ jobs:
         working-directory: foster-app
         run: |
           bun install --frozen-lockfile
-          bun test ./tests/appointmentTime.test.ts ./tests/intakeRows.test.ts ./tests/groupDraft.test.ts ./tests/recordLifecycle.test.ts ./tests/fosterPhone.test.ts
+          bun test ./tests/appointmentTime.test.ts ./tests/appointmentReceipt.test.ts ./tests/intakeRows.test.ts ./tests/groupDraft.test.ts ./tests/recordLifecycle.test.ts ./tests/fosterPhone.test.ts
           bun run lint
           VITE_SUPABASE_URL=https://pilot.invalid VITE_SUPABASE_ANON_KEY=fixture bun run build
       - uses: actions/setup-node@v6
@@ -43,7 +44,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/browser" playwright@1.62.1 pg@8.23.1
           PATH="$(pg_config --bindir):$PATH" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test ../supabase/tests/decision-race.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node e2e/schedule.cjs
-          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/onboarding.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/onboarding.cjs e2e/appointment-recovery.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/request-board.cjs e2e/decisions.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/intake.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/record-lifecycle.cjs

@@ -88,6 +88,27 @@ export default function NavigationBar() {
 	const location = useLocation();
 	const { user, profile, isFoster, isCoordinator } = useProtectedAuth();
 	const { unread, isError: alertsFailed } = useUnreadChats(true);
+	// Only request the count outside the agenda. No appointment details
+	// are needed to alert a coordinator or foster on another screen.
+	const { data: count, isError: countFailed, isPaused: countPaused } = useQuery({
+		queryKey: ["appointment-alerts", profile.organization_id, user.id, profile.role],
+		queryFn: async () => {
+			let query = supabase.from("appointments").select("id", { head: true, count: "exact" })
+				.eq("organization_id", profile.organization_id)
+				.eq("status", isCoordinator ? "change_requested" : "scheduled")
+				.gt("starts_at", new Date().toISOString());
+			if (isFoster) query = query.eq("foster_id", user.id);
+			const { count, error } = await query;
+			if (error || count === null) throw new Error("Schedule count unavailable");
+			return count;
+		},
+		refetchInterval: 30_000,
+		retry: false,
+	});
+	const scheduleLabel = countFailed || countPaused ? "Schedule, status unavailable" : count
+		? isCoordinator ? `Schedule, ${count} change request${count === 1 ? "" : "s"}`
+			: `Schedule, ${count} awaiting confirmation`
+		: "Schedule";
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement>(null);
 
@@ -197,12 +218,17 @@ export default function NavigationBar() {
 
 							<Link
 								to="/schedule"
-								aria-label="Schedule"
-								title="Schedule"
+								aria-label={scheduleLabel}
+								title={scheduleLabel}
 								aria-current={location.pathname === "/schedule" ? "page" : undefined}
-								className="p-1.5 sm:p-2 md:p-3 rounded-lg text-gray-600 hover:bg-gray-100 aria-[current=page]:bg-pink-50 aria-[current=page]:text-pink-600"
+								className="relative p-1.5 sm:p-2 md:p-3 rounded-lg text-gray-600 hover:bg-gray-100 aria-[current=page]:bg-pink-50 aria-[current=page]:text-pink-600"
 							>
 								<CalendarDaysIcon className="h-5 w-5 md:h-6 md:w-6" />
+								{(countFailed || countPaused || !!count) && (
+									<span aria-hidden="true" className="absolute -top-1 -right-1 min-w-4 rounded-full bg-pink-700 px-1 text-center text-xs font-bold text-white">
+										{countFailed || countPaused ? "!" : count && count > 99 ? "99+" : count}
+									</span>
+								)}
 							</Link>
 							<button
 								onClick={handleChatClick}

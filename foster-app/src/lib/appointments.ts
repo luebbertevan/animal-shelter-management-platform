@@ -1,22 +1,7 @@
 import { supabase } from "./supabase";
 import { parseAppointmentTime } from "./appointmentTime";
-
-export const appointmentKinds = {
-	surgery: "Surgery",
-	supply_pickup: "Supply pickup",
-	supply_dropoff: "Supply drop-off",
-};
-
-export type Appointment = {
-	id: string;
-	revision: number;
-	kind: keyof typeof appointmentKinds;
-	foster_id: string;
-	animal_id: string | null;
-	location: string;
-	starts_at: string;
-	status: "scheduled" | "confirmed" | "change_requested" | "cancelled";
-};
+import { matchesAppointment, type Appointment } from "./appointmentReceipt";
+export { appointmentKinds, type Appointment } from "./appointmentReceipt";
 
 export async function loadAgenda(org: string, fosterId?: string) {
 	let query = supabase
@@ -26,7 +11,9 @@ export async function loadAgenda(org: string, fosterId?: string) {
 		.order("starts_at");
 	if (fosterId) query = query.eq("foster_id", fosterId);
 	const { data, error } = await query;
-	if (error) throw error;
+	if (error || !Array.isArray(data) || data.some(row =>
+		row.organization_id !== org || (fosterId && row.foster_id !== fosterId)
+	)) throw new Error("Unable to load appointments.");
 	return data as Appointment[];
 }
 
@@ -54,39 +41,59 @@ export async function loadParticipants(org: string, fosterId?: string) {
 	return { animals: animals.data ?? [], fosters: fosters.data ?? [] };
 }
 
-export async function saveAppointment(form: FormData, existing?: Appointment) {
+async function verify(
+	expected: Appointment,
+	{ data, error }: { data: Appointment | null; error: { code: string } | null }
+) {
+	if (!error && matchesAppointment(data, expected)) return;
+	if (error?.code === "PGRST202") throw new Error("The appointment update is unavailable on this database.");
+	// A connection failure can follow a commit. Read only this booking, never
+	// repeat the mutation or assume that a similar time and location match.
+	const { data: saved, error: readError } = await supabase.from("appointments")
+		.select("*").eq("id", expected.id).eq("organization_id", expected.organization_id)
+		.eq("foster_id", expected.foster_id).maybeSingle();
+	if (!readError && matchesAppointment(saved, expected)) return;
+	if (!readError && saved && saved.revision >= expected.revision) {
+		throw new Error("This appointment changed. Review the latest schedule before continuing.");
+	}
+	throw new Error("Could not verify the update. Check the schedule and placement before retrying.");
+}
+
+export async function saveAppointment(
+	form: FormData, org: string, coordinator: string, id: string, existing?: Appointment
+) {
 	const time = parseAppointmentTime(String(form.get("time")));
 	if (!time.startsAt) throw new Error(time.error);
 	if (Date.parse(time.startsAt) <= Date.now())
 		throw new Error("Choose a future time.");
 	const location = String(form.get("location") ?? "").trim();
 	if (!location) throw new Error("Enter a location.");
-	const { error } = await supabase.rpc("schedule_appointment", {
-		p_foster_id: existing?.foster_id ?? form.get("foster"),
-		p_kind: existing?.kind ?? form.get("kind"),
-		p_animal_id: existing ? existing.animal_id : form.get("animal") || null,
-		p_location: location,
-		p_starts_at: time.startsAt,
-		p_id: existing?.id ?? null,
-		p_revision: existing?.revision ?? null,
-	});
-	if (error)
-		throw new Error(
-			"Could not save. Check the current schedule and placement before retrying."
-		);
+	const target: Appointment = {
+		id, organization_id: org,
+		revision: (existing?.revision ?? 0) + 1,
+		foster_id: existing?.foster_id ?? String(form.get("foster")),
+		kind: existing?.kind ?? form.get("kind") as Appointment["kind"],
+		animal_id: existing ? existing.animal_id : String(form.get("animal") ?? "") || null,
+		location, starts_at: time.startsAt, status: "scheduled",
+	};
+	const fields = {
+		p_id: id, p_foster_id: target.foster_id, p_kind: target.kind,
+		p_animal_id: target.animal_id, p_location: location, p_starts_at: target.starts_at,
+	};
+	const result = existing
+		? await supabase.rpc("schedule_appointment", { ...fields, p_revision: existing.revision })
+		: await supabase.rpc("book_appointment", { ...fields, p_organization_id: org, p_coordinator_id: coordinator });
+	await verify(target, result);
 }
 
 export async function respond(
 	appointment: Appointment,
 	status: Exclude<Appointment["status"], "scheduled">
 ) {
-	const { error } = await supabase.rpc("respond_to_appointment", {
+	const result = await supabase.rpc("respond_to_appointment", {
 		p_id: appointment.id,
 		p_revision: appointment.revision,
 		p_status: status,
 	});
-	if (error)
-		throw new Error(
-			"Could not update this appointment. Check the latest schedule and try again."
-		);
+	await verify({ ...appointment, revision: appointment.revision + 1, status }, result);
 }

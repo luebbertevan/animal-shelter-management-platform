@@ -30,7 +30,7 @@ async function check(browser, role) {
 			? []
 			: [
 					{
-						id: "demo",
+						id: "demo", organization_id: "rescue",
 						revision: 1,
 						status: "scheduled",
 						kind: "surgery",
@@ -59,18 +59,25 @@ async function check(browser, role) {
 				: [foster];
 		if (target === "animals") json = [animal];
 		if (target === "appointments") json = rows;
-		if (target === "schedule_appointment") {
+		if (target === "schedule_appointment" || target === "book_appointment") {
 			const data = req.postDataJSON();
 			assert.equal(
 				data.p_starts_at,
-				data.p_id ? "2099-01-21T15:30:00.000Z" : "2099-01-20T15:30:00.000Z"
+				data.p_revision ? "2099-01-21T15:30:00.000Z" : "2099-01-20T15:30:00.000Z"
 			);
-			assert.equal(data.p_revision, rows[0]?.revision ?? null);
+			assert.equal(data.p_revision, rows[0]?.revision);
+			if (rows.length) assert.equal(data.p_id, rows[0].id);
+			else {
+				assert.equal(target, "book_appointment");
+				assert.equal(data.p_organization_id, "rescue");
+				assert.equal(data.p_coordinator_id, "coordinator");
+				assert.match(data.p_id, /^[a-f0-9-]{36}$/);
+			}
 			assert.equal(data.p_animal_id, animal.id);
 			assert.equal(data.p_foster_id, foster.id);
 			rows = [
 				{
-					id: "demo",
+					id: data.p_id, organization_id: "rescue",
 					revision: (data.p_revision ?? 0) + 1,
 					status: "scheduled",
 					kind: data.p_kind,

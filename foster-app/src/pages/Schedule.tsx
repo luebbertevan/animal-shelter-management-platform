@@ -40,13 +40,16 @@ function BookingForm({
 	save,
 	close,
 	pending,
+	blocked,
 }: {
 	existing?: Appointment;
 	participants: Awaited<ReturnType<typeof loadParticipants>>;
-	save: (data: FormData) => void;
+	save: (data: FormData, id: string) => void;
 	close: () => void;
 	pending: boolean;
+	blocked: boolean;
 }) {
+	const [bookingId] = useState(() => existing?.id ?? crypto.randomUUID());
 	const [foster, setFoster] = useState(existing?.foster_id ?? "");
 	const [kind, setKind] = useState<string>(existing?.kind ?? "surgery");
 	const animals = participants.animals.filter(
@@ -57,7 +60,7 @@ function BookingForm({
 			className="rounded-xl border border-gray-200 bg-white p-4 mb-6"
 			onSubmit={(event) => {
 				event.preventDefault();
-				save(new FormData(event.currentTarget));
+				if (!blocked && !pending) save(new FormData(event.currentTarget), bookingId);
 			}}
 		>
 			<h2 className="text-lg font-semibold mb-4">
@@ -150,7 +153,7 @@ function BookingForm({
 					/>
 				</label>
 				<div className="flex gap-2 sm:col-span-2">
-					<button className={primary}>
+					<button className={primary} disabled={blocked}>
 						{pending ? "Saving…" : "Save appointment"}
 					</button>
 					<button className={button} type="button" onClick={close}>
@@ -170,29 +173,41 @@ export default function Schedule() {
 	const client = useQueryClient();
 	const [editor, setEditor] = useState<Appointment | "new" | null>(null);
 	const [history, setHistory] = useState(false);
-	const [cancelId, setCancelId] = useState<string>();
+	const [cancel, setCancel] = useState<Appointment>();
 	const agenda = useQuery({
 		queryKey: ["appointments", ...scope],
 		queryFn: () => loadAgenda(org, fosterId),
 		refetchInterval: 30_000,
+		retry: false,
 	});
 	const participants = useQuery({
 		queryKey: ["appointment-participants", ...scope],
 		queryFn: () => loadParticipants(org, fosterId),
+		retry: false,
 	});
 	const action = useMutation({
-		mutationFn: (run: () => Promise<void>) => run(),
+		// Never queue an appointment decision to run on reconnection.
+		networkMode: "always",
+		retry: false,
+		mutationFn: async (run: () => Promise<void>) => {
+			if (!navigator.onLine) throw new Error("Reconnect and review the schedule before submitting.");
+			await run();
+		},
 		onSuccess: () => {
 			setEditor(null);
 			setHistory(false);
-			setCancelId(undefined);
+			setCancel(undefined);
 		},
-		onSettled: () =>
-			client.invalidateQueries({ queryKey: ["appointments", ...scope] }),
+		onSettled: async () => {
+			await Promise.all([
+				client.invalidateQueries({ queryKey: ["appointments", ...scope] }),
+				client.invalidateQueries({ queryKey: ["appointment-alerts", ...scope] }),
+			]);
+		},
 	});
 	const open = (value: typeof editor) => {
 		action.reset();
-		setCancelId(undefined);
+		setCancel(undefined);
 		setEditor(value);
 		if (value) window.scrollTo(0, 0);
 	};
@@ -201,6 +216,17 @@ export default function Schedule() {
 		history ? Date.parse(row.starts_at) < now : Date.parse(row.starts_at) >= now
 	);
 	if (history) rows.reverse();
+
+	const unavailable = !agenda.isSuccess || agenda.isPaused;
+	const missingDetails = !participants.isSuccess || participants.isPaused;
+	const current = (snapshot: Appointment) => agenda.data?.some(row =>
+		row.id === snapshot.id && row.revision === snapshot.revision &&
+		row.status !== "cancelled" && Date.parse(row.starts_at) >= now);
+	const editChanged = editor && editor !== "new" && !unavailable && !current(editor);
+	const cancelChanged = cancel && !unavailable && !current(cancel);
+	const needsAction = rows.filter(row =>
+		row.status === (isCoordinator ? "change_requested" : "scheduled")
+	).length;
 
 	return (
 		<main className="mx-auto max-w-3xl px-4 py-6 sm:py-10 text-gray-900">
@@ -214,26 +240,34 @@ export default function Schedule() {
 				{isCoordinator && !editor && (
 					<button
 						className={primary}
-						disabled={!participants.data || action.isPending}
+						disabled={missingDetails || unavailable || action.isPending}
 						onClick={() => open("new")}
 					>
 						New appointment
 					</button>
 				)}
 			</header>
-			{(agenda.isError || participants.isError) && (
+			{(agenda.isError || participants.isError || agenda.isPaused || participants.isPaused) && (
 				<div role="alert" className="mb-4 text-red-800">
 					Schedule details could not be refreshed.{" "}
 					<button
-						className="underline"
+						className="min-h-11 px-2 underline"
 						onClick={() => {
 							void agenda.refetch();
 							void participants.refetch();
+							void client.invalidateQueries({ queryKey: ["appointment-alerts", ...scope] });
 						}}
 					>
 						Retry
 					</button>
 				</div>
+			)}
+			{(editChanged || cancelChanged) && !action.isPending && (
+				<p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-amber-950">
+					{editChanged
+						? "The appointment changed while you were editing. Discard this draft and review the latest details."
+						: "The appointment changed. Review the latest details before cancelling."}
+				</p>
 			)}
 			{editor && isCoordinator && participants.data && (
 				<BookingForm
@@ -241,10 +275,11 @@ export default function Schedule() {
 					existing={editor === "new" ? undefined : editor}
 					participants={participants.data}
 					pending={action.isPending}
+					blocked={unavailable || missingDetails || !!editChanged}
 					close={() => open(null)}
-					save={(data) =>
+					save={(data, id) =>
 						action.mutate(() =>
-							saveAppointment(data, editor === "new" ? undefined : editor)
+							saveAppointment(data, org, user.id, id, editor === "new" ? undefined : editor)
 						)
 					}
 				/>
@@ -262,19 +297,26 @@ export default function Schedule() {
 						className="min-h-11 font-semibold text-sm border-b-2 border-transparent aria-pressed:border-pink-700 aria-pressed:text-pink-700"
 						onClick={() => {
 							setHistory(past);
-							setCancelId(undefined);
+							setCancel(undefined);
 						}}
 					>
 						{past ? "Past" : "Upcoming"}
 					</button>
 				))}
 			</div>
-			{agenda.isPending && (
+			{!history && !unavailable && needsAction > 0 && (
+				<p role="status" className="mt-4 rounded-lg bg-pink-50 p-3 text-sm font-medium text-pink-900">
+					{isCoordinator
+						? `${needsAction} change request${needsAction === 1 ? "" : "s"} to review`
+						: `${needsAction} appointment${needsAction === 1 ? "" : "s"} awaiting your response`}
+				</p>
+			)}
+			{agenda.isPending && !agenda.isPaused && (
 				<p role="status" className="py-6">
 					Loading schedule…
 				</p>
 			)}
-			{agenda.isSuccess && !rows.length && (
+			{!unavailable && !rows.length && (
 				<p className="py-8 text-gray-600">
 					No {history ? "past" : "upcoming"} appointments.
 				</p>
@@ -288,7 +330,7 @@ export default function Schedule() {
 						(f) => f.id === row.foster_id
 					);
 					return (
-						<li key={row.id} className="py-5 [overflow-wrap:anywhere]">
+						<li key={row.id + ":" + row.revision} className="py-5 [overflow-wrap:anywhere]">
 							<div className="flex flex-wrap items-baseline justify-between gap-2">
 								<h2 className="font-semibold text-lg">
 									{appointmentKinds[row.kind]}
@@ -317,22 +359,22 @@ export default function Schedule() {
 							{!history && row.status !== "cancelled" && !editor && (
 								<fieldset
 									className="flex flex-wrap gap-2 mt-3"
-									disabled={action.isPending}
+									disabled={action.isPending || unavailable}
 								>
 									{isCoordinator ? (
-										cancelId === row.id ? (
+										cancel?.id === row.id && cancel.revision === row.revision ? (
 											<>
 												<button
 													className={primary}
 													onClick={() =>
-														action.mutate(() => respond(row, "cancelled"))
+														action.mutate(() => respond(cancel, "cancelled"))
 													}
 												>
 													Confirm cancellation
 												</button>
 												<button
 													className={button}
-													onClick={() => setCancelId(undefined)}
+													onClick={() => setCancel(undefined)}
 												>
 													Keep appointment
 												</button>
@@ -341,14 +383,14 @@ export default function Schedule() {
 											<>
 												<button
 													className={button}
-													disabled={!participants.data}
+													disabled={missingDetails}
 													onClick={() => open(row)}
 												>
 													Reschedule
 												</button>
 												<button
 													className={button}
-													onClick={() => setCancelId(row.id)}
+													onClick={() => { action.reset(); setCancel(row); }}
 												>
 													Cancel appointment
 												</button>

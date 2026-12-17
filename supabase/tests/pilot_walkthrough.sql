@@ -13,6 +13,8 @@ create policy synthetic_profile_read on profiles for select using (true);
 \ir ../migrations/20261217040000_foster_phone.sql
 \ir ../migrations/20261217102000_reviewed_request.sql
 
+\ir ../migrations/20261217221500_retry_booking.sql
+
 insert into pilot_foster_access(email,organization_id) values ('pilot@example.invalid',md5('one')::uuid);
 insert into auth.users(id,email) values (md5('pilot')::uuid,'pilot@example.invalid');
 update auth.users set email_confirmed_at=now() where email='pilot@example.invalid';
@@ -67,8 +69,8 @@ begin
     perform set_config('test.uid',lead::text,true);
     if not exists(select from animals where id=bean and bio='Playful' and photos->0->>'url'=photo)
     then raise exception 'Missing adoption update'; end if;
-    surgery := schedule_appointment(home,'surgery',slot,'Clinic',bean);
-    pickup := schedule_appointment(home,'supply_pickup',slot+interval '2 hours','Office');
+    surgery := book_appointment(md5('surgery')::uuid,org,lead,home,'surgery',slot,'Clinic',bean);
+    pickup := book_appointment(md5('pickup')::uuid,org,lead,home,'supply_pickup',slot+interval '2 hours','Office',null);
     perform set_config('test.uid',home::text,true);
     perform respond_to_appointment(surgery.id,surgery.revision,'confirmed');
     pickup := respond_to_appointment(pickup.id,pickup.revision,'change_requested');
