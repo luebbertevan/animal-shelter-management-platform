@@ -164,6 +164,9 @@ export default function Dashboard() {
 	const {
 		data: orgPendingRequests = [],
 		isLoading: isLoadingOrgPendingRequests,
+		isError: orgRequestsFailed,
+		isPaused: orgRequestsPaused,
+		refetch: retryOrgRequests,
 	} = useQuery<FosterRequestWithDetails[], Error>({
 		queryKey: ["org-pending-requests", user.id, profile.organization_id],
 		queryFn: () =>
@@ -172,6 +175,7 @@ export default function Dashboard() {
 				sortDirection: "desc",
 			}),
 		enabled: isCoordinator,
+		retry: false,
 	});
 
 	// Derive pending animal and group IDs
@@ -279,7 +283,7 @@ export default function Dashboard() {
 	// Coordinator org pending requests section visibility
 	const hasOrgPendingRequests = orgPendingRequests.length > 0;
 	const showOrgPendingSection =
-		isCoordinator && (isLoadingOrgPendingRequests || hasOrgPendingRequests);
+		isCoordinator && (isLoadingOrgPendingRequests || orgRequestsFailed || orgRequestsPaused || hasOrgPendingRequests);
 
 	// Only show section if loading (we don't know yet if there are items) or if there are items
 	// After loading completes, if there are no items, the section will not appear
@@ -317,7 +321,14 @@ export default function Dashboard() {
 								View All
 							</Link>
 						</div>
-						{isLoadingOrgPendingRequests ? (
+						{orgRequestsFailed || orgRequestsPaused ? (
+							<div role="alert" className="text-sm text-amber-900">
+								Pending requests could not be verified.
+								<button type="button" className="block min-h-11 underline" onClick={() => void retryOrgRequests()}>
+									Retry pending requests
+								</button>
+							</div>
+						) : isLoadingOrgPendingRequests ? (
 							<LoadingSpinner message="Loading pending requests..." />
 						) : (
 							<ul className="space-y-3">
@@ -326,6 +337,9 @@ export default function Dashboard() {
 										request.animal?.name ||
 										request.group?.name ||
 										"Unnamed";
+									if (!request.group && !request.animal) {
+										return <li key={request.id}>Placement details unavailable. Open the request queue to review.</li>;
+									}
 									const isGroup = !!request.group;
 									const entityLink = isGroup
 										? `/groups/${request.group?.id}`
@@ -421,7 +435,7 @@ export default function Dashboard() {
 												>
 													{entityName}
 												</Link>
-												<div className="flex items-center gap-2 text-xs text-gray-500">
+												<div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 [overflow-wrap:anywhere]">
 													<Link
 														to={`/fosters/${request.foster_profile_id}`}
 														className="text-pink-600 hover:text-pink-700 hover:underline"

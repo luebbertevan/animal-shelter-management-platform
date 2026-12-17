@@ -1,5 +1,6 @@
-import { useEffect, useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { refreshPlacement } from "../lib/refreshPlacement";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../lib/supabase";
 import { useProtectedAuth } from "./useProtectedAuth";
 
@@ -63,6 +64,19 @@ export function useUnreadChats(poll = false) {
 		refetchInterval: poll ? 30_000 : false,
 		retry: 1,
 	});
+
+	// The navigation poll also recovers missed placement events. Only refresh
+	// when the server's incoming IDs change, never on local read receipts.
+	const client = useQueryClient();
+	const previous = useRef<{ prefix: string; ids: string } | null>(null);
+	useEffect(() => {
+		if (!poll || !data) return;
+		const ids = JSON.stringify(data.map(row => [row.id, row.messages[0]?.id]).sort());
+		if (previous.current?.prefix === prefix && previous.current.ids !== ids) {
+			void refreshPlacement(client, user.id, org);
+		}
+		previous.current = { prefix, ids };
+	}, [poll, data, prefix, client, user.id, org]);
 
 	// Stable primitive snapshot for same-tab updates and other open tabs.
 	const snapshot = () => JSON.stringify(data?.map(row => readId(prefix + row.id)) ?? []);

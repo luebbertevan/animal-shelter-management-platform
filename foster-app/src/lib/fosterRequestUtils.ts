@@ -1,6 +1,6 @@
 import { supabase } from "./supabase";
 import { placementError } from "./placementError";
-import type { Animal, AnimalGroup } from "../types";
+import type { Animal, AnimalGroup, FosterRequest } from "../types";
 
 export function reviewRequestTarget(target: Animal | AnimalGroup, origin: string) {
 	const group = "animal_ids" in target;
@@ -60,28 +60,42 @@ export async function cancelFosterRequest(
 	throw placementError(error);
 }
 
-async function reviewRequest(
-	approve: boolean, requestId: string, organizationId: string,
-	coordinatorId: string, message?: string
+// Only the exact decision can confirm a lost response. A missing pending
+// row could also mean cancellation or a competing coordinator's decision.
+export async function reviewRequest(
+	approve: boolean, request: FosterRequest, organizationId: string,
+	coordinatorId: string, message: string
 ) {
-	const { error } = await supabase.rpc("review_placement_request", {
+	const note = message.trim() || null;
+	const { data, error } = await supabase.rpc("review_placement_request", {
 		p_organization_id: organizationId,
-		p_request_id: requestId,
+		p_request_id: request.id,
 		p_coordinator_id: coordinatorId,
 		p_approve: approve,
-		p_message: message?.trim() || null,
+		p_message: note,
 	});
+	type Receipt = Pick<FosterRequest, "id" | "organization_id" | "foster_profile_id" | "animal_id" |
+		"group_id" | "status" | "resolved_by" | "coordinator_message">;
+	const matches = (row?: Receipt | null) =>
+		row?.id === request.id && row.organization_id === organizationId &&
+		row.foster_profile_id === request.foster_profile_id &&
+		(row.animal_id ?? null) === (request.animal_id ?? null) &&
+		(row.group_id ?? null) === (request.group_id ?? null) &&
+		row.resolved_by === coordinatorId && row.status === (approve ? "approved" : "denied") &&
+		row.coordinator_message === note;
+	if (!error && matches(data?.request)) return;
+	if (error?.code === "PGRST202") throw placementError(error);
+	const { data: saved, error: readError } = await supabase.from("foster_requests")
+		.select("id, organization_id, animal_id, group_id, foster_profile_id, status, resolved_by, coordinator_message")
+		.eq("id", request.id).eq("organization_id", organizationId)
+		.eq("foster_profile_id", request.foster_profile_id).maybeSingle();
+	if (!readError && matches(saved)) return;
+	if (!readError && saved?.status === "cancelled") {
+		throw new Error("The foster cancelled this request. No decision was sent.");
+	}
+	if (!readError && saved && saved.status !== "pending") {
+		throw new Error("A different decision was saved. Check the placement and chat.");
+	}
 	if (error) throw placementError(error);
-}
-
-export function approveFosterRequest(
-	requestId: string, organizationId: string, coordinatorId: string, message?: string
-) {
-	return reviewRequest(true, requestId, organizationId, coordinatorId, message);
-}
-
-export function denyFosterRequest(
-	requestId: string, organizationId: string, coordinatorId: string, message?: string
-) {
-	return reviewRequest(false, requestId, organizationId, coordinatorId, message);
+	throw new Error("Could not verify this decision. Check the placement and chat.");
 }

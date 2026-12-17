@@ -40,10 +40,11 @@ jobs:
       - name: Verify pilot workflows with synthetic API responses
         working-directory: foster-app
         run: |
-          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.62.1
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.62.1 pg@8.23.1
+          PATH="$(pg_config --bindir):$PATH" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test ../supabase/tests/decision-race.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node e2e/schedule.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/onboarding.cjs
-          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/request-board.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/request-board.cjs e2e/decisions.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/intake.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/record-lifecycle.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/group-placement.cjs e2e/animal-placement.cjs

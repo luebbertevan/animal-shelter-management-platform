@@ -1,0 +1,81 @@
+// Run with node --test, pg installed, and PostgreSQL's bin directory on PATH.
+// Start a fresh local cluster with a random loopback port and ephemeral password. Never use a project URL.
+const { test } = require("node:test");
+const { Client } = require("pg");
+const { execFileSync } = require("node:child_process");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { setTimeout: sleep } = require("node:timers/promises");
+
+function fixture(file) {
+	return fs.readFileSync(file, "utf8").replace(/^\\set .*$/gm, "")
+		.replace(/^\\ir (.*)$/gm, (_, relative) => fixture(path.resolve(path.dirname(file), relative)));
+}
+
+test("only the winning decision changes placement and posts a linked notice", async () => {
+	const root = fs.mkdtempSync("/tmp/fosty-race-");
+	const dir = path.join(root, "cluster");
+	const { randomInt, randomBytes } = require("node:crypto");
+	const port = randomInt(49152, 65536);
+	const password = randomBytes(24).toString("hex");
+	const passwordFile = path.join(root, "init");
+	fs.writeFileSync(passwordFile, password, { mode: 0o600 });
+	const config = { host: "127.0.0.1", user: "pilot", database: "postgres", port, password, ssl: false };
+	const home = new Client(config);
+	const lead = new Client(config);
+	execFileSync("initdb", ["-D", dir, "-U", config.user, "--no-locale", "-E", "UTF8", "-A", "scram-sha-256", "--pwfile=" + passwordFile]);
+	execFileSync("pg_ctl", ["-D", dir, "-l", path.join(root, "server.log"), "-o",
+		"-p " + port + " -c listen_addresses=127.0.0.1 -c unix_socket_directories=''", "-w", "start"]);
+	try {
+		await Promise.all([lead.connect(), home.connect()]);
+		await lead.query(fixture(path.join(__dirname, "request_fixture.sql")) + "\ncommit;");
+		for (const [client, person] of [[lead, "lead"], [home, "foster"]]) {
+			await client.query("set role authenticated; set statement_timeout='8s'");
+			await client.query("select set_config('test.uid',md5($1),false)", [person]);
+		}
+		const org = "md5('one')::uuid";
+		const solo = "md5('solo')::uuid";
+		const pair = "md5('group')::uuid";
+		const decide = "select review_placement_request(" + org + ",$1,md5('lead')::uuid,$2,'Decision')";
+		const cancel = "select cancel_foster_request(" + org + ",$1,'Change of plans')";
+		for (const [winner, grouped] of [["cancelled", false], ["denied", false], ["approved", true]]) {
+			const target = grouped ? "null," + pair : solo + ",null";
+			const id = (await home.query("select id from create_foster_request(" + org + "," + target + ")")).rows[0].id;
+			const first = winner === "cancelled" ? home : lead;
+			const second = first === home ? lead : home;
+			const before = (await first.query("select count(*)::int n from messages")).rows[0].n;
+			await first.query("begin");
+			if (first === home) await home.query(cancel, [id]);
+			else await lead.query(decide, [id, winner === "approved"]);
+			const waiting = (second === home ? home.query(cancel, [id]) : lead.query(decide, [id, true]))
+				.then(() => "unexpected success", err => err.message);
+			let blocked = false;
+			for (let i = 0; i < 100 && !blocked; ++i) {
+				const result = await first.query("select pg_backend_pid() = any(pg_blocking_pids($1)) as blocked", [second.processID]);
+				blocked = result.rows[0].blocked;
+				if (!blocked) await sleep(15);
+			}
+			await first.query("commit");
+			assert.ok(blocked, "second session must actually wait on the placement lock");
+			assert.match(await waiting, /Request is no longer pending/);
+			const saved = await lead.query("select status, resolved_by=md5($2)::uuid as actor from foster_requests where id=$1",
+				[id, first === home ? "foster" : "lead"]);
+			assert.deepEqual(saved.rows, [{ status: winner, actor: true }]);
+			const rows = await home.query("select current_foster_id=md5('foster')::uuid as assigned, foster_visibility from animals where " +
+				(grouped ? "group_id=" + pair : "id=" + solo));
+			assert.deepEqual(rows.rows, grouped ? Array(2).fill({ assigned: true, foster_visibility: "not_visible" }) :
+				[{ assigned: null, foster_visibility: "available_future" }]);
+			assert.equal((await home.query("select count(*)::int n from messages")).rows[0].n, before + 1);
+			const linked = await home.query("select count(*)::int n from messages m join message_links l on l.message_id=m.id " +
+				"where m.conversation_id=md5('chat')::uuid and m.sender_id=md5($1)::uuid and " +
+				(grouped ? "l.group_id=" + pair : "l.animal_id=" + solo) + " and m.content like $2",
+				[first === home ? "foster" : "lead", first === home ? "Change of plans" : "%Decision"]);
+			assert.equal(linked.rows[0].n, 1);
+		}
+	} finally {
+		await Promise.allSettled([home.end(), lead.end()]);
+		execFileSync("pg_ctl", ["-D", dir, "-w", "stop"]);
+		fs.rmSync(root, { recursive: true });
+	}
+});

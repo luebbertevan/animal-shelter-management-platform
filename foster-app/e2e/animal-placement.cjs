@@ -72,6 +72,9 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 				if (mode === "lost" && writes.length === 1) return route.abort("failed");
 				return reply(data.p_attempt);
 			}
+			if (target === "review_placement_request") return reply({ request: {
+				...request, status: "denied", resolved_by: user, coordinator_message: data.p_message,
+			} });
 			return reply(request);
 		}
 		if (target === "profiles") {

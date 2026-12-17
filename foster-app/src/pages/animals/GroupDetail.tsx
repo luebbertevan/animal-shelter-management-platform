@@ -26,12 +26,7 @@ import {
 	fetchPendingRequestsForGroupWithDetails,
 	type FosterRequestWithDetails,
 } from "../../lib/fosterRequestQueries";
-import {
-	approveFosterRequest,
-	denyFosterRequest,
-} from "../../lib/fosterRequestUtils";
-import RequestApprovalDialog from "../../components/fosters/RequestApprovalDialog";
-import RequestDenialDialog from "../../components/fosters/RequestDenialDialog";
+import RequestDecisions from "../../components/fosters/RequestDecisions";
 import { isOffline } from "../../lib/errorUtils";
 import { DETAIL_HEADER_BOTTOM } from "../../constants/detailPageLayout";
 import {
@@ -82,12 +77,6 @@ export default function GroupDetail() {
 	// Foster request state
 	const [requestDraft, setRequestDraft] = useState<RequestReview | null>(null);
 	const [cancelTarget, setCancelTarget] = useState<{ id: string; request: string } | null>(null);
-
-	// Coordinator request management state
-	const [selectedRequest, setSelectedRequest] =
-		useState<FosterRequestWithDetails | null>(null);
-	const [isApprovalDialogOpen, setIsApprovalDialogOpen] = useState(false);
-	const [isDenialDialogOpen, setIsDenialDialogOpen] = useState(false);
 
 	// Unassignment state
 	const [isUnassignmentDialogOpen, setIsUnassignmentDialogOpen] = useState(false);
@@ -220,12 +209,16 @@ export default function GroupDetail() {
 	// Fetch all pending requests for this group (for coordinators)
 	const {
 		data: coordinatorPendingRequests = [],
-		refetch: refetchCoordinatorPendingRequests,
+		refetch: retryReview,
+		isFetching: checkingReview,
+		isSuccess: reviewReady,
+		isPaused: reviewPaused,
 	} = useQuery<FosterRequestWithDetails[], Error>({
 		queryKey: [
 			"coordinator-pending-requests-group",
-			id,
+			user.id,
 			profile.organization_id,
+			id,
 		],
 		queryFn: async () => {
 			if (!id || !isCoordinator) {
@@ -236,6 +229,7 @@ export default function GroupDetail() {
 				profile.organization_id
 			);
 		},
+		retry: false,
 		enabled: !!id && isCoordinator,
 	});
 
@@ -414,72 +408,6 @@ export default function GroupDetail() {
 		});
 	};
 
-	// Handle approve request (coordinator)
-	const handleApproveRequest = async (message: string) => {
-		if (!selectedRequest) return;
-
-		await approveFosterRequest(
-			selectedRequest.id,
-			profile.organization_id,
-			user.id,
-			message
-		);
-
-		// Invalidate queries
-		await queryClient.invalidateQueries({
-			queryKey: ["groups", user.id, profile.organization_id, id],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["group-animals", user.id, profile.organization_id],
-		});
-		await refetchCoordinatorPendingRequests();
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-all-animals"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-groups"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["org-pending-requests"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["foster-requests"],
-		});
-	};
-
-	// Handle deny request (coordinator)
-	const handleDenyRequest = async (message: string) => {
-		if (!selectedRequest) return;
-
-		await denyFosterRequest(
-			selectedRequest.id,
-			profile.organization_id,
-			user.id,
-			message
-		);
-
-		// Invalidate queries
-		await queryClient.invalidateQueries({
-			queryKey: ["groups", user.id, profile.organization_id, id],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["group-animals", user.id, profile.organization_id],
-		});
-		await refetchCoordinatorPendingRequests();
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-all-animals"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-groups"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["org-pending-requests"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["foster-requests"],
-		});
-	};
-
 	// Handle unassignment (coordinator)
 	const handleUnassign = async (
 		newStatus: AnimalStatus,
@@ -529,7 +457,7 @@ export default function GroupDetail() {
 				queryKey: ["fosters-needed-groups"],
 			});
 			await queryClient.invalidateQueries({
-				queryKey: ["coordinator-pending-requests-group", id, profile.organization_id],
+				queryKey: ["coordinator-pending-requests-group", user.id, profile.organization_id, id],
 			});
 			await queryClient.invalidateQueries({
 				queryKey: ["org-pending-requests"],
@@ -674,7 +602,7 @@ export default function GroupDetail() {
 
 					{/* Coordinator placement + pending requests (always show for coordinators) */}
 					{isCoordinator && (
-							<div className="mb-6 space-y-3">
+							<div className="mb-6 space-y-3 [overflow-wrap:anywhere]">
 								{/* Current foster (only if assigned) */}
 								{group.current_foster_id && (
 									<div className="flex items-center justify-between">
@@ -750,72 +678,15 @@ export default function GroupDetail() {
 									</div>
 								)}
 
-								{coordinatorPendingRequests.length > 0 && (
-									<div>
-										<h3 className="text-sm font-medium text-gray-700 mb-2">
-											Pending Requests (
-											{coordinatorPendingRequests.length}
-											)
-										</h3>
-										<ul className="space-y-2">
-											{coordinatorPendingRequests.map(
-												(request) => (
-													<li
-														key={request.id}
-														className="flex items-center justify-between bg-white p-3 rounded border border-gray-200"
-													>
-														<div className="flex-1 min-w-0">
-															<Link
-																to={`/fosters/${request.foster_profile_id}`}
-																className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
-															>
-																{safeFosterLabel(
-																	request.foster_name
-																)}
-															</Link>
-															<p className="text-xs text-gray-500 mt-0.5">
-																Requested{" "}
-																{formatDateForDisplay(
-																	request.created_at
-																)}
-															</p>
-														</div>
-														<div className="flex gap-2 ml-3">
-															<button
-																type="button"
-																onClick={() => {
-																	setSelectedRequest(
-																		request
-																	);
-																	setIsApprovalDialogOpen(
-																		true
-																	);
-																}}
-																className="px-3 py-1.5 bg-green-500 text-white rounded text-sm font-medium hover:bg-green-600 transition-colors"
-															>
-																Accept
-															</button>
-															<button
-																type="button"
-																onClick={() => {
-																	setSelectedRequest(
-																		request
-																	);
-																	setIsDenialDialogOpen(
-																		true
-																	);
-																}}
-																className="px-3 py-1.5 bg-red-500 text-white rounded text-sm font-medium hover:bg-red-600 transition-colors"
-															>
-																Deny
-															</button>
-														</div>
-													</li>
-												)
-											)}
-										</ul>
-									</div>
-								)}
+								<RequestDecisions
+									key={JSON.stringify([user.id, profile.organization_id, id])}
+									groupSize={group.animal_ids?.length ?? 0}
+									name={group.name || "Unnamed Group"}
+									rows={coordinatorPendingRequests}
+									busy={checkingReview}
+									ready={reviewReady && !reviewPaused}
+									retry={() => void retryReview()}
+								/>
 							</div>
 						)}
 
@@ -1133,34 +1004,6 @@ export default function GroupDetail() {
 				/>
 			)}
 
-			{/* Request Approval Dialog (coordinator) */}
-			{selectedRequest && group && (
-				<RequestApprovalDialog
-					isOpen={isApprovalDialogOpen}
-					onClose={() => {
-						setIsApprovalDialogOpen(false);
-						setSelectedRequest(null);
-					}}
-					onConfirm={handleApproveRequest}
-					fosterName={selectedRequest.foster_name}
-					animalOrGroupName={group.name || "Unnamed Group"}
-				/>
-			)}
-
-			{/* Request Denial Dialog (coordinator) */}
-			{selectedRequest && group && (
-				<RequestDenialDialog
-					isOpen={isDenialDialogOpen}
-					onClose={() => {
-						setIsDenialDialogOpen(false);
-						setSelectedRequest(null);
-					}}
-					onConfirm={handleDenyRequest}
-					fosterName={selectedRequest.foster_name}
-					animalOrGroupName={group.name || "Unnamed Group"}
-				/>
-			)}
-
 			{/* Unassignment Dialog (coordinator) */}
 			{group?.current_foster_id && fosterName && (
 				<UnassignmentDialog
@@ -1175,7 +1018,7 @@ export default function GroupDetail() {
 					animalOrGroupName={group.name || "Unnamed Group"}
 					isGroup={true}
 					animalCount={animals.length}
-					hasPendingRequests={coordinatorPendingRequests.length > 0}
+					hasPendingRequests={!reviewReady || reviewPaused || checkingReview || coordinatorPendingRequests.length > 0}
 				/>
 			)}
 

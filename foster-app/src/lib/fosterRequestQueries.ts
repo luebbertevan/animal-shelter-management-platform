@@ -227,10 +227,10 @@ export async function fetchOrgPendingRequests(
 
 	const { data, error } = await query;
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);
@@ -312,10 +312,10 @@ export async function fetchPendingRequestsForAnimalWithDetails(
 		.eq("status", "pending")
 		.order("created_at", { ascending: true });
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);
@@ -367,10 +367,10 @@ export async function fetchPendingRequestsForGroupWithDetails(
 		.eq("status", "pending")
 		.order("created_at", { ascending: true });
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);
