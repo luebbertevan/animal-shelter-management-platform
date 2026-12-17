@@ -152,10 +152,12 @@ export default function Dashboard() {
 	const {
 		data: pendingRequests = [],
 		isLoading: isLoadingPendingRequests,
+		isSuccess: requestsReady,
 	} = useQuery<FosterRequest[], Error>({
 		queryKey: ["pending-requests", user.id, profile.organization_id],
 		queryFn: () => fetchMyPendingRequests(user.id, profile.organization_id),
 		enabled: isFoster,
+		retry: false,
 	});
 
 	// Fetch org-wide pending requests for coordinators
@@ -272,7 +274,7 @@ export default function Dashboard() {
 	const hasPendingItems =
 		pendingAnimals.length > 0 || pendingGroups.length > 0;
 	const showPendingSection =
-		isFoster && (isLoadingPendingRequests || hasPendingItems);
+		isFoster && (isLoadingPendingRequests || (requestsReady && hasPendingItems));
 
 	// Coordinator org pending requests section visibility
 	const hasOrgPendingRequests = orgPendingRequests.length > 0;

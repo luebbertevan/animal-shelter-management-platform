@@ -1,3 +1,5 @@
+import { fetchGroupById } from "../../lib/groupQueries";
+import RequestStatus from "../../components/fosters/RequestStatus";
 import { changeAnimalPlacement } from "../../lib/animalPlacement";
 import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
@@ -21,12 +23,11 @@ import { fetchFosterById } from "../../lib/fosterQueries";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import type { AnimalStatus, FosterVisibility } from "../../types";
 import {
-	createAnimalFosterRequest,
+	reviewRequestTarget, submitReviewedRequest, type RequestReview,
 	cancelFosterRequest,
-	checkAnimalInGroup,
 } from "../../lib/fosterRequestUtils";
 import {
-	fetchPendingRequestForAnimal,
+	fetchPendingRequestForAnimal, fetchPendingRequestForGroup,
 	fetchPendingRequestsForAnimalWithDetails,
 	fetchPendingRequestsForGroupWithDetails,
 	type FosterRequestWithDetails,
@@ -40,7 +41,6 @@ import RequestDenialDialog from "../../components/fosters/RequestDenialDialog";
 import { isOffline } from "../../lib/errorUtils";
 import { DETAIL_HEADER_BOTTOM } from "../../constants/detailPageLayout";
 import { calculateAgeFromDOB } from "../../lib/ageUtils";
-import { supabase } from "../../lib/supabase";
 import { getAnimalPhotoPublicUrl, getThumbnailUrl } from "../../lib/photoUtils";
 import {
 	formatDateForDisplay,
@@ -171,13 +171,8 @@ export default function AnimalDetail() {
 	const [assignmentError, setAssignmentError] = useState<string | null>(null);
 
 	// Foster request state
-	const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
-	const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
-	const [groupConfirmation, setGroupConfirmation] = useState<{
-		groupId: string;
-		groupName: string;
-	} | null>(null);
-
+	const [requestDraft, setRequestDraft] = useState<RequestReview | null>(null);
+	const [cancelTarget, setCancelTarget] = useState<{ id: string; request: string } | null>(null);
 	// Coordinator request management state
 	const [selectedRequest, setSelectedRequest] =
 		useState<FosterRequestWithDetails | null>(null);
@@ -209,25 +204,14 @@ export default function AnimalDetail() {
 	});
 
 	// Fetch group name if animal is in a group
-	const { data: groupName } = useQuery<string | null, Error>({
-		queryKey: ["group-name", animal?.group_id],
-		queryFn: async () => {
-			if (!animal?.group_id) {
-				return null;
-			}
-			const { data } = await supabase
-				.from("animal_groups")
-				.select("name")
-				.eq("id", animal.group_id)
-				.single();
-
-			if (!data) {
-				return null;
-			}
-			return data.name || null;
-		},
+	const memberGroup = useQuery({
+		queryKey: ["request-group", user.id, profile.organization_id, animal?.group_id],
+		queryFn: () => fetchGroupById(animal!.group_id!, profile.organization_id),
 		enabled: !!animal?.group_id,
+		retry: false,
 	});
+	const groupName = memberGroup.data?.name;
+
 
 	// Fetch foster name if animal has a current foster
 	const { data: fosterName, isLoading: isLoadingFosterName } = useQuery<
@@ -254,13 +238,13 @@ export default function AnimalDetail() {
 	});
 
 	// Fetch pending request for this animal (for fosters only)
-	const { data: pendingRequest, refetch: refetchPendingRequest } = useQuery<
+	const requestStatus = useQuery<
 		FosterRequest | null,
 		Error
 	>({
 		queryKey: [
 			"pending-request-animal",
-			id,
+			id, animal?.group_id,
 			user.id,
 			profile.organization_id,
 		],
@@ -268,14 +252,21 @@ export default function AnimalDetail() {
 			if (!id || isCoordinator) {
 				return null;
 			}
+			if (animal?.group_id) {
+				return fetchPendingRequestForGroup(animal.group_id, user.id, profile.organization_id);
+			}
 			return fetchPendingRequestForAnimal(
 				id,
 				user.id,
 				profile.organization_id
 			);
 		},
-		enabled: !!id && !isCoordinator,
+		enabled: !!id && !!animal && !isCoordinator,
+		retry: false,
 	});
+	const { refetch: refetchPendingRequest } = requestStatus;
+	const verified = requestStatus.isSuccess && !requestStatus.isFetching && !requestStatus.isPaused;
+	const pendingRequest = verified ? requestStatus.data : null;
 
 	// Fetch all pending requests for this animal (for coordinators)
 	const {
@@ -452,36 +443,44 @@ export default function AnimalDetail() {
 
 	// Check if foster can request this animal
 	const canRequest =
-		!isCoordinator &&
-		animal.foster_visibility !== "not_visible" &&
-		animal.foster_visibility !== "foster_pending" &&
-		animal.current_foster_id !== user.id &&
-		!pendingRequest;
+		!isCoordinator && verified &&
+		(animal.foster_visibility === "available_now" || animal.foster_visibility === "available_future") &&
+		animal.current_foster_id !== user.id && !pendingRequest &&
+		(!animal.group_id || (memberGroup.isSuccess && memberGroup.data.animal_ids?.includes(animal.id)));
 
-	// Handle request button click
-	const handleRequestClick = async () => {
-		if (!id) return;
-
-		// Check if animal is in a group
-		const groupInfo = await checkAnimalInGroup(id, profile.organization_id);
-
-		if (groupInfo.inGroup && groupInfo.groupId) {
-			// Show confirmation dialog about requesting the entire group
-			setGroupConfirmation({
-				groupId: groupInfo.groupId,
-				groupName: groupInfo.groupName || "Unnamed Group",
-			});
-		}
-
-		setIsRequestDialogOpen(true);
+	const handleRequestClick = () => {
+		const target = animal.group_id ? memberGroup.data : animal;
+		if (target && canRequest) setRequestDraft(reviewRequestTarget(target, animal.id));
 	};
 
 	// Handle request confirmation
 	const handleRequestConfirm = async (message: string) => {
-		if (!id) return;
+		if (!requestDraft || requestDraft.origin !== id) throw new Error("Reopen this request.");
+		await submitReviewedRequest(requestDraft, user.id, profile.organization_id, message);
 
-		await createAnimalFosterRequest(
-			id,
+		// Invalidate queries
+		await queryClient.invalidateQueries({
+			queryKey: ["animals", user.id, profile.organization_id, id],
+		});
+		await refetchPendingRequest();
+		await queryClient.invalidateQueries({ queryKey: ["pending-requests", user.id, profile.organization_id] });
+		await queryClient.invalidateQueries({
+			queryKey: ["fosters-needed-all-animals"],
+		});
+		await queryClient.invalidateQueries({
+			queryKey: ["fosters-needed-groups"],
+		});
+
+	};
+
+	// Handle cancel request
+	const handleCancelRequest = async (message: string) => {
+		if (!cancelTarget || cancelTarget.id !== id || cancelTarget.request !== pendingRequest?.id) {
+			throw new Error("Request status changed. Close this dialog and check the latest request.");
+		}
+
+		await cancelFosterRequest(
+			cancelTarget.request,
 			user.id,
 			profile.organization_id,
 			message
@@ -492,31 +491,7 @@ export default function AnimalDetail() {
 			queryKey: ["animals", user.id, profile.organization_id, id],
 		});
 		await refetchPendingRequest();
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-all-animals"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-groups"],
-		});
-
-		setGroupConfirmation(null);
-	};
-
-	// Handle cancel request
-	const handleCancelRequest = async (message: string) => {
-		if (!pendingRequest) return;
-
-		await cancelFosterRequest(
-			pendingRequest.id,
-			profile.organization_id,
-			message
-		);
-
-		// Invalidate queries
-		await queryClient.invalidateQueries({
-			queryKey: ["animals", user.id, profile.organization_id, id],
-		});
-		await refetchPendingRequest();
+		await queryClient.invalidateQueries({ queryKey: ["pending-requests", user.id, profile.organization_id] });
 		await queryClient.invalidateQueries({
 			queryKey: ["fosters-needed-all-animals"],
 		});
@@ -643,7 +618,7 @@ export default function AnimalDetail() {
 				<div className="bg-white rounded-lg shadow-sm p-6">
 					<div className={DETAIL_HEADER_BOTTOM}>
 						<div className="flex items-center justify-between mb-2">
-							<h1 className="text-2xl font-bold text-gray-900">
+							<h1 className="min-w-0 [overflow-wrap:anywhere] text-2xl font-bold text-gray-900">
 								{animal.name?.trim() || "Unnamed Animal"}
 							</h1>
 							{isCoordinator && (
@@ -697,7 +672,7 @@ export default function AnimalDetail() {
 							{!isCoordinator && pendingRequest && (
 								<button
 									type="button"
-									onClick={() => setIsCancelDialogOpen(true)}
+									onClick={() => id && setCancelTarget({ id, request: pendingRequest.id })}
 									className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-purple-100 text-purple-800 hover:bg-purple-200 transition-colors cursor-pointer"
 								>
 									<span>Requested</span>
@@ -908,6 +883,14 @@ export default function AnimalDetail() {
 					{/* Foster Request Actions (foster only - moved to top) */}
 					{!isCoordinator && (
 						<div className="mb-6 space-y-3">
+							<RequestStatus busy={requestStatus.isFetching} unavailable={requestStatus.isError || requestStatus.isPaused}
+								retry={() => void refetchPendingRequest()} />
+							{animal.group_id && (memberGroup.isError ||
+								(memberGroup.isSuccess && !memberGroup.data.animal_ids?.includes(animal.id))) && (
+								<p role="alert">Could not verify this animal’s group.{" "}
+									<button className="underline" onClick={() => memberGroup.refetch()}>Retry group</button>
+								</p>
+							)}
 							{canRequest && (
 								<button
 									type="button"
@@ -1150,28 +1133,26 @@ export default function AnimalDetail() {
 			)}
 
 			{/* Foster Request Dialog */}
-			<FosterRequestDialog
-				isOpen={isRequestDialogOpen}
-				onClose={() => {
-					setIsRequestDialogOpen(false);
-					setGroupConfirmation(null);
-				}}
-				onConfirm={handleRequestConfirm}
-				animalOrGroupName={
-					groupConfirmation?.groupName ||
-					animal.name ||
-					"Unnamed Animal"
-				}
-				isGroup={!!groupConfirmation}
-				groupConfirmation={groupConfirmation || undefined}
-			/>
+			{requestDraft && requestDraft.origin === id && (
+				<FosterRequestDialog
+					isOpen
+					onClose={() => setRequestDraft(null)}
+					onConfirm={handleRequestConfirm}
+					animalOrGroupName={requestDraft.name}
+					isGroup={!!requestDraft.groupId}
+					animalCount={requestDraft.members.length}
+					groupConfirmation={requestDraft.groupId ? {
+						groupId: requestDraft.groupId, groupName: requestDraft.name,
+					} : undefined}
+				/>
+			)}
 
 			{/* Cancel Request Dialog */}
 			<CancelRequestDialog
-				isOpen={isCancelDialogOpen}
-				onClose={() => setIsCancelDialogOpen(false)}
+				isOpen={!!cancelTarget && cancelTarget.id === id}
+				onClose={() => setCancelTarget(null)}
 				onConfirm={handleCancelRequest}
-				animalOrGroupName={animal.name || "Unnamed Animal"}
+				animalOrGroupName={animal.group_id ? groupName || "this group" : animal.name || "Unnamed Animal"}
 			/>
 
 			{/* Request Approval Dialog (coordinator) */}

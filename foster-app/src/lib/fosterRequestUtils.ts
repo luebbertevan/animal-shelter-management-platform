@@ -1,45 +1,63 @@
 import { supabase } from "./supabase";
 import { placementError } from "./placementError";
-import type { FosterRequest } from "../types";
+import type { Animal, AnimalGroup } from "../types";
 
-// Requests, chat messages and links are written together by the database.
-// Never replay the old client-side send after a successful RPC.
-async function submitRequest(
-	animalId: string | null, groupId: string | null, fosterId: string,
-	organizationId: string, message?: string
-): Promise<FosterRequest> {
-	const { data, error } = await supabase.rpc("submit_placement_request", {
+export function reviewRequestTarget(target: Animal | AnimalGroup, origin: string) {
+	const group = "animal_ids" in target;
+	return {
+		origin,
+		attempt: crypto.randomUUID(),
+		name: target.name?.trim() || (group ? "Unnamed Group" : "Unnamed Animal"),
+		groupId: group ? target.id : null,
+		animalId: group ? null : target.id,
+		version: target.updated_at,
+		members: group ? [...target.animal_ids] : [target.id],
+	};
+}
+
+export type RequestReview = ReturnType<typeof reviewRequestTarget>;
+
+// Retry with the original submission ID and snapshot. The RPC either commits
+// the request with its linked chat message or leaves both untouched.
+export async function submitReviewedRequest(
+	review: RequestReview, fosterId: string, organizationId: string, message: string
+) {
+	if (!review.version || !review.members.length) {
+		throw new Error("Refresh and review the current placement before submitting.");
+	}
+	const { data, error } = await supabase.rpc("submit_reviewed_request", {
 		p_organization_id: organizationId,
 		p_foster_id: fosterId,
-		p_animal_id: animalId,
-		p_group_id: groupId,
-		p_message: message?.trim() || null,
+		p_animal_id: review.animalId,
+		p_group_id: review.groupId,
+		p_version: review.version,
+		p_members: review.members,
+		p_attempt: review.attempt,
+		p_message: message.trim() || null,
 	});
-	if (error) throw placementError(error);
-	return data as FosterRequest;
-}
-
-export function createAnimalFosterRequest(
-	animalId: string, fosterId: string, organizationId: string, message?: string
-) {
-	return submitRequest(animalId, null, fosterId, organizationId, message);
-}
-
-export function createGroupFosterRequest(
-	groupId: string, fosterId: string, organizationId: string, message?: string
-) {
-	return submitRequest(null, groupId, fosterId, organizationId, message);
+	if (error?.code === "PGRST202") throw new Error("This database needs the reviewed request update.");
+	if (error?.code === "P0001") throw placementError(error);
+	if (error || data !== review.attempt) {
+		throw new Error("Could not confirm the request. Retry this draft unchanged or check your requests and chat.");
+	}
 }
 
 export async function cancelFosterRequest(
-	requestId: string, organizationId: string, message?: string
+	requestId: string, fosterId: string, organizationId: string, message?: string
 ) {
 	const { error } = await supabase.rpc("cancel_foster_request", {
 		p_organization_id: organizationId,
 		p_request_id: requestId,
 		p_message: message?.trim() || null,
 	});
-	if (error) throw placementError(error);
+	if (!error) return;
+	// A lost response can follow a committed cancellation. Never replay the
+	// notice or infer success from a missing row (approval also removes it).
+	const { data, error: readError } = await supabase.from("foster_requests")
+		.select("id, status").eq("id", requestId).eq("organization_id", organizationId)
+		.eq("foster_profile_id", fosterId).maybeSingle();
+	if (!readError && data?.id === requestId && data.status === "cancelled") return;
+	throw placementError(error);
 }
 
 async function reviewRequest(
@@ -66,36 +84,4 @@ export function denyFosterRequest(
 	requestId: string, organizationId: string, coordinatorId: string, message?: string
 ) {
 	return reviewRequest(false, requestId, organizationId, coordinatorId, message);
-}
-
-/**
- * Check if an animal is in a group
- */
-export async function checkAnimalInGroup(
-	animalId: string,
-	organizationId: string
-): Promise<{ inGroup: boolean; groupId?: string; groupName?: string }> {
-	const { data: animal, error } = await supabase
-		.from("animals")
-		.select("group_id")
-		.eq("id", animalId)
-		.eq("organization_id", organizationId)
-		.single();
-
-	if (error || !animal || !animal.group_id) {
-		return { inGroup: false };
-	}
-
-	// Fetch group name
-	const { data: group } = await supabase
-		.from("animal_groups")
-		.select("name")
-		.eq("id", animal.group_id)
-		.single();
-
-	return {
-		inGroup: true,
-		groupId: animal.group_id,
-		groupName: group?.name || "Unnamed Group",
-	};
 }

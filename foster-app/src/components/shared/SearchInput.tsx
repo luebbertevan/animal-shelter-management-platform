@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 import { MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 
 interface SearchInputProps {
@@ -13,13 +13,24 @@ export default function SearchInput({
 	value, onSearch, label, placeholder = label, disabled = false,
 }: SearchInputProps) {
 	const [localValue, setLocalValue] = useState(value);
+	const [submitted, setSubmitted] = useState<string>();
 	const inputRef = useRef<HTMLInputElement>(null);
 
-	useEffect(() => {
-		setLocalValue(value);
-	}, [value]);
+	// The URL can change before React renders the results. Preserve typing
+	// after our own submission, but follow external navigation (e.g. Back).
+	const [lastTerm, setLastTerm] = useState(value);
+	if (value !== lastTerm) {
+		setLastTerm(value);
+		if (value !== submitted) setLocalValue(value);
+		setSubmitted(undefined);
+	}
 
-	const search = () => onSearch(localValue.trim());
+	const submit = (term: string) => {
+		setLocalValue(term);
+		setSubmitted(term === value ? undefined : term);
+		onSearch(term);
+	};
+	const search = () => submit(localValue.trim());
 
 	return (
 		<div className="flex min-w-0 flex-1 items-center gap-2">
@@ -50,8 +61,7 @@ export default function SearchInput({
 					<button type="button" aria-label="Clear search" disabled={disabled}
 						className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-full text-gray-600 focus:ring-2 focus:ring-pink-500"
 						onClick={() => {
-							setLocalValue("");
-							onSearch("");
+							submit("");
 							inputRef.current?.focus();
 						}}>
 						<XMarkIcon className="size-5" aria-hidden="true" />

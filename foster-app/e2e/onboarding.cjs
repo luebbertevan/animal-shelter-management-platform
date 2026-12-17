@@ -300,12 +300,14 @@ test("foster search supports touch, clear, IME and keyboard across pilot widths"
 	assert.equal(new URL(page.url()).searchParams.has("search"), false);
 	await search.click();
 	await page.waitForURL(url => url.searchParams.get("search") === "Bean");
-	await clear.click();
-	await page.waitForURL(url => !url.searchParams.has("search"));
-	assert.equal(await input.inputValue(), "");
-	await input.fill("Pea");
-	await input.press("Enter");
-	await page.waitForURL(url => url.searchParams.get("search") === "Pea");
+	for (const term of ["Pea", "Bean", "Pea"]) {
+		await clear.click();
+		await page.waitForURL(url => !url.searchParams.has("search"));
+		assert.equal(await input.inputValue(), "");
+		await input.fill(term);
+		await input.press("Enter");
+		await page.waitForURL(url => url.searchParams.get("search") === term);
+	}
 });
 
 test("coordinator search and intake controls have accessible names at 320px", async t => {

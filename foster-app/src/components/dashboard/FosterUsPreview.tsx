@@ -8,7 +8,8 @@ import CancelRequestDialog from "../fosters/CancelRequestDialog";
 import LoadingSpinner from "../ui/LoadingSpinner";
 import { fetchAnimals } from "../../lib/animalQueries";
 import { fetchGroups } from "../../lib/groupQueries";
-import { fetchPendingRequestsForItems } from "../../lib/fosterRequestQueries";
+import { useMyRequests } from "../../hooks/useMyRequests";
+import RequestStatus from "../../components/fosters/RequestStatus";
 import { cancelFosterRequest } from "../../lib/fosterRequestUtils";
 import {
 	buildAnimalMapByGroupMembership,
@@ -45,7 +46,7 @@ function renderCarouselCard(
 	organizationId: string
 ) {
 	if (item.type === "animal") {
-		const pendingRequest = pendingRequestsMap?.get(item.data.id);
+		const pendingRequest = pendingRequestsMap?.get("animal:" + item.data.id);
 		return (
 			<AnimalCard
 				animal={item.data}
@@ -66,7 +67,7 @@ function renderCarouselCard(
 		);
 	}
 
-	const pendingRequest = pendingRequestsMap?.get(item.data.id);
+	const pendingRequest = pendingRequestsMap?.get("group:" + item.data.id);
 	return (
 		<GroupCard
 			group={item.data}
@@ -176,30 +177,9 @@ export default function FosterUsPreview() {
 		[groupsData, animalMapById]
 	);
 
-	const allItemIds = useMemo(() => {
-		const animalIds = animalsData.map((a) => a.id);
-		const groupIds = groupsData.map((g) => g.id);
-		return { animalIds, groupIds };
-	}, [animalsData, groupsData]);
-
-	const { data: pendingRequestsMap, refetch: refetchPendingRequests } =
-		useQuery<Map<string, FosterRequest>>({
-			queryKey: [
-				"pending-requests-batch",
-				user.id,
-				profile.organization_id,
-				allItemIds,
-			],
-			queryFn: async () => {
-				return fetchPendingRequestsForItems(
-					allItemIds.animalIds,
-					allItemIds.groupIds,
-					user.id,
-					profile.organization_id
-				);
-			},
-			enabled: showPreview,
-		});
+	const requests = useMyRequests();
+	const pendingRequestsMap = requests.isSuccess && !requests.isFetching && !requests.isPaused
+		? requests.data : undefined;
 
 	const animalDataMap = useMemo(
 		() => buildFostersNeededAnimalDataMap(allAnimals),
@@ -264,6 +244,7 @@ export default function FosterUsPreview() {
 
 		await cancelFosterRequest(
 			cancelTarget.requestId,
+			user.id,
 			profile.organization_id,
 			message
 		);
@@ -277,7 +258,7 @@ export default function FosterUsPreview() {
 		await queryClient.invalidateQueries({
 			queryKey: ["pending-requests", user.id, profile.organization_id],
 		});
-		await refetchPendingRequests();
+
 	};
 
 	if (!showPreview) {
@@ -300,6 +281,10 @@ export default function FosterUsPreview() {
 				)}
 			</div>
 
+			{!isCoordinator && (
+				<RequestStatus busy={requests.isFetching} unavailable={requests.isError || requests.isPaused}
+					retry={() => void requests.refetch()} />
+			)}
 			{isLoading && (
 				<LoadingSpinner message="Loading foster opportunities..." />
 			)}

@@ -11,6 +11,7 @@ alter table conversations alter column id set default gen_random_uuid();
 create policy synthetic_profile_read on profiles for select using (true);
 \ir ../migrations/20261216041000_pilot_onboarding.sql
 \ir ../migrations/20261217040000_foster_phone.sql
+\ir ../migrations/20261217102000_reviewed_request.sql
 
 insert into pilot_foster_access(email,organization_id) values ('pilot@example.invalid',md5('one')::uuid);
 insert into auth.users(id,email) values (md5('pilot')::uuid,'pilot@example.invalid');
@@ -49,7 +50,9 @@ begin
             jsonb_build_object('id',pea,'name','Pea','status','in_shelter','foster_visibility','available_now')));
     perform save_group_membership(org,pair,md5('intake')::uuid,draft);
     perform set_config('test.uid',home::text,true);
-    req := submit_placement_request(org,home,null,pair,'Available for both');
+    perform submit_reviewed_request(org,home,null,pair,(select updated_at from animal_groups where id=pair),
+        array[bean,pea],md5('pilot-request')::uuid,'Available for both');
+    select * into strict req from foster_requests where submission_id=md5('pilot-request')::uuid;
     perform set_config('test.uid',lead::text,true);
     perform review_placement_request(org,req.id,lead,true,'Approved');
     if (select count(*) from animals where group_id=pair and current_foster_id=home and status='in_foster')<>2

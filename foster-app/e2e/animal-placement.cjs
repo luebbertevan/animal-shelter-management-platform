@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-async function openAnimal(t, role, pending = false, adoption = false) {
+async function openAnimal(t, role, pending = false, adoption = false, mode = "") {
 	const browser = await chromium.launch({
 		executablePath: process.env.CHROMIUM_PATH, channel: process.env.BROWSER_CHANNEL,
 	});
@@ -23,6 +23,7 @@ async function openAnimal(t, role, pending = false, adoption = false) {
 		current_foster_id: null, updated_at: initial, created_at: initial,
 		foster_visibility: pending ? "foster_pending" : "available_now" };
 	const uploads = [];
+	if (mode === "group") animal.group_id = "pair";
 	if (adoption) Object.assign(animal, {
 		current_foster_id: user, status: "in_foster", foster_visibility: "not_visible",
 		photos: [{ url: "mine.jpg", uploaded_by: user }, { url: "kept.jpg", uploaded_by: "lead" }],
@@ -60,10 +61,17 @@ async function openAnimal(t, role, pending = false, adoption = false) {
 					updated_at: "2026-01-02T00:00:00Z" });
 			} else if (target === "review_placement_request" && data.p_approve) {
 				return reply({ code: "P0001", message: "Placement changed. Review the current placement." }, 400);
-			} else if (["submit_placement_request", "cancel_foster_request", "review_placement_request"].includes(target)) {
-				pending = target === "submit_placement_request";
+			} else if (["submit_reviewed_request", "cancel_foster_request", "review_placement_request"].includes(target)) {
+				if (mode === "stale") {
+					return reply({ code: "P0001", message: "Availability or membership changed. Refresh and review the latest details." }, 400);
+				}
+				pending = target === "submit_reviewed_request";
 				animal.foster_visibility = pending ? "foster_pending" : "available_now";
 			} else return reply({}, 400);
+			if (target === "submit_reviewed_request") {
+				if (mode === "lost" && writes.length === 1) return route.abort("failed");
+				return reply(data.p_attempt);
+			}
 			return reply(request);
 		}
 		if (target === "profiles") {
@@ -72,6 +80,10 @@ async function openAnimal(t, role, pending = false, adoption = false) {
 			return reply(id === "eq.home" ? foster : [foster]);
 		}
 		if (target === "animals") return reply(animal);
+		if (target === "animal_groups" && mode === "group") return reply({
+			id: "pair", name: "Litter".repeat(18), updated_at: "2026-01-03T00:00:00Z", animal_ids: ["solo","pea"],
+		});
+		if (target === "foster_requests" && mode === "unavailable") return reply({}, 400);
 		if (target === "foster_requests") return reply(pending ? [request] : []);
 		return reply([]);
 	});
@@ -109,8 +121,9 @@ test("foster submits and cancels without separate message or tag writes", async 
 	await button("Cancel Request").click();
 	await button("Request to Foster").waitFor();
 	assert.deepEqual(writes, [
-		{ target: "submit_placement_request", data: { p_foster_id: "home", p_organization_id: "rescue",
-			p_animal_id: "solo", p_group_id: null, p_message: "Available" } },
+		{ target: "submit_reviewed_request", data: { p_foster_id: "home", p_organization_id: "rescue",
+			p_animal_id: "solo", p_group_id: null, p_message: "Available",
+			p_version: "2026-01-01T00:00:00Z", p_members: ["solo"], p_attempt: writes[0].data.p_attempt } },
 		{ target: "cancel_foster_request", data: { p_request_id: "request",
 			p_organization_id: "rescue", p_message: "Plans changed" } },
 	]);
@@ -173,3 +186,48 @@ test("partial foster upload holds the bio, retry reuses the first file and stale
 	assert.deepEqual(writes[0].data.p_add, [uploads[0], uploads[2]]);
 	assert.equal(await dialog.getByRole("textbox").inputValue(), "Loves toys");
 });
+
+test("request controls stay hidden when a foster's pending status cannot be verified", async t => {
+	const { page, button, writes } = await openAnimal(t, "foster", false, false, "unavailable");
+	await page.getByText(/pending requests could not be verified/).waitFor();
+	assert.equal(await button("Request to Foster").count(), 0);
+	assert.deepEqual(writes, []);
+});
+
+for (const mode of ["lost", "stale", "group"]) {
+	test("reviewed foster submission handles " + mode, async t => {
+		const { page, writes, button } = await openAnimal(t, "foster", false, false, mode);
+		await page.setViewportSize({ width: 320, height: 560 });
+		await button("Request to Foster").click();
+		const dialog = page.getByRole("dialog");
+		const message = dialog.getByRole("textbox");
+		await message.fill("Available for this placement");
+		if (mode === "group") {
+			await dialog.getByText(/requesting the entire group/).waitFor();
+			await dialog.getByText(/2 animals/).waitFor();
+			assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+		}
+		await button("Submit Request").click();
+		if (mode === "stale") {
+			await dialog.getByText(/membership changed/).waitFor();
+			assert.equal(await message.inputValue(), "Available for this placement");
+			assert.equal(writes.length, 1);
+			return;
+		}
+		if (mode === "lost") {
+			await dialog.getByText(/Retry this draft unchanged/).waitFor();
+			await button("Submit Request").click();
+		}
+		await dialog.waitFor({ state: "hidden" });
+		assert.equal(writes.length, mode === "lost" ? 2 : 1);
+		assert.equal(writes[0].target, "submit_reviewed_request");
+		assert.match(writes[0].data.p_attempt, /^[a-f0-9-]{36}$/);
+		if (mode === "lost") assert.deepEqual(writes[0], writes[1]);
+		if (mode === "group") {
+			assert.equal(writes[0].data.p_animal_id, null);
+			assert.equal(writes[0].data.p_group_id, "pair");
+			assert.equal(writes[0].data.p_version, "2026-01-03T00:00:00Z");
+			assert.deepEqual(writes[0].data.p_members, ["solo", "pea"]);
+		}
+	});
+}

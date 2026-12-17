@@ -1,3 +1,4 @@
+import RequestStatus from "../../components/fosters/RequestStatus";
 import { changeGroupPlacement, type PlacementReview } from "../../lib/groupPlacement";
 import { useState, useMemo } from "react";
 import { useParams, useLocation, Link } from "react-router-dom";
@@ -17,7 +18,7 @@ import { fetchAnimalsByIds } from "../../lib/animalQueries";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import type { AnimalStatus, FosterVisibility } from "../../types";
 import {
-	createGroupFosterRequest,
+	reviewRequestTarget, submitReviewedRequest, type RequestReview,
 	cancelFosterRequest,
 } from "../../lib/fosterRequestUtils";
 import {
@@ -79,8 +80,8 @@ export default function GroupDetail() {
 	const [assignmentError, setAssignmentError] = useState<string | null>(null);
 
 	// Foster request state
-	const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
-	const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
+	const [requestDraft, setRequestDraft] = useState<RequestReview | null>(null);
+	const [cancelTarget, setCancelTarget] = useState<{ id: string; request: string } | null>(null);
 
 	// Coordinator request management state
 	const [selectedRequest, setSelectedRequest] =
@@ -189,7 +190,7 @@ export default function GroupDetail() {
 	});
 
 	// Fetch pending request for this group (for fosters only)
-	const { data: pendingRequest, refetch: refetchPendingRequest } = useQuery<
+	const requestStatus = useQuery<
 		FosterRequest | null,
 		Error
 	>({
@@ -210,7 +211,11 @@ export default function GroupDetail() {
 			);
 		},
 		enabled: !!id && !isCoordinator,
+		retry: false,
 	});
+	const { refetch: refetchPendingRequest } = requestStatus;
+	const verified = requestStatus.isSuccess && !requestStatus.isFetching && !requestStatus.isPaused;
+	const pendingRequest = verified ? requestStatus.data : null;
 
 	// Fetch all pending requests for this group (for coordinators)
 	const {
@@ -351,18 +356,42 @@ export default function GroupDetail() {
 
 	// Check if foster can request this group
 	const canRequest =
-		!isCoordinator &&
-		groupFosterVisibility !== "not_visible" &&
-		groupFosterVisibility !== "foster_pending" &&
+		!isCoordinator && verified &&
+		(groupFosterVisibility === "available_now" || groupFosterVisibility === "available_future") &&
+		!!group && animals.length === group.animal_ids.length &&
 		group?.current_foster_id !== user.id &&
 		!pendingRequest;
 
 	// Handle request confirmation
 	const handleRequestConfirm = async (message: string) => {
-		if (!id) return;
+		if (!requestDraft || requestDraft.origin !== id) throw new Error("Reopen this request.");
+		await submitReviewedRequest(requestDraft, user.id, profile.organization_id, message);
 
-		await createGroupFosterRequest(
-			id,
+		// Invalidate queries
+		await queryClient.invalidateQueries({
+			queryKey: ["groups", user.id, profile.organization_id, id],
+		});
+		await queryClient.invalidateQueries({
+			queryKey: ["group-animals", user.id, profile.organization_id],
+		});
+		await refetchPendingRequest();
+		await queryClient.invalidateQueries({ queryKey: ["pending-requests", user.id, profile.organization_id] });
+		await queryClient.invalidateQueries({
+			queryKey: ["fosters-needed-all-animals"],
+		});
+		await queryClient.invalidateQueries({
+			queryKey: ["fosters-needed-groups"],
+		});
+	};
+
+	// Handle cancel request
+	const handleCancelRequest = async (message: string) => {
+		if (!cancelTarget || cancelTarget.id !== id || cancelTarget.request !== pendingRequest?.id) {
+			throw new Error("Request status changed. Close this dialog and check the latest request.");
+		}
+
+		await cancelFosterRequest(
+			cancelTarget.request,
 			user.id,
 			profile.organization_id,
 			message
@@ -376,32 +405,7 @@ export default function GroupDetail() {
 			queryKey: ["group-animals", user.id, profile.organization_id],
 		});
 		await refetchPendingRequest();
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-all-animals"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-groups"],
-		});
-	};
-
-	// Handle cancel request
-	const handleCancelRequest = async (message: string) => {
-		if (!pendingRequest) return;
-
-		await cancelFosterRequest(
-			pendingRequest.id,
-			profile.organization_id,
-			message
-		);
-
-		// Invalidate queries
-		await queryClient.invalidateQueries({
-			queryKey: ["groups", user.id, profile.organization_id, id],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["group-animals", user.id, profile.organization_id],
-		});
-		await refetchPendingRequest();
+		await queryClient.invalidateQueries({ queryKey: ["pending-requests", user.id, profile.organization_id] });
 		await queryClient.invalidateQueries({
 			queryKey: ["fosters-needed-all-animals"],
 		});
@@ -629,7 +633,7 @@ export default function GroupDetail() {
 					)}
 					<div className={DETAIL_HEADER_BOTTOM}>
 						<div className="flex items-center justify-between mb-2">
-							<h1 className="text-2xl font-bold text-gray-900">
+							<h1 className="min-w-0 [overflow-wrap:anywhere] text-2xl font-bold text-gray-900">
 								{group.name?.trim() || "Unnamed Group"}
 							</h1>
 							{isCoordinator && (
@@ -659,7 +663,7 @@ export default function GroupDetail() {
 							{!isCoordinator && pendingRequest && (
 								<button
 									type="button"
-									onClick={() => setIsCancelDialogOpen(true)}
+									onClick={() => id && setCancelTarget({ id, request: pendingRequest.id })}
 									className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-purple-100 text-purple-800 hover:bg-purple-200 transition-colors cursor-pointer"
 								>
 									Requested
@@ -818,10 +822,12 @@ export default function GroupDetail() {
 					{/* Foster Request Actions (foster only - moved to top) */}
 					{!isCoordinator && (
 						<div className="mb-6">
+							<RequestStatus busy={requestStatus.isFetching} unavailable={requestStatus.isError || requestStatus.isPaused}
+								retry={() => void refetchPendingRequest()} />
 							{canRequest && (
 								<button
 									type="button"
-									onClick={() => setIsRequestDialogOpen(true)}
+									onClick={() => setRequestDraft(reviewRequestTarget(group, group.id))}
 									className="px-4 py-2 bg-pink-500 text-white rounded-md hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
 								>
 									Request to Foster
@@ -833,7 +839,7 @@ export default function GroupDetail() {
 										You have a pending request for this group.{" "}
 										<button
 											type="button"
-											onClick={() => setIsCancelDialogOpen(true)}
+											onClick={() => id && setCancelTarget({ id, request: pendingRequest.id })}
 											className="font-medium underline hover:text-purple-900"
 										>
 											Cancel request
@@ -1106,22 +1112,22 @@ export default function GroupDetail() {
 			)}
 
 			{/* Foster Request Dialog */}
-			{group && (
+			{requestDraft && requestDraft.origin === id && (
 				<FosterRequestDialog
-					isOpen={isRequestDialogOpen}
-					onClose={() => setIsRequestDialogOpen(false)}
+					isOpen
+					onClose={() => setRequestDraft(null)}
 					onConfirm={handleRequestConfirm}
-					animalOrGroupName={group.name || "Unnamed Group"}
-					isGroup={true}
-					animalCount={animals.length}
+					animalOrGroupName={requestDraft.name}
+					isGroup
+					animalCount={requestDraft.members.length}
 				/>
 			)}
 
 			{/* Cancel Request Dialog */}
 			{group && (
 				<CancelRequestDialog
-					isOpen={isCancelDialogOpen}
-					onClose={() => setIsCancelDialogOpen(false)}
+					isOpen={!!cancelTarget && cancelTarget.id === id}
+					onClose={() => setCancelTarget(null)}
 					onConfirm={handleCancelRequest}
 					animalOrGroupName={group.name || "Unnamed Group"}
 				/>
