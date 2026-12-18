@@ -33,7 +33,7 @@ jobs:
         working-directory: foster-app
         run: |
           bun install --frozen-lockfile
-          bun test ./tests/appointmentTime.test.ts ./tests/appointmentReceipt.test.ts ./tests/intakeRows.test.ts ./tests/groupDraft.test.ts ./tests/recordLifecycle.test.ts ./tests/fosterPhone.test.ts
+          bun test ./tests/appointmentTime.test.ts ./tests/appointmentReceipt.test.ts ./tests/intakeRows.test.ts ./tests/groupDraft.test.ts ./tests/recordLifecycle.test.ts ./tests/fosterPhone.test.ts ./tests/adoptionReceipt.test.ts
           bun run lint
           VITE_SUPABASE_URL=https://pilot.invalid VITE_SUPABASE_ANON_KEY=fixture bun run build
       - uses: actions/setup-node@v6

@@ -953,7 +953,7 @@ export default function AnimalDetail() {
 					fosterProfileId={user.id}
 					initialBio={animal.bio}
 					initialPhotos={animal.photos ?? []}
-					onSaved={() => {
+					onRefresh={() => {
 						queryClient.invalidateQueries({
 							queryKey: [
 								"animals",

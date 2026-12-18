@@ -17,6 +17,8 @@ const setup = fixture(path.join(__dirname, "../../supabase/tests/pilot_fixture.s
 		foster_profile_id = auth.uid() or exists (select from profiles p where p.id=auth.uid()
 			and p.role='coordinator' and p.organization_id=conversations.organization_id));
 	alter table messages enable row level security;
+	create policy test_post on messages for insert with check (sender_id=auth.uid()
+		and exists (select from conversations c where c.id=conversation_id));
 	create policy test_history on messages for select using (
 		exists (select from conversations c where c.id=conversation_id));
 `;
@@ -40,6 +42,9 @@ const reads = {
 		as item from messages m join profiles p on p.id=m.sender_id order by created_at desc`,
 };
 const calls = {
+	save_foster_materials: ["id","org","version","bio","remove","add"],
+	change_group_placement: ["organization_id","group_id","expected_foster","group_version",
+		"member_versions","foster_id","status","visibility","notify","message","include_tag"],
 	submit_reviewed_request: ["organization_id","foster_id","animal_id","group_id","version","members","attempt","message"],
 	review_placement_request: ["organization_id","request_id","coordinator_id","approve","message"],
 	book_appointment: ["id","organization_id","coordinator_id","foster_id","kind","starts_at","location","animal_id"],
@@ -68,6 +73,11 @@ async function serve(route, sessions, admin) {
 		return reply({ access_token: "fixture-" + who, token_type: "bearer", refresh_token: "fixture",
 			expires_in: 3600, user: { id: sessions[who].id, email } });
 	}
+	const publicPhoto = "/storage/v1/object/public/photos/";
+	if (url.pathname.startsWith(publicPhoto)) {
+		const body = sessions.pilot.objects.get(url.pathname.slice(publicPhoto.length));
+		return body ? route.fulfill({ body, contentType: "image/png" }) : route.fulfill({ status: 404 });
+	}
 	const session = sessions[req.headers().authorization.replace(/^Bearer fixture-/, "")];
 	if (session.offline) return route.abort("internetdisconnected");
 	// Concurrent browser reads share one authenticated connection per actor.
@@ -76,6 +86,21 @@ async function serve(route, sessions, admin) {
 		session.ready = result.catch(() => {});
 		return result;
 	};
+	const bucket = "/storage/v1/object/photos/";
+	if (url.pathname.startsWith(bucket)) {
+		assert.equal(req.method(), "POST");
+		assert.equal(session, sessions.pilot);
+		const name = url.pathname.slice(bucket.length);
+		session.uploads.push(name);
+		if (session.uploads.length === 2) return reply({ message: "Interrupted" }, 400);
+		const form = await new Response(req.postDataBuffer(), { headers: req.headers() }).formData();
+		const file = [...form.values()].find(value => value instanceof File);
+		assert.ok(file);
+		assert.ok(!session.objects.has(name));
+		session.objects.set(name, Buffer.from(await file.arrayBuffer()));
+		await admin.query("insert into storage.objects values ('photos',$1,$2)", [name, session.id]);
+		return reply({ Key: "photos/" + name });
+	}
 	const target = url.pathname.split("/").pop();
 	if (req.method() === "POST") {
 		assert.ok(Object.hasOwn(calls, target));
@@ -83,8 +108,18 @@ async function serve(route, sessions, admin) {
 		const keys = calls[target].map(k => "p_" + k);
 		assert.deepEqual(Object.keys(body).sort(), [...keys].sort());
 		const params = keys.map((k,i) => k + " => $" + (i+1)).join(",");
-		const result = await query(`select to_jsonb(${target}(${params})) as item`, keys.map(k => body[k]));
-		return reply(result.rows[0].item);
+		const edit = target === "save_foster_materials";
+		if (edit) session.edits++;
+		try {
+			const result = await query(`select to_jsonb(${target}(${params})) as item`, keys.map(k => body[k]));
+			if (edit && session.edits === 1) return route.abort("failed");
+			return reply(result.rows[0].item);
+		} catch (error) {
+			if (edit && error.code === "P0001" && error.message.startsWith("Animal or placement changed")) {
+				return reply({ code: error.code, message: error.message }, 400);
+			}
+			throw error;
+		}
 	}
 	if (!Object.hasOwn(reads, target)) return reply([]);
 	const q = url.searchParams;
@@ -95,6 +130,7 @@ async function serve(route, sessions, admin) {
 			rows = rows.filter(r => r.status === "change_requested" || r.placement_review);
 		}
 		if (key.includes(".")) continue;
+		if (value === "is.null") rows = rows.filter(r => r[key] === null);
 		if (value.startsWith("eq.")) rows = rows.filter(r => String(r[key]) === value.slice(3));
 		if (value.startsWith("in.(")) rows = rows.filter(r => value.slice(4,-1).split(",").includes(r[key]));
 	}
@@ -115,7 +151,91 @@ async function login(page, actor) {
 	await page.waitForURL("**/dashboard");
 }
 
-test("confirmed household requests a pair, receives approval, confirms surgery and switches accounts", () =>
+async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
+	const editor = await home.context().newPage();
+	await editor.setViewportSize({ width: 320, height: 568 });
+	const url = origin + "/animals/" + bean;
+	await editor.goto(url);
+	const open = button(editor, "Update Adoption Photos & Bio");
+	await open.click();
+	const modal = editor.getByRole("dialog", { name: "Adoption details" });
+	const bio = modal.getByRole("textbox", { name: "Adoption Bio" });
+	const story = "Bean loves chasing ribbons";
+	await bio.fill(story);
+	const png = await editor.evaluate(() => {
+		const canvas = document.createElement("canvas");
+		canvas.width = canvas.height = 12;
+		const context = canvas.getContext("2d");
+		return ["red", "blue"].map(color => {
+			context.fillStyle = color;
+			context.fillRect(0, 0, 12, 12);
+			return canvas.toDataURL().split(",")[1];
+		});
+	});
+	const files = png.map((data, i) => ({ name: "bean " + i + ".png",
+		mimeType: "image/png", buffer: Buffer.from(data, "base64") }));
+	await modal.locator('input[type="file"]').setInputFiles(files);
+	await modal.getByAltText(files[1].name).waitFor();
+	await button(modal, "Save").click();
+	await modal.getByText(/Photo upload failed/).waitFor();
+	assert.equal(await bio.inputValue(), story);
+	assert.equal(sessions.pilot.uploads.length, 2);
+	const snapshot = async () => (await admin.query("select bio,photos,current_foster_id from animals where id=$1", [bean])).rows[0];
+	const partial = await snapshot();
+	assert.equal(partial.bio, null);
+	assert.equal(partial.photos?.length ?? 0, 0);
+	assert.equal(sessions.pilot.edits, 0);
+	assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth));
+	const retry = await button(modal, "Save").boundingBox();
+	assert.ok(retry.height >= 44 && retry.y + retry.height <= 568);
+	// Simulate a commit whose HTTP reply never arrives.
+	await button(modal, "Save").click();
+	await modal.waitFor({ state: "hidden" });
+	await editor.getByText(story, { exact: true }).waitFor();
+	assert.equal(sessions.pilot.edits, 1);
+	const { uploads, objects } = sessions.pilot;
+	assert.equal(uploads.length, 3);
+	const saved = await snapshot();
+	assert.equal(saved.bio, story);
+	assert.deepEqual(saved.photos.map(p => p.url), [uploads[0], uploads[2]]);
+	assert.equal(objects.size, 2);
+	await lead.goto(url);
+	await lead.getByText(story, { exact: true }).waitFor();
+	for (const [index, photo] of saved.photos.entries()) {
+		assert.equal(photo.uploaded_by, sessions.pilot.id);
+		assert.deepEqual(objects.get(photo.url), files[index].buffer);
+		const image = lead.getByAltText("Photo " + (index + 1), { exact: true });
+		await image.scrollIntoViewIfNeeded();
+		await image.evaluate(img => img.decode());
+		assert.ok((await image.getAttribute("src")).endsWith(photo.url));
+	}
+
+	// Keep the original editor open while the coordinator moves the pair.
+	await open.click();
+	await bio.fill("Former household draft");
+	await lead.goto(origin + "/groups/" + pair);
+	await lead.getByRole("link", { name: "Pilot Home" }).waitFor();
+	await button(lead, "Unassign").click();
+	await button(lead, "Confirm").click();
+	await button(lead, "Assign Foster").click();
+	await lead.getByRole("button", { name: /neighbor/i }).click();
+	await button(lead, "Confirm").click();
+	await lead.getByRole("link", { name: /neighbor/i }).waitFor();
+	await button(modal, "Save").click();
+	await modal.getByText(/Animal or placement changed/).waitFor();
+	assert.equal(await bio.inputValue(), "Former household draft");
+	assert.equal(await button(modal, "Save").count(), 0);
+	assert.equal(sessions.pilot.edits, 2);
+	assert.deepEqual(await snapshot(), { ...saved, current_foster_id: sessions.neighbor.id });
+	assert.equal((await admin.query("select from animals where group_id=$1 and current_foster_id=$2",
+		[pair, sessions.neighbor.id])).rowCount, 2);
+	assert.equal((await admin.query("select placement_review from appointments")).rows[0].placement_review, true);
+	await button(modal, "Close editor").click();
+	await open.waitFor({ state: "detached" });
+	await editor.close();
+}
+
+test("approved placement, surgery, adoption photo recovery, transfer and household switch", () =>
 	withCluster(setup, async (leadDB, homeDB, config) => {
 		const admin = new Client(config);
 		const neighbor = new Client(config);
@@ -136,6 +256,7 @@ test("confirmed household requests a pair, receives approval, confirms surgery a
 					({ id, name, status: "in_shelter", foster_visibility: "available_now" })),
 			}]);
 
+			Object.assign(sessions.pilot, { uploads: [], objects: new Map(), edits: 0 });
 			const errors = [];
 			async function mobile() {
 				const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 360, height: 720 } });
@@ -223,6 +344,7 @@ test("confirmed household requests a pair, receives approval, confirms surgery a
 			await lead.clock.fastForward(31_000);
 			await lead.getByRole("link", { name: "Schedule, 1 appointment to review" }).waitFor();
 
+			await adoptionHandoff(home, lead, sessions, admin, pair, bean);
 			await login(await home.context().newPage(), "neighbor");
 			await schedule.getByText("No upcoming appointments.").waitFor();
 			await home.getByRole("link", { name: "Open my chat" }).waitFor();

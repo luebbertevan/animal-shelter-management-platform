@@ -19,10 +19,11 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 	})), user);
 	const writes = [];
 	const initial = "2026-01-01T00:00:00Z";
-	const animal = { id: "solo", name: "Bean", group_id: null, status: "in_shelter",
+	const animal = { id: "solo", organization_id: "rescue", archived_at: null, name: "Bean", group_id: null, status: "in_shelter",
 		current_foster_id: null, updated_at: initial, created_at: initial,
 		foster_visibility: pending ? "foster_pending" : "available_now" };
 	const uploads = [];
+	let checks = 0;
 	if (mode === "group") animal.group_id = "pair";
 	if (adoption) Object.assign(animal, {
 		current_foster_id: user, status: "in_foster", foster_visibility: "not_visible",
@@ -50,9 +51,15 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 			const data = req.postDataJSON();
 			writes.push({ target, data });
 			if (target === "save_foster_materials") {
+				if (mode === "unsaved" && writes.length === 1) return route.abort("failed");
 				if (uploads.length) return reply({ code: "P0001", message: "Animal or placement changed." }, 400);
 				animal.bio = data.p_bio;
 				animal.photos = animal.photos.filter(photo => !data.p_remove.includes(photo.url));
+				if (mode === "uncertain" || mode === "different") {
+					animal.updated_at = "2026-01-02T00:00:00Z";
+					if (mode === "different") animal.bio = "Newer bio";
+					return route.abort("failed");
+				}
 				return reply(animal.id);
 			}
 			if (target === "change_animal_placement") {
@@ -81,6 +88,17 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 			const id = url.searchParams.get("id");
 			if (id === "eq." + user) return reply({ organization_id: "rescue", role });
 			return reply(id === "eq.home" ? foster : [foster]);
+		}
+		if (adoption && target === "animals" && url.searchParams.has("current_foster_id") && url.searchParams.has("id")) {
+			assert.equal(url.searchParams.get("id"), "eq.solo");
+			assert.equal(url.searchParams.get("organization_id"), "eq.rescue");
+			assert.equal(url.searchParams.get("current_foster_id"), "eq.home");
+			assert.equal(url.searchParams.get("archived_at"), "is.null");
+			checks++;
+			if (mode === "uncertain" && checks === 1) return reply({ message: "Offline" }, 400);
+			if (mode === "moved") return reply([]);
+			if (mode === "retry-moved" && checks > 2) return reply([{ ...animal, current_foster_id: "other" }]);
+			return reply([animal]);
 		}
 		if (target === "animals") return reply(animal);
 		if (target === "animal_groups" && mode === "group") return reply({
@@ -232,5 +250,72 @@ for (const mode of ["lost", "stale", "group"]) {
 			assert.equal(writes[0].data.p_version, "2026-01-03T00:00:00Z");
 			assert.deepEqual(writes[0].data.p_members, ["solo", "pea"]);
 		}
+	});
+}
+
+for (const mode of ["moved", "retry-moved"]) {
+	test("placement verification stops stale uploads before storage: " + mode, async t => {
+		const { page, button, writes, uploads } = await openAnimal(t, "foster", false, true, mode);
+		const open = button("Update Adoption Photos & Bio");
+		await open.click();
+		const modal = page.getByRole("dialog", { name: "Adoption details" });
+		const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+		const files = ["a.png", "b.png"].map(name => ({ name, mimeType: "image/png", buffer: Buffer.from(png, "base64") }));
+		await modal.locator('input[type="file"]').setInputFiles(files);
+		await modal.getByAltText("b.png").waitFor();
+		await button("Save").click();
+		if (mode === "retry-moved") {
+			await modal.getByText(/Photo upload failed/).waitFor();
+			await button("Save").click();
+		}
+		await modal.getByRole("alert").filter({ hasText: /Animal or placement changed/ }).waitFor();
+		assert.equal(uploads.length, mode === "moved" ? 0 : 2);
+		assert.equal(writes.length, 0);
+		assert.equal(await button("Save").count(), 0);
+		await page.keyboard.press("Escape");
+		await modal.waitFor({ state: "hidden" });
+		assert.ok(await open.evaluate(el => el === document.activeElement));
+	});
+}
+
+for (const mode of ["uncertain", "different", "unsaved"]) {
+	test("lost adoption response requires a matching profile: " + mode, async t => {
+		const { page, button, writes } = await openAnimal(t, "foster", false, true, mode);
+		await button("Update Adoption Photos & Bio").click();
+		const modal = page.getByRole("dialog", { name: "Adoption details" });
+		const bio = modal.getByRole("textbox");
+		await bio.fill("Playful");
+		await button("Remove photo").click();
+		await button("Save").click();
+		const alert = modal.getByRole("alert");
+		await alert.waitFor();
+		assert.equal(writes.length, 1);
+		assert.equal(await bio.inputValue(), "Playful");
+		if (mode === "different") {
+			await alert.filter({ hasText: /Animal or placement changed/ }).waitFor();
+			assert.equal(await button("Save").count(), 0);
+			await button("Close editor").click();
+			await page.getByText("Newer bio", { exact: true }).waitFor();
+			assert.equal(writes.length, 1);
+			return;
+		}
+		if (mode === "uncertain") {
+			assert.ok(!await bio.isEditable());
+			assert.equal(await button("Save").count(), 0);
+			for (const width of [320, 390, 768, 1280]) {
+				await page.setViewportSize({ width, height: 568 });
+				assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth));
+				const box = await button("Check save").boundingBox();
+				assert.ok(box.y >= 0 && box.height >= 44 && box.y + box.height <= 568);
+			}
+			await button("Check save").press("Enter");
+		} else {
+			await alert.filter({ hasText: /previous version/ }).waitFor();
+			assert.ok(await bio.isEditable());
+			await button("Save").click();
+		}
+		await modal.waitFor({ state: "hidden" });
+		await page.getByText("Playful", { exact: true }).waitFor();
+		assert.equal(writes.length, mode === "uncertain" ? 1 : 2);
 	});
 }

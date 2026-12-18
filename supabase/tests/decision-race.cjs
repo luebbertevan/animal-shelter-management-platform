@@ -120,3 +120,29 @@ raceTest("transfer waits for a reschedule and blocks a concurrent former foster 
 		const rows = await second.query("select id,revision,placement_review,status from appointments");
 		assert.deepEqual(rows.rows, [{ id: next, revision: 2, placement_review: true, status: "scheduled" }]);
 	});
+
+raceTest("a group transfer and a foster adoption edit cannot overwrite each other",
+	fixture(path.join(__dirname, "pilot_fixture.sql")), async (lead, home) => {
+		const edit = `select save_foster_materials(md5('a')::uuid,md5('one')::uuid,$1,'Playful','{}','{}')`;
+		const move = `select change_group_placement(md5('one')::uuid,md5('group')::uuid,md5('foster')::uuid,
+			$1,$2,md5('neighbor')::uuid,'in_foster','not_visible',false,null,false)`;
+		const snapshot = async () => (await lead.query(`select review_snapshot() as review,
+			(to_jsonb(a)->>'updated_at') as stamp from animals a where id=md5('a')::uuid`)).rows[0];
+		const before = await snapshot();
+		await home.query("begin");
+		await home.query(edit, [before.stamp]);
+		const transfer = lead.query(move, [before.review.group, before.review.versions])
+			.then(() => "unexpected success", err => err.message);
+		await releaseAfterWait(home, lead);
+		assert.match(await transfer, /Group members changed/);
+		const current = await snapshot();
+		await lead.query("begin");
+		await lead.query(move, [current.review.group, current.review.versions]);
+		const stale = home.query(`select save_foster_materials(md5('a')::uuid,md5('one')::uuid,$1,'Old draft','{}','{}')`,
+			[current.stamp]).then(() => "unexpected success", err => err.message);
+		await releaseAfterWait(lead, home);
+		assert.match(await stale, /Animal or placement changed/);
+		const rows = await lead.query(`select bio,photos,current_foster_id=md5('neighbor')::uuid as transferred
+			from animals where group_id=md5('group')::uuid order by id=md5('a')::uuid desc`);
+		assert.deepEqual(rows.rows, ["Playful", null].map(bio => ({ bio, photos: [{ url: "demo" }], transferred: true })));
+	});
