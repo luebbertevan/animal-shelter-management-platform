@@ -38,7 +38,7 @@ function App() {
 					<Route path="/schedule" element={<Schedule />} />
 					<Route path="/animals/:id/:slug?" element={<AnimalDetail />} />
 					<Route path="/groups/:id" element={<GroupDetail />} />
-					<Route path="/chat/:conversationId" element={<ConversationDetail />} />
+					<Route path="/chat/:conversationId?" element={<ConversationDetail />} />
 					<Route path="/fosters-needed" element={<FostersNeeded />} />
 					<Route element={<CoordinatorOnlyRoute><Outlet /></CoordinatorOnlyRoute>}>
 						<Route path="/animals" element={<AnimalsList />} />

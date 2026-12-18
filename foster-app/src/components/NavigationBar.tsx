@@ -12,24 +12,6 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../lib/supabase";
 import { useState, useEffect, useRef } from "react";
 
-async function fetchFosterConversation(userId: string, organizationId: string) {
-	const { data, error } = await supabase
-		.from("conversations")
-		.select("id")
-		.eq("type", "foster_chat")
-		.eq("foster_profile_id", userId)
-		.eq("organization_id", organizationId)
-		.maybeSingle();
-
-	if (error) {
-		// Log error but don't fail - return null gracefully
-		console.error("Error fetching foster conversation:", error);
-		return null;
-	}
-
-	return data?.id || null;
-}
-
 // Helper function to check if a route is active
 // Uses exact match or prefix with slash to avoid /fosters matching /fosters-needed
 function isRouteActive(pathname: string, to: string): boolean {
@@ -113,15 +95,6 @@ export default function NavigationBar() {
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement>(null);
 
-	// Fetch conversation ID only for fosters
-	const { data: conversationId } = useQuery<string | null>({
-		queryKey: ["fosterConversation", user.id, profile.organization_id],
-		queryFn: async () => {
-			return fetchFosterConversation(user.id, profile.organization_id);
-		},
-		enabled: isFoster,
-	});
-
 	// Close menu when clicking outside
 	useEffect(() => {
 		const handleClickOutside = (event: MouseEvent) => {
@@ -148,18 +121,7 @@ export default function NavigationBar() {
 	};
 
 	const handleChatClick = () => {
-		if (isCoordinator) {
-			// Coordinators navigate to chat list
-			navigate("/chats");
-		} else if (isFoster) {
-			// Fosters navigate to their household chat
-			if (conversationId) {
-				navigate(`/chat/${conversationId}`);
-			} else {
-				// Fallback to chats list if conversation not found
-				navigate("/chats");
-			}
-		}
+		navigate(isCoordinator ? "/chats" : "/chat");
 	};
 
 	return (

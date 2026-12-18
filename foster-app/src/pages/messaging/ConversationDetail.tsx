@@ -1,50 +1,13 @@
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, Navigate, useNavigate } from "react-router-dom";
 import { useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon } from "@heroicons/react/24/outline";
-import { supabase } from "../../lib/supabase";
+import { fetchConversation } from "../../lib/conversationQueries";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import type { Conversation } from "../../types";
 import MessageList from "../../components/messaging/MessageList";
 import MessageInput from "../../components/messaging/MessageInput";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
-import { getErrorMessage } from "../../lib/errorUtils";
-import { extractFullName } from "../../lib/supabaseUtils";
-
-async function fetchConversation(
-	conversationId: string,
-	organizationId: string
-) {
-	const { data, error } = await supabase
-		.from("conversations")
-		.select(
-			`
-			*,
-			profiles!conversations_foster_profile_id_fkey(full_name)
-		`
-		)
-		.eq("id", conversationId)
-		.eq("organization_id", organizationId)
-		.single();
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to load conversation. Please try again."
-			)
-		);
-	}
-
-	// Extract foster name from joined data
-	const fosterName = extractFullName(data.profiles);
-
-	return {
-		...data,
-		foster_name: fosterName,
-	} as Conversation & { foster_name?: string };
-}
-
 export default function ConversationDetail() {
 	const { conversationId } = useParams<{ conversationId: string }>();
 	const { user, profile } = useProtectedAuth();
@@ -57,38 +20,35 @@ export default function ConversationDetail() {
 
 	const {
 		data: conversation,
-		isLoading,
+		isPaused,
 		isError,
-		error,
+		refetch,
 	} = useQuery<Conversation & { foster_name?: string }, Error>({
-		queryKey: ["conversation", conversationId, profile.organization_id, user.id],
-		queryFn: async () => {
-			if (!conversationId) {
-				throw new Error("Conversation ID is required");
-			}
-			return fetchConversation(conversationId, profile.organization_id);
-		},
-		enabled: !!conversationId,
+		queryKey: ["conversation", conversationId, profile.organization_id, user.id, profile.role],
+		queryFn: () => fetchConversation(
+			conversationId, profile.organization_id, isCoordinator ? undefined : user.id
+		),
+		enabled: !!conversationId || !isCoordinator,
+		retry: false,
 	});
 
-	if (isLoading) {
-		return (
-			<div className="min-h-screen flex items-center justify-center">
-				<LoadingSpinner />
-			</div>
-		);
-	}
+	if (!conversationId && isCoordinator) return <Navigate replace to="/chats" />;
 
-	if (isError) {
+	if (isError || (isPaused && !conversation)) {
 		return (
-			<div className="min-h-screen flex items-center justify-center p-4">
-				<div className="text-center">
-					<p className="text-red-500 mb-4">
-						{error instanceof Error
-							? error.message
-							: "Failed to load conversation"}
-					</p>
-				</div>
+			<div className="p-6 text-center space-y-4">
+				<p role="alert">
+					{isPaused ? "Reconnect to open chat." : "Could not open this chat for your account."}
+				</p>
+				<button className="min-h-11 px-4 rounded bg-pink-700 text-white"
+					onClick={() => void refetch()} disabled={isPaused}>
+					Retry
+				</button>
+				{conversationId && (
+					<Link className="block py-3 underline" to={isCoordinator ? "/chats" : "/chat"} replace>
+						{isCoordinator ? "Back to chats" : "Open my chat"}
+					</Link>
+				)}
 			</div>
 		);
 	}
@@ -102,6 +62,8 @@ export default function ConversationDetail() {
 			</div>
 		);
 	}
+
+	if (!conversationId) return <Navigate replace to={`/chat/${conversation.id}`} />;
 
 	// Determine conversation header text based on user role
 	const getHeaderText = () => {

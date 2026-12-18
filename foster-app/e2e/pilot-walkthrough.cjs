@@ -1,0 +1,244 @@
+// Production browser bundle, simulated Auth/REST transport, real disposable
+// database. No project URL or service key. Realtime is deliberately absent.
+const { chromium } = require("playwright");
+const { Client } = require("pg");
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { fixture, withCluster } = require("../../supabase/tests/local-cluster.cjs");
+
+const origin = "https://app.invalid";
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const setup = fixture(path.join(__dirname, "../../supabase/tests/pilot_fixture.sql")) + `
+	alter table messages add column created_at timestamptz default clock_timestamp();
+	-- Stand-ins for the legacy chat policies omitted from the minimal fixture.
+	alter table conversations enable row level security;
+	create policy test_threads on conversations for select using (
+		foster_profile_id = auth.uid() or exists (select from profiles p where p.id=auth.uid()
+			and p.role='coordinator' and p.organization_id=conversations.organization_id));
+	alter table messages enable row level security;
+	create policy test_history on messages for select using (
+		exists (select from conversations c where c.id=conversation_id));
+`;
+
+// Only fixed statements reach PostgreSQL. Preserve microsecond versions
+// via JSON so changes to the reviewed membership cannot be rounded away.
+const reads = {
+	profiles: "select to_jsonb(p) as item from profiles p where organization_id=md5('one')::uuid",
+	animals: "select to_jsonb(a) as item from animals a where group_id=md5('litter')::uuid",
+	animal_groups: "select to_jsonb(g) as item from animal_groups g where id=md5('litter')::uuid",
+	appointments: "select to_jsonb(a) as item from appointments a",
+	foster_requests: `select to_jsonb(r) || jsonb_build_object('profiles',p,'animal_groups',g) as item
+		from foster_requests r join profiles p on p.id=r.foster_profile_id
+		join animal_groups g on g.id=r.group_id`,
+	conversations: `select to_jsonb(c) || jsonb_build_object('messages',array(
+		select jsonb_build_object('id',m.id) from messages m where m.conversation_id=c.id
+		and sender_id<>auth.uid() order by created_at desc,id desc limit 1)) as item from conversations c`,
+	messages: `select to_jsonb(m) || jsonb_build_object('profiles',p,'message_links',array(
+		select to_jsonb(l) || jsonb_build_object('animal_groups',g)
+		from message_links l join animal_groups g on g.id=l.group_id where l.message_id=m.id))
+		as item from messages m join profiles p on p.id=m.sender_id order by created_at desc`,
+};
+const calls = {
+	submit_reviewed_request: ["organization_id","foster_id","animal_id","group_id","version","members","attempt","message"],
+	review_placement_request: ["organization_id","request_id","coordinator_id","approve","message"],
+	book_appointment: ["id","organization_id","coordinator_id","foster_id","kind","starts_at","location","animal_id"],
+	respond_to_appointment: ["id","revision","status"],
+};
+
+async function serve(route, sessions, admin) {
+	const req = route.request();
+	const url = new URL(req.url());
+	if (url.origin === origin) {
+		const file = req.isNavigationRequest() ? "index.html" : url.pathname.slice(1);
+		return route.fulfill({ path: path.join(__dirname, "../dist", file) }).catch(() => route.abort());
+	}
+	if (url.origin !== "https://pilot.invalid") return route.abort();
+	const reply = (json, status = 200) => route.fulfill({ json, status });
+	if (url.pathname === "/auth/v1/signup") {
+		const { email, data } = req.postDataJSON();
+		assert.equal(email, "pilot@example.invalid");
+		await admin.query("insert into auth.users(id,email,raw_user_meta_data) values ($1,$2,$3)",
+			[sessions.pilot.id, email, data]);
+		return reply({ id: sessions.pilot.id, email, identities: [{}] });
+	}
+	if (url.pathname === "/auth/v1/token") {
+		const { email } = req.postDataJSON();
+		const who = email.split("@")[0];
+		return reply({ access_token: "fixture-" + who, token_type: "bearer", refresh_token: "fixture",
+			expires_in: 3600, user: { id: sessions[who].id, email } });
+	}
+	const session = sessions[req.headers().authorization.replace(/^Bearer fixture-/, "")];
+	if (session.offline) return route.abort("internetdisconnected");
+	// Concurrent browser reads share one authenticated connection per actor.
+	const query = (...args) => {
+		const result = session.ready.then(() => session.db.query(...args));
+		session.ready = result.catch(() => {});
+		return result;
+	};
+	const target = url.pathname.split("/").pop();
+	if (req.method() === "POST") {
+		assert.ok(Object.hasOwn(calls, target));
+		const body = req.postDataJSON();
+		const keys = calls[target].map(k => "p_" + k);
+		assert.deepEqual(Object.keys(body).sort(), [...keys].sort());
+		const params = keys.map((k,i) => k + " => $" + (i+1)).join(",");
+		const result = await query(`select to_jsonb(${target}(${params})) as item`, keys.map(k => body[k]));
+		return reply(result.rows[0].item);
+	}
+	if (!Object.hasOwn(reads, target)) return reply([]);
+	const q = url.searchParams;
+	let rows = (await query(reads[target])).rows.map(r => r.item);
+	for (const [key, value] of q) {
+		if (key === "or" && target === "appointments") {
+			assert.equal(value, "(status.eq.change_requested,placement_review.eq.true)");
+			rows = rows.filter(r => r.status === "change_requested" || r.placement_review);
+		}
+		if (key.includes(".")) continue;
+		if (value.startsWith("eq.")) rows = rows.filter(r => String(r[key]) === value.slice(3));
+		if (value.startsWith("in.(")) rows = rows.filter(r => value.slice(4,-1).split(",").includes(r[key]));
+	}
+	if (req.method() === "HEAD") return route.fulfill({ status: 200, headers: {
+		"access-control-expose-headers": "Content-Range", "content-range": "*/" + rows.length,
+	} });
+	if (req.headers().accept?.includes("vnd.pgrst.object")) {
+		return rows.length === 1 ? reply(rows[0]) : reply({ code: "PGRST116" }, 406);
+	}
+	return reply(rows);
+}
+
+async function login(page, actor) {
+	await page.goto(origin + "/login");
+	await page.getByLabel("Email").fill(actor + "@example.invalid");
+	await page.getByLabel("Password").fill("fixture-only");
+	await button(page, "Log in").click();
+	await page.waitForURL("**/dashboard");
+}
+
+test("confirmed household requests a pair, receives approval, confirms surgery and switches accounts", () =>
+	withCluster(setup, async (leadDB, homeDB, config) => {
+		const admin = new Client(config);
+		const neighbor = new Client(config);
+		const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, channel: process.env.BROWSER_CHANNEL });
+		try {
+			await Promise.all([admin.connect(), neighbor.connect()]);
+			await neighbor.query("set role authenticated; select set_config('test.uid',md5('neighbor'),false)");
+			await homeDB.query("select set_config('test.uid',md5('pilot'),false)");
+			const sessions = {};
+			for (const [name, db] of Object.entries({ lead: leadDB, pilot: homeDB, neighbor })) {
+				sessions[name] = { db, ready: Promise.resolve(), id: (await db.query("select auth.uid()")).rows[0].uid };
+			}
+			const { pair, bean, pea } = (await leadDB.query(`select md5('litter')::uuid pair,
+				md5('bean')::uuid bean, md5('pea')::uuid pea`)).rows[0];
+			await leadDB.query("select save_group_membership(md5('one')::uuid,$1,md5('intake')::uuid,$2)", [pair, {
+				animal_ids: [bean, pea], priority: false, versions: {}, name: "Bean and Pea", photos: [],
+				intake: [[bean,"Bean"],[pea,"Pea"]].map(([id,name]) =>
+					({ id, name, status: "in_shelter", foster_visibility: "available_now" })),
+			}]);
+
+			const errors = [];
+			async function mobile() {
+				const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 360, height: 720 } });
+				ctx.setDefaultTimeout(8000);
+				ctx.on("page", page => page.on("pageerror", e => errors.push(e.message)));
+				await ctx.routeWebSocket(/.*/, () => {});
+				await ctx.route("**/*", route => serve(route, sessions, admin).catch(error => {
+					errors.push(error.message);
+					console.error(error.message);
+					return route.abort();
+				}));
+				const page = await ctx.newPage();
+				await page.clock.install();
+				return page;
+			}
+			const home = await mobile();
+			const lead = await mobile();
+			await home.goto(origin + "/signup");
+			await home.getByLabel("Name").fill("Pilot Home");
+			await home.getByLabel("Email").fill("pilot@example.invalid");
+			await home.getByLabel("Password", { exact: true }).fill("fixture-only");
+			await home.getByLabel("Confirm Password").fill("fixture-only");
+			await home.keyboard.press("Enter");
+			await home.getByRole("heading", { name: "Check your email" }).waitFor();
+			assert.equal((await homeDB.query("select from profiles where id=auth.uid()")).rowCount, 0);
+			await admin.query("update auth.users set email_confirmed_at=now() where email='pilot@example.invalid'");
+			await Promise.all([login(home, "pilot"), login(lead, "lead")]);
+
+			await home.goto(origin + "/groups/" + pair);
+			await button(home, "Request to Foster").click();
+			const request = home.getByRole("dialog");
+			await request.getByRole("textbox").fill("Available for both");
+			await button(request, "Submit Request").click();
+			await request.waitFor({ state: "hidden" });
+			await home.goto(origin + "/dashboard");
+			const pending = home.getByRole("heading", { name: "Pending Requests" }).locator("..");
+			await pending.getByText("Bean and Pea").waitFor();
+			await button(home, "Chat").waitFor();
+			sessions.pilot.offline = true;
+			await home.context().setOffline(true);
+			await home.waitForFunction(() => !navigator.onLine);
+			await lead.goto(origin + "/groups/" + pair);
+			await lead.getByText("Available for both").waitFor();
+			await button(lead, "Accept").click();
+			const review = lead.getByRole("dialog");
+			await review.getByRole("textbox").fill("Pair approved");
+			await button(review, "Approve Request").click();
+			await lead.getByText(/Request approved/).waitFor();
+			assert.equal((await admin.query("select from animals where group_id=$1 and current_foster_id=$2", [pair,sessions.pilot.id])).rowCount, 2);
+
+			await lead.goto(origin + "/schedule");
+			await button(lead, "New appointment").click();
+			await lead.getByRole("combobox", { name: "Foster" }).selectOption(sessions.pilot.id);
+			await lead.getByRole("combobox", { name: "Animal" }).selectOption(bean);
+			await lead.getByLabel("Date and time (Mountain)").fill("2099-01-20T08:30");
+			await lead.getByLabel("Location", { exact: true }).fill("Pilot Clinic");
+			await button(lead, "Save appointment").click();
+			await lead.getByText("Surgery · Bean").waitFor();
+
+			await home.clock.fastForward(31_000);
+			assert.equal(await button(home, "Chat, 1 unread conversation").count(), 0);
+			assert.ok(await pending.getByText("Bean and Pea").isVisible());
+			sessions.pilot.offline = false;
+			await home.context().setOffline(false);
+			await home.waitForFunction(() => navigator.onLine);
+			await home.clock.fastForward(31_000);
+			await home.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Bean and Pea").waitFor();
+			await pending.waitFor({ state: "detached" });
+			await home.getByRole("link", { name: "Schedule, 1 awaiting confirmation" }).waitFor();
+			await button(home, "Chat, 1 unread conversation").click();
+			await home.getByText(/Pair approved/).waitFor();
+			await button(home, "Chat").waitFor();
+			const input = home.getByRole("textbox", { name: "Message" });
+			await input.fill("Private household draft");
+			const schedule = await home.context().newPage();
+			await schedule.goto(origin + "/schedule");
+			await schedule.getByText("Pilot Clinic", { exact: true }).waitFor();
+			await button(schedule, "Confirm").click();
+			await schedule.getByText("Confirmed", { exact: true }).waitFor();
+			assert.equal((await admin.query("select status from appointments")).rows[0].status, "confirmed");
+
+			assert.equal(await lead.getByRole("link", { name: "Schedule, 1 appointment to review" }).count(), 0);
+			await button(schedule, "Request change").click();
+			await schedule.getByText("Change requested", { exact: true }).waitFor();
+			await lead.clock.fastForward(31_000);
+			await lead.getByRole("link", { name: "Schedule, 1 appointment to review" }).waitFor();
+
+			await login(await home.context().newPage(), "neighbor");
+			await schedule.getByText("No upcoming appointments.").waitFor();
+			await home.getByRole("link", { name: "Open my chat" }).waitFor();
+			assert.equal(await input.count(), 0);
+			for (const tab of [home, schedule]) {
+				assert.doesNotMatch(await tab.locator("body").innerText(), /Pair approved|Pilot Clinic|Surgery · Bean/);
+			}
+			await home.getByRole("link", { name: "Open my chat" }).click();
+			await input.waitFor();
+			assert.equal(await input.inputValue(), "");
+			const own = (await admin.query("select md5('otherchat')::uuid id")).rows[0].id;
+			assert.equal(home.url(), origin + "/chat/" + own);
+			assert.equal(await home.getByText(/Pair approved/).count(), 0);
+			assert.deepEqual(errors, []);
+		} finally {
+			await browser.close();
+			await Promise.allSettled([admin.end(), neighbor.end()]);
+		}
+	}));

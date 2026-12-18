@@ -1,22 +1,4 @@
--- Synthetic two-role journey in one disposable transaction. Auth identities,
--- Storage metadata and legacy policy grants are stand-ins for isolated Supabase.
-\ir lifecycle_fixture.sql
-create schema storage;
-create table storage.objects(bucket_id text, name text, owner_id text);
-\ir ../migrations/20261216224500_foster_materials.sql
-create table auth.users(id uuid primary key, email text, email_confirmed_at timestamptz,
-    raw_user_meta_data jsonb default '{}');
-alter table profiles add column availability boolean, add column phone_number text;
-alter table conversations alter column id set default gen_random_uuid();
-create policy synthetic_profile_read on profiles for select using (true);
-\ir ../migrations/20261216041000_pilot_onboarding.sql
-\ir ../migrations/20261217040000_foster_phone.sql
-\ir ../migrations/20261217102000_reviewed_request.sql
-
-\ir ../migrations/20261217221500_retry_booking.sql
-\ir ../migrations/20261218041500_surgery_handoff.sql
-
-insert into pilot_foster_access(email,organization_id) values ('pilot@example.invalid',md5('one')::uuid);
+\ir pilot_fixture.sql
 insert into auth.users(id,email) values (md5('pilot')::uuid,'pilot@example.invalid');
 update auth.users set email_confirmed_at=now() where email='pilot@example.invalid';
 insert into storage.objects values ('photos',md5('one')::uuid::text||'/animals/'||

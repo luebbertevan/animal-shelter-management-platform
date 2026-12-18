@@ -94,6 +94,9 @@ async function fetchMessages(
 	// message_links includes joined data from animals, animal_groups, and profiles
 	// Cast the data to our known type since Supabase doesn't infer JOIN types
 	const messagesWithProfile = (data || []) as unknown as MessageWithLinks[];
+	if (messagesWithProfile.some(row => row.conversation_id !== conversationId)) {
+		throw new Error("Could not verify the messages in this chat.");
+	}
 
 	// Reverse to get oldest first for display (since we fetched newest first)
 	// Use shared transformation function
@@ -379,6 +382,7 @@ export default function MessageList({
 					};
 
 					// Fetch message with profile join and message_links with all entity joins
+					if (newMessage.conversation_id !== conversationId) return;
 					const { data: messageData, error: fetchError } =
 						await supabase
 							.from("messages")
@@ -420,9 +424,14 @@ export default function MessageList({
 						`
 							)
 							.eq("id", newMessage.id)
+							.eq("conversation_id", conversationId)
 							.single();
 
-					if (fetchError || !messageData) {
+					if (
+						fetchError || !messageData ||
+						messageData.id !== newMessage.id ||
+						messageData.conversation_id !== conversationId
+					) {
 						console.error(
 							"Failed to fetch message details:",
 							fetchError

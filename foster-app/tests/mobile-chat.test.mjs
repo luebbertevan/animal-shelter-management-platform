@@ -67,6 +67,10 @@ async function openChat(t, width, mode = "") {
 				})));
 			}
 			if (url.searchParams.get("select") === "id") return reply([{ id: "a" }]);
+			if (mode.includes("foster")) {
+				const actor = url.searchParams.get("foster_profile_id")?.slice(3);
+				return reply({ ...chats[0], foster_profile_id: actor });
+			}
 			return reply(id ? chats.find(c => c.id === id) : chats);
 		}
 		if (url.pathname.startsWith("/storage/")) {
@@ -90,6 +94,7 @@ async function openChat(t, width, mode = "") {
 			return reply(mode === "conflict" ? { ...posts[0], content: "different" } : posts[0]);
 		}
 		return reply([{
+			conversation_id: url.searchParams.get("conversation_id")?.slice(3),
 			id: "initial", sender_id: "other", profiles: { full_name: longName },
 			content: "hello\n" + "x".repeat(500), created_at: "2026-01-01T12:00:00Z",
 			message_links: [],
@@ -323,4 +328,42 @@ test("the production service worker keeps private REST responses out of the offl
 	online = false;
 	assert.equal(await fetchInbox(), null);
 	assert.ok(await page.evaluate(async () => !!(await caches.match("/index.html", { ignoreSearch: true }))));
+});
+
+test("a stale household or staff chat response never mounts the reader or composer", async t => {
+	const { page, input } = await openChat(t, 390, "foster");
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "initial");
+	let reads = 0;
+	await page.route("**/messages?*", route => {
+		reads++;
+		return route.fulfill({ json: [] });
+	});
+	let stale;
+	await page.route("**/conversations?*", route => {
+		const q = new URL(route.request().url()).searchParams;
+		if (!q.has("id")) return route.fallback();
+		assert.equal(q.get("foster_profile_id"), "eq.tester");
+		assert.equal(q.get("type"), "eq.foster_chat");
+		return route.fulfill({ json: { ...chats[0], foster_profile_id: "tester", ...stale } });
+	});
+	for (stale of [{ foster_profile_id: "previous" }, { type: "coordinator_group" },
+		{ organization_id: "different" }, { id: "b" }]) {
+		await page.reload();
+		await page.getByText("Could not open this chat for your account.").waitFor();
+		assert.equal(await input.count(), 0);
+		assert.equal(reads, 0);
+	}
+	stale = {};
+	await page.getByRole("button", { name: "Retry" }).click();
+	await input.waitFor();
+});
+
+test("a mixed message page never displays another thread's text", async t => {
+	const { page } = await openChat(t, 390, "foster");
+	await page.route("**/messages?*", route => route.fulfill({
+		json: [{ id: "wrong", conversation_id: "b", content: "Previous household" }],
+	}));
+	await page.reload();
+	await page.getByText(/Could not verify the messages/).waitFor();
+	assert.equal(await page.getByText("Previous household").count(), 0);
 });

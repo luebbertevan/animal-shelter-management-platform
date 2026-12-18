@@ -85,7 +85,7 @@ async function setup(t, grouped, mode = "") {
 						if (profile.id === "home") state.polls++;
 						return reply([{ id: chat.id, messages: state.messages.filter(m => m.sender_id !== profile.id) }]);
 					}
-					return reply(q.has("id") ? chat : [chat]);
+					return reply(q.has("id") || q.has("foster_profile_id") ? chat : [chat]);
 				case "messages": return reply(state.messages);
 				default: return reply([]);
 			}

@@ -1,50 +1,14 @@
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "../../lib/supabase";
+import { fetchConversation } from "../../lib/conversationQueries";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import type { Conversation } from "../../types";
 import ConversationSidebar from "../../components/messaging/ConversationSidebar";
 import MessageList from "../../components/messaging/MessageList";
 import MessageInput from "../../components/messaging/MessageInput";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
-import { getErrorMessage } from "../../lib/errorUtils";
-import { extractFullName } from "../../lib/supabaseUtils";
 import { Link } from "react-router-dom";
-
-async function fetchConversation(
-	conversationId: string,
-	organizationId: string
-) {
-	const { data, error } = await supabase
-		.from("conversations")
-		.select(
-			`
-			*,
-			profiles!conversations_foster_profile_id_fkey(full_name)
-		`
-		)
-		.eq("id", conversationId)
-		.eq("organization_id", organizationId)
-		.single();
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to load conversation. Please try again."
-			)
-		);
-	}
-
-	// Extract foster name from joined data
-	const fosterName = extractFullName(data.profiles);
-
-	return {
-		...data,
-		foster_name: fosterName,
-	} as Conversation & { foster_name?: string };
-}
 
 // Custom hook to detect if we're on mobile
 function useIsMobile() {
@@ -86,6 +50,7 @@ export default function MessagingPage() {
 			selectedConversationId,
 			profile.organization_id,
 			user.id,
+			profile.role,
 		],
 		queryFn: async () => {
 			if (!selectedConversationId) {

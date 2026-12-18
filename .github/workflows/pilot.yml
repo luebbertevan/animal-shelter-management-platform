@@ -44,6 +44,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" playwright@1.62.1 pg@8.23.1
           PATH="$(pg_config --bindir):$PATH" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test ../supabase/tests/decision-race.cjs
+          PATH="$(pg_config --bindir):$PATH" BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/pilot-walkthrough.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node e2e/schedule.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/onboarding.cjs e2e/appointment-recovery.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/request-board.cjs e2e/decisions.cjs
