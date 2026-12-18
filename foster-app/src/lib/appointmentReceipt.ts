@@ -37,3 +37,22 @@ export function appointmentAction(row: Appointment) {
 	if (row.status === "scheduled") return "confirm";
 	return null;
 }
+
+export type AgendaView = "upcoming" | "attention" | "past";
+
+// A handoff replaces any outstanding change request. A supply visit remains
+// with the household and never depends on the placement of an animal.
+export function agendaRows(
+	appointments: Appointment[], now: number, view: AgendaView, isCoordinator: boolean
+) {
+	const rows = appointments.filter(row => {
+		const starts = Date.parse(row.starts_at);
+		if (view === "past") return starts <= now;
+		if (starts <= now) return false;
+		if (view === "upcoming") return true;
+		const action = appointmentAction(row);
+		return isCoordinator ? action === "placement" || action === "change" : action === "confirm";
+	});
+	// The agenda query orders by time then id. Never reverse the query cache.
+	return view === "past" ? rows.reverse() : rows;
+}

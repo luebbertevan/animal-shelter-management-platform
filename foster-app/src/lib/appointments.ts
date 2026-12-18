@@ -8,11 +8,12 @@ export async function loadAgenda(org: string, fosterId?: string) {
 		.from("appointments")
 		.select("*")
 		.eq("organization_id", org)
-		.order("starts_at");
+		.order("starts_at").order("id");
 	if (fosterId) query = query.eq("foster_id", fosterId);
 	const { data, error } = await query;
 	if (error || !Array.isArray(data) || data.some(row =>
-		typeof row.placement_review !== "boolean" || row.organization_id !== org || (fosterId && row.foster_id !== fosterId)
+		typeof row.placement_review !== "boolean" || !Number.isFinite(Date.parse(row.starts_at)) ||
+		row.organization_id !== org || (fosterId && row.foster_id !== fosterId)
 	)) throw new Error("Unable to load appointments.");
 	return data as Appointment[];
 }

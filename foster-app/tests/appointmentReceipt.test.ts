@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appointmentAction, matchesAppointment, type Appointment } from "../src/lib/appointmentReceipt";
+import { agendaRows, appointmentAction, matchesAppointment, type Appointment } from "../src/lib/appointmentReceipt";
 
 const slot: Appointment = {
 	id: "booking", organization_id: "one", foster_id: "home", animal_id: "bean",
@@ -32,4 +32,34 @@ test("a cancelled handoff no longer needs review", () => {
 	expect(appointmentAction({ ...slot, placement_review: true, status: "cancelled" })).toBeNull();
 	expect(appointmentAction({ ...slot, status: "scheduled" })).toBe("confirm");
 	expect(appointmentAction({ ...slot, status: "change_requested" })).toBe("change");
+});
+
+const pickup: Appointment = {
+	...slot, id: "pickup", kind: "supply_pickup", animal_id: null, status: "scheduled",
+};
+const dropoff: Appointment = {
+	...pickup, id: "dropoff", kind: "supply_dropoff", status: "change_requested",
+};
+const held: Appointment = { ...slot, status: "change_requested", placement_review: true };
+const cancelled: Appointment = { ...held, id: "cancelled", status: "cancelled" };
+const past: Appointment = { ...pickup, id: "past", starts_at: "2026-01-01T00:00:00Z" };
+const now = Date.parse("2026-01-02T00:00:00Z");
+const mixed = [past, held, pickup, dropoff, cancelled];
+
+test("review includes the held surgery once and the separate supply change", () => {
+	expect(agendaRows(mixed, now, "attention", true)).toEqual([held, dropoff]);
+});
+test("only the outstanding supply confirmation needs a foster response", () => {
+	expect(agendaRows(mixed, now, "attention", false)).toEqual([pickup]);
+});
+test("upcoming includes cancellations outside the action list", () => {
+	expect(agendaRows(mixed, now, "upcoming", true)).toEqual(mixed.slice(1));
+	expect(agendaRows([cancelled], now, "attention", false)).toEqual([]);
+});
+test("an appointment at its start time cannot be confirmed and history leaves the cache intact", () => {
+	const started = { ...pickup, starts_at: new Date(now).toISOString() };
+	const rows = [past, started, pickup];
+	expect(agendaRows(rows, now, "past", false)).toEqual([started, past]);
+	expect(agendaRows(rows, now, "attention", false)).toEqual([pickup]);
+	expect(rows).toEqual([past, started, pickup]);
 });

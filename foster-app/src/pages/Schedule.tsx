@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { appointmentAction } from "../lib/appointmentReceipt";
+import { agendaRows, appointmentAction, matchesAppointment, type AgendaView } from "../lib/appointmentReceipt";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProtectedAuth } from "../hooks/useProtectedAuth";
 import { appointmentInputValue } from "../lib/appointmentTime";
@@ -167,6 +167,20 @@ function BookingForm({
 	);
 }
 
+function ScheduleError({ message }: { message: string }) {
+	const notice = useRef<HTMLParagraphElement>(null);
+	useEffect(() => {
+		// A reschedule can move this row out of the viewport during a response.
+		notice.current?.focus({ preventScroll: true });
+		notice.current?.scrollIntoView({ block: "center" });
+	}, [message]);
+	return <p ref={notice} tabIndex={-1} role="alert" className="my-3 rounded-lg bg-red-50 p-3 text-red-800">{message}</p>;
+}
+
+type ScheduleAction =
+	| { form: FormData; id: string; existing?: Appointment }
+	| { row: Appointment; status: Exclude<Appointment["status"], "scheduled"> };
+
 export default function Schedule() {
 	const { profile, user, isCoordinator } = useProtectedAuth();
 	const org = profile.organization_id;
@@ -174,7 +188,8 @@ export default function Schedule() {
 	const scope = [org, user.id, profile.role];
 	const client = useQueryClient();
 	const [editor, setEditor] = useState<Appointment | "new" | null>(null);
-	const [history, setHistory] = useState(false);
+	const [view, setView] = useState<AgendaView>("upcoming");
+	const history = view === "past";
 	const [cancel, setCancel] = useState<Appointment>();
 	const agenda = useQuery({
 		queryKey: ["appointments", ...scope],
@@ -192,13 +207,16 @@ export default function Schedule() {
 		// Never queue an appointment decision to run on reconnection.
 		networkMode: "always",
 		retry: false,
-		mutationFn: async (run: () => Promise<void>) => {
+		mutationFn: async (change: ScheduleAction) => {
 			if (!navigator.onLine) throw new Error("Reconnect and review the schedule before submitting.");
-			await run();
+			if ("form" in change) {
+				return saveAppointment(change.form, org, user.id, change.id, change.existing);
+			}
+			return respond(change.row, change.status);
 		},
-		onSuccess: () => {
+		onSuccess: (_, change) => {
 			setEditor(null);
-			setHistory(false);
+			if ("form" in change) setView("upcoming");
 			setCancel(undefined);
 		},
 		onSettled: async () => {
@@ -215,16 +233,27 @@ export default function Schedule() {
 		if (value) window.scrollTo(0, 0);
 	};
 	const now = agenda.dataUpdatedAt;
-	const rows = (agenda.data ?? []).filter((row) =>
-		history ? Date.parse(row.starts_at) < now : Date.parse(row.starts_at) >= now
-	);
-	if (history) rows.reverse();
+	const rows = agendaRows(agenda.data ?? [], now, view, isCoordinator);
+	const response = action.variables && "row" in action.variables ? action.variables : null;
+	const errorRow = action.error && rows.find(row => row.id === response?.row.id);
+	// A resolved entry disappears from the filtered list. Acknowledge the
+	// specific revision only while it still matches the refreshed agenda.
+	const resolved = view === "attention" && action.isSuccess && response && agenda.isSuccess && !agenda.isPaused
+		? agenda.data.find(row => matchesAppointment(row, {
+			...response.row, status: response.status, revision: response.row.revision + 1,
+		}))
+		: null;
+	const views: [AgendaView, string][] = [
+		["upcoming", "Upcoming"],
+		["attention", isCoordinator ? "Needs review" : "To confirm"],
+		["past", "Past"],
+	];
 
 	const unavailable = !agenda.isSuccess || agenda.isPaused;
 	const missingDetails = !participants.isSuccess || participants.isPaused;
 	const current = (snapshot: Appointment) => agenda.data?.some(row =>
 		row.id === snapshot.id && row.revision === snapshot.revision &&
-		row.status !== "cancelled" && Date.parse(row.starts_at) >= now);
+		row.status !== "cancelled" && Date.parse(row.starts_at) > now);
 	const editChanged = editor && editor !== "new" && !unavailable && !current(editor);
 	const cancelChanged = cancel && !unavailable && !current(cancel);
 	const needsAction = rows.filter(row =>
@@ -282,32 +311,35 @@ export default function Schedule() {
 					blocked={unavailable || missingDetails || !!editChanged}
 					close={() => open(null)}
 					save={(data, id) =>
-						action.mutate(() =>
-							saveAppointment(data, org, user.id, id, editor === "new" ? undefined : editor)
-						)
+						action.mutate({
+							form: data, id, existing: editor === "new" ? undefined : editor,
+						})
 					}
 				/>
 			)}
-			{action.error && (
-				<p role="alert" className="mb-4 text-red-800">
-					{action.error.message}
-				</p>
-			)}
-			<div className="flex gap-5 border-b border-gray-200">
-				{[false, true].map((past) => (
+			{action.error && !errorRow && <ScheduleError message={action.error.message} />}
+			<div role="group" aria-label="Schedule view" className="flex flex-wrap gap-x-4 border-b border-gray-200">
+				{views.map(([value, label]) => (
 					<button
-						key={String(past)}
-						aria-pressed={history === past}
-						className="min-h-11 font-semibold text-sm border-b-2 border-transparent aria-pressed:border-pink-700 aria-pressed:text-pink-700"
+						key={value}
+						aria-pressed={view === value}
+						disabled={action.isPending}
+						className="min-h-11 min-w-11 font-semibold text-sm border-b-2 border-transparent aria-pressed:border-pink-700 aria-pressed:text-pink-700"
 						onClick={() => {
-							setHistory(past);
+							if (!editor) action.reset();
+							setView(value);
 							setCancel(undefined);
 						}}
 					>
-						{past ? "Past" : "Upcoming"}
+						{label}
 					</button>
 				))}
 			</div>
+			{resolved && (
+				<p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
+					{statusLabel[resolved.status]} · {appointmentKinds[resolved.kind]} · {timeFormat.format(new Date(resolved.starts_at))}
+				</p>
+			)}
 			{isCoordinator && !history && !unavailable && handoffs > 0 && (
 				<p role="status" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
 					{handoffs === 1 ? "1 surgery needs" : `${handoffs} surgeries need`} placement review
@@ -327,7 +359,9 @@ export default function Schedule() {
 			)}
 			{!unavailable && !rows.length && (
 				<p className="py-8 text-gray-600">
-					No {history ? "past" : "upcoming"} appointments.
+					{view === "attention"
+						? (isCoordinator ? "No appointments need review." : "No appointments need confirmation.")
+						: history ? "No past appointments." : "No upcoming appointments."}
 				</p>
 			)}
 			<ul className="divide-y divide-gray-200">
@@ -339,17 +373,18 @@ export default function Schedule() {
 						(f) => f.id === row.foster_id
 					);
 					const review = appointmentAction(row) === "placement";
-					const hideDetails = !isCoordinator && row.placement_review;
 					const currentFoster = participants.data?.fosters.find(f => f.id === animal?.current_foster_id);
 					const placementUnknown = row.kind === "surgery" &&
 						(missingDetails || animal?.current_foster_id !== row.foster_id);
+					const hideDetails = !isCoordinator && (row.placement_review || placementUnknown);
+					const title = appointmentKinds[row.kind] +
+						(row.animal_id && !hideDetails ? " · " + (animal?.name || "Animal unavailable") : "");
+					const time = timeFormat.format(new Date(row.starts_at));
 					return (
 						<li key={row.id + ":" + row.revision} className="py-5 [overflow-wrap:anywhere]">
 							<div className="flex flex-wrap items-baseline justify-between gap-2">
 								<h2 className="font-semibold text-lg">
-									{appointmentKinds[row.kind]}
-									{row.animal_id && !hideDetails &&
-										" · " + (animal?.name || "Animal unavailable")}
+									{title}
 								</h2>
 								<span
 									className={
@@ -362,7 +397,7 @@ export default function Schedule() {
 								</span>
 							</div>
 							<time dateTime={row.starts_at}>
-								{timeFormat.format(new Date(row.starts_at))}
+								{time}
 							</time>
 							{!hideDetails && <p className="text-gray-600">{row.location}</p>}
 							{isCoordinator && (
@@ -391,9 +426,11 @@ export default function Schedule() {
 							{!review && !history && row.status !== "cancelled" && placementUnknown && (
 								<p className="mt-2 text-sm text-amber-900">Placement could not be verified. Check with the coordinator.</p>
 							)}
+							{action.error && errorRow?.id === row.id && <ScheduleError message={action.error.message} />}
 							{!history && row.status !== "cancelled" && !editor && (isCoordinator || (!review && !placementUnknown)) && (
 								<fieldset
-									className="flex flex-wrap gap-2 mt-3"
+									aria-label={[title, time, foster?.full_name, !hideDetails && row.location].filter(Boolean).join(", ")}
+									className="flex min-w-0 flex-wrap gap-2 mt-3"
 									disabled={action.isPending || unavailable}
 								>
 									{isCoordinator ? (
@@ -402,7 +439,7 @@ export default function Schedule() {
 												<button
 													className={primary}
 													onClick={() =>
-														action.mutate(() => respond(cancel, "cancelled"))
+														action.mutate({ row: cancel, status: "cancelled" })
 													}
 												>
 													Confirm cancellation
@@ -439,7 +476,7 @@ export default function Schedule() {
 												<button
 													className={primary}
 													onClick={() =>
-														action.mutate(() => respond(row, "confirmed"))
+														action.mutate({ row, status: "confirmed" })
 													}
 												>
 													Confirm
@@ -449,9 +486,7 @@ export default function Schedule() {
 												<button
 													className={button}
 													onClick={() =>
-														action.mutate(() =>
-															respond(row, "change_requested")
-														)
+														action.mutate({ row, status: "change_requested" })
 													}
 												>
 													Request change

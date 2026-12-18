@@ -331,3 +331,91 @@ test("an unverified placement never offers a response", async t => {
 	assert.equal(await button(home, "Confirm").count(), 0);
 	assert.equal(state.writes.length, 0);
 });
+
+test("a mixed agenda separates review from confirmation and keeps a conflict with its booking", async t => {
+	const pickup = { ...slot, id: "pickup", kind: "supply_pickup", animal_id: null, location: "Supply desk" };
+	const drop = { ...pickup, id: "drop", kind: "supply_dropoff", status: "change_requested", location: "South entrance" };
+	const { session, state } = await setup(t, [
+		{ ...slot, placement_review: true, status: "change_requested" }, pickup, drop,
+		{ ...pickup, id: "old", location: "Old office", status: "cancelled" },
+	]);
+	const lead = await session("lead");
+	const home = await session("home");
+	await badge(lead, "Schedule, 2 appointments to review").waitFor();
+	await badge(home, "Schedule, 1 awaiting confirmation").waitFor();
+	await button(lead, "Needs review").press("Enter");
+	await lead.getByText("1 surgery needs placement review").waitFor();
+	await lead.getByText("1 change request to review").waitFor();
+	assert.equal(await lead.locator("main li").count(), 2);
+	assert.doesNotMatch(await lead.locator("main").innerText(), /Supply desk|Old office/);
+	await button(home, "To confirm").click();
+	await home.getByRole("group", { name: /Supply pickup.*Supply desk/ }).waitFor();
+	assert.equal(await home.locator("main li").count(), 1);
+	for (const width of [320, 390, 768, 1280]) {
+		for (const page of [lead, home]) {
+			await page.setViewportSize({ width, height: 568 });
+			assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+		}
+	}
+	await button(home, "Upcoming").click();
+	await home.getByText(/visit is on hold/).waitFor();
+	Object.assign(pickup, { revision: 2, location: "North entrance" });
+	const row = home.locator("main li").filter({ hasText: "Supply pickup" });
+	await button(row, "Confirm").click();
+	const conflict = row.getByRole("alert");
+	await conflict.waitFor();
+	await row.getByText("North entrance").waitFor();
+	assert.ok(await conflict.evaluate(el => document.activeElement === el));
+	assert.equal(await home.getByRole("alert").count(), 1);
+	await button(row, "Confirm").click();
+	await row.getByText("Confirmed", { exact: true }).waitFor();
+	await button(home, "To confirm").click();
+	await home.getByText("No appointments need confirmation.").waitFor();
+	await badge(home, "Schedule").waitFor();
+	assert.deepEqual(state.writes.map(w => [w.data.p_id, w.data.p_revision]), [["pickup",1],["pickup",2]]);
+	assert.equal(drop.status, "change_requested");
+});
+
+test("unverified surgery details stay hidden while a supply drop-off remains actionable", async t => {
+	const { session, state } = await setup(t, [
+		{ ...slot }, { ...slot, id: "drop", kind: "supply_dropoff", animal_id: null, location: "Lobby" },
+	]);
+	state.placement = "next";
+	const home = await session("home");
+	await home.getByText(/Placement could not be verified/).waitFor();
+	assert.doesNotMatch(await home.locator("main").innerText(), /Clinic|Bean/);
+	await home.getByText("Lobby").waitFor();
+	await button(home, "Confirm").click();
+	await home.getByText("Confirmed", { exact: true }).waitFor();
+	assert.deepEqual(state.writes.map(w => w.data.p_id), ["drop"]);
+});
+
+test("a filtered receipt expires when a reschedule requires a new confirmation", async t => {
+	const { session, state } = await setup(t, [
+		{ ...slot, kind: "supply_dropoff", animal_id: null, location: "Door A" },
+	]);
+	const home = await session("home");
+	await button(home, "To confirm").click();
+	await button(home, "Confirm").click();
+	const receipt = home.getByRole("status").filter({ hasText: "Confirmed · Supply drop-off" });
+	await receipt.waitFor();
+	await home.getByText("No appointments need confirmation.").waitFor();
+	Object.assign(state.appointments[0], { revision: 3, status: "scheduled", location: "Door B" });
+	await home.clock.fastForward(31_000);
+	await home.getByText("Door B").waitFor();
+	assert.equal(await receipt.count(), 0);
+	await button(home, "Confirm").waitFor();
+	assert.equal(state.writes.length, 1);
+});
+
+test("a malformed appointment time cannot leave an actionable or empty schedule", async t => {
+	const { session, state } = await setup(t, [{ ...slot, starts_at: "invalid" }]);
+	const home = await session("home");
+	await button(home, "Retry").waitFor();
+	assert.equal(await home.getByText("No upcoming appointments.").count(), 0);
+	assert.equal(await button(home, "Confirm").count(), 0);
+	state.appointments[0].starts_at = slot.starts_at;
+	await button(home, "Retry").click();
+	await button(home, "Confirm").waitFor();
+	assert.equal(state.writes.length, 0);
+});

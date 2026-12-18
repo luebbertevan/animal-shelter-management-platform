@@ -27,9 +27,9 @@ const setup = fixture(path.join(__dirname, "../../supabase/tests/pilot_fixture.s
 // via JSON so changes to the reviewed membership cannot be rounded away.
 const reads = {
 	profiles: "select to_jsonb(p) as item from profiles p where organization_id=md5('one')::uuid",
-	animals: "select to_jsonb(a) as item from animals a where group_id=md5('litter')::uuid",
+	animals: "select to_jsonb(a) as item from animals a where id in (md5('bean')::uuid, md5('pea')::uuid)",
 	animal_groups: "select to_jsonb(g) as item from animal_groups g where id=md5('litter')::uuid",
-	appointments: "select to_jsonb(a) as item from appointments a",
+	appointments: "select to_jsonb(a) as item from appointments a order by starts_at,id",
 	foster_requests: `select to_jsonb(r) || jsonb_build_object('profiles',p,'animal_groups',g) as item
 		from foster_requests r join profiles p on p.id=r.foster_profile_id
 		join animal_groups g on g.id=r.group_id`,
@@ -42,6 +42,10 @@ const reads = {
 		as item from messages m join profiles p on p.id=m.sender_id order by created_at desc`,
 };
 const calls = {
+	archive_animal_group: ["org","id","version","versions","return"],
+	restore_archived_record: ["org","kind","id","archived_at"],
+	list_record_archive: ["org","kind"],
+	schedule_appointment: ["foster_id","kind","starts_at","location","animal_id","id","revision"],
 	save_foster_materials: ["id","org","version","bio","remove","add"],
 	change_group_placement: ["organization_id","group_id","expected_foster","group_version",
 		"member_versions","foster_id","status","visibility","notify","message","include_tag"],
@@ -108,6 +112,10 @@ async function serve(route, sessions, admin) {
 		const keys = calls[target].map(k => "p_" + k);
 		assert.deepEqual(Object.keys(body).sort(), [...keys].sort());
 		const params = keys.map((k,i) => k + " => $" + (i+1)).join(",");
+		if (target === "list_record_archive") {
+			const result = await query("select to_jsonb(r) as item from list_record_archive($1,$2) r", [body.p_org, body.p_kind]);
+			return reply(result.rows.map(row => row.item));
+		}
 		const edit = target === "save_foster_materials";
 		if (edit) session.edits++;
 		try {
@@ -115,6 +123,11 @@ async function serve(route, sessions, admin) {
 			if (edit && session.edits === 1) return route.abort("failed");
 			return reply(result.rows[0].item);
 		} catch (error) {
+			if (target === "respond_to_appointment" && error.code === "P0001" &&
+				error.message.startsWith("Response unavailable")) {
+				session.rejectedResponses++;
+				return reply({ code: error.code, message: error.message }, 400);
+			}
 			if (edit && error.code === "P0001" && error.message.startsWith("Animal or placement changed")) {
 				return reply({ code: error.code, message: error.message }, 400);
 			}
@@ -130,6 +143,8 @@ async function serve(route, sessions, admin) {
 			rows = rows.filter(r => r.status === "change_requested" || r.placement_review);
 		}
 		if (key.includes(".")) continue;
+		if (value.startsWith("neq.")) rows = rows.filter(r => String(r[key]) !== value.slice(4));
+		if (value.startsWith("gt.") && key === "starts_at") rows = rows.filter(r => Date.parse(r.starts_at) > Date.parse(value.slice(3)));
 		if (value === "is.null") rows = rows.filter(r => r[key] === null);
 		if (value.startsWith("eq.")) rows = rows.filter(r => String(r[key]) === value.slice(3));
 		if (value.startsWith("in.(")) rows = rows.filter(r => value.slice(4,-1).split(",").includes(r[key]));
@@ -149,6 +164,136 @@ async function login(page, actor) {
 	await page.getByLabel("Password").fill("fixture-only");
 	await button(page, "Log in").click();
 	await page.waitForURL("**/dashboard");
+}
+
+const visit = (page, kind) => page.locator("main li").filter({ has: page.getByRole("heading", { name: kind }) });
+const badge = (page, name) => page.getByRole("link", { name, exact: true });
+
+async function bookPairVisits(lead, foster, bean) {
+	await lead.goto(origin + "/schedule");
+	await button(lead, "New appointment").click();
+	await lead.getByRole("combobox", { name: "Foster" }).selectOption(foster);
+	await lead.getByRole("combobox", { name: "Animal" }).selectOption(bean);
+	await lead.getByLabel("Date and time (Mountain)").fill("2099-01-20T08:30");
+	await lead.getByLabel("Location", { exact: true }).fill("Pilot Clinic");
+	await button(lead, "Save appointment").click();
+	await lead.getByText("Surgery · Bean").waitFor();
+
+	await button(lead, "New appointment").click();
+	await lead.getByLabel("Appointment type").selectOption("supply_pickup");
+	await lead.getByRole("combobox", { name: "Foster" }).selectOption(foster);
+	assert.equal(await lead.getByRole("combobox", { name: "Animal" }).count(), 0);
+	await lead.getByLabel("Date and time (Mountain)").fill("2099-01-19T10:00");
+	await lead.getByLabel("Location", { exact: true }).fill("East desk");
+	await button(lead, "Save appointment").click();
+	await visit(lead, "Supply pickup").getByText("East desk").waitFor();
+}
+
+async function reviewVisits(lead, schedule, admin, sessions) {
+	await schedule.clock.install();
+	await schedule.goto(origin + "/schedule");
+	const surgery = visit(schedule, /Surgery/);
+	const pickup = visit(schedule, "Supply pickup");
+	await surgery.getByText("Pilot Clinic").waitFor();
+	await button(surgery, "Confirm").click();
+	await surgery.getByText("Confirmed", { exact: true }).waitFor();
+	await badge(schedule, "Schedule, 1 awaiting confirmation").waitFor();
+	await button(schedule, "To confirm").click();
+	assert.equal(await surgery.count(), 0);
+	await button(pickup, "Request change").click();
+	await schedule.getByText("No appointments need confirmation.").waitFor();
+	await schedule.getByRole("status").filter({ hasText: "Change requested · Supply pickup" }).waitFor();
+	await button(schedule, "Upcoming").click();
+	await pickup.getByText("Change requested", { exact: true }).waitFor();
+	await lead.clock.fastForward(31_000);
+	await badge(lead, "Schedule, 1 appointment to review").waitFor();
+	await button(lead, "Needs review").click();
+	const coordinatorPickup = visit(lead, "Supply pickup");
+	await coordinatorPickup.getByText("Change requested", { exact: true }).waitFor();
+	assert.equal(await visit(lead, /Surgery/).count(), 0);
+	await button(coordinatorPickup, "Reschedule").click();
+	await lead.getByLabel("Date and time (Mountain)").fill("2099-01-21T11:00");
+	await lead.getByLabel("Location", { exact: true }).fill("West desk");
+	await button(lead, "Save appointment").click();
+	await coordinatorPickup.getByText("West desk").waitFor();
+	await badge(lead, "Schedule").waitFor();
+
+	// The original tab still shows revision 2. Its reply must fail even
+	// though it is the correct household and the new slot is unconfirmed.
+	await pickup.getByText("East desk").waitFor();
+	await button(pickup, "Confirm").click();
+	await pickup.getByRole("alert").filter({ hasText: /Review the latest schedule/ }).waitFor();
+	await pickup.getByText("West desk").waitFor();
+	assert.equal(sessions.pilot.rejectedResponses, 1);
+	assert.equal((await admin.query("select status from appointments where kind='supply_pickup'")).rows[0].status, "scheduled");
+	for (const row of [pickup, coordinatorPickup]) {
+		assert.equal(Date.parse(await row.locator("time").getAttribute("datetime")), Date.parse("2099-01-21T18:00:00Z"));
+		assert.match(await row.locator("time").innerText(), /11:00 AM MST/);
+	}
+	await button(pickup, "Confirm").click();
+	await pickup.getByText("Confirmed", { exact: true }).waitFor();
+	await button(surgery, "Request change").click();
+	await surgery.getByText("Change requested", { exact: true }).waitFor();
+	await lead.clock.fastForward(31_000);
+	await badge(lead, "Schedule, 1 appointment to review").waitFor();
+	await coordinatorPickup.getByText("Confirmed", { exact: true }).waitFor();
+	await visit(lead, /Surgery/).getByText("Change requested", { exact: true }).waitFor();
+}
+
+async function checkTransfer(lead, schedule, admin, foster) {
+	const rows = async () => (await admin.query(`select kind,status,revision,placement_review,foster_id
+		from appointments order by kind`)).rows;
+	const supply = { kind: "supply_pickup", status: "confirmed", revision: 4, placement_review: false, foster_id: foster };
+	const hold = { kind: "surgery", status: "change_requested", revision: 4, placement_review: true, foster_id: foster };
+	assert.deepEqual(await rows(), [supply, hold]);
+	await lead.goto(origin + "/schedule");
+	await schedule.clock.fastForward(31_000);
+	await visit(schedule, /Surgery/).getByText(/visit is on hold/).waitFor();
+	assert.doesNotMatch(await schedule.locator("main").innerText(), /Pilot Clinic|Bean|neighbor/i);
+	await visit(schedule, "Supply pickup").getByText("West desk").waitFor();
+	await badge(lead, "Schedule, 1 appointment to review").waitFor();
+	await button(lead, "Needs review").click();
+	await lead.getByText("1 surgery needs placement review").waitFor();
+	assert.equal(await visit(lead, "Supply pickup").count(), 0);
+	await button(lead, "Cancel appointment").click();
+	await button(lead, "Confirm cancellation").click();
+	await lead.getByText("No appointments need review.").waitFor();
+	await lead.getByRole("status").filter({ hasText: "Cancelled · Surgery" }).waitFor();
+	await badge(lead, "Schedule").waitFor();
+	await button(lead, "Upcoming").click();
+	await schedule.clock.fastForward(31_000);
+	for (const page of [lead, schedule]) {
+		await visit(page, /Surgery/).getByText("Cancelled", { exact: true }).waitFor();
+		await visit(page, "Supply pickup").getByText("Confirmed", { exact: true }).waitFor();
+	}
+	assert.deepEqual(await rows(), [supply, { ...hold, status: "cancelled", revision: 5 }]);
+}
+
+async function archiveAndRestore(lead, admin, pair, bean, pea, foster) {
+	const members = async () => (await admin.query(`select id,bio,photos,current_foster_id,status,foster_visibility
+		from animals where id in ($1,$2) order by id`, [bean, pea])).rows;
+	const notices = async () => (await admin.query("select id from messages order by id")).rows;
+	const before = await members();
+	assert.equal(before.length, 2);
+	assert.ok(before.every(row => row.current_foster_id === foster));
+	assert.equal(before.find(row => row.id === bean).photos.length, 2);
+	const sent = await notices();
+	await lead.goto(origin + "/groups/" + pair + "/edit");
+	await button(lead, "Archive Group").click();
+	assert.equal(await lead.getByRole("checkbox", { name: /Return all animals/ }).isChecked(), false);
+	await button(lead, "Archive Group").click();
+	await lead.waitForURL("**/groups");
+	await button(lead, "Archived groups").click();
+	await button(lead, "Restore").waitFor();
+	assert.deepEqual(await members(), before);
+	await button(lead, "Restore").click();
+	await lead.getByText("Restored to the active list.").waitFor();
+	await lead.getByText("No archived groups.").waitFor();
+	assert.deepEqual(await members(), before);
+	assert.deepEqual(await notices(), sent);
+	assert.equal((await admin.query("select from animals where group_id=$1", [pair])).rowCount, 0);
+	assert.equal((await admin.query(`select from animal_groups where id=$1 and archived_at is null
+		and cardinality(animal_ids)=0 and current_foster_id is null`, [pair])).rowCount, 1);
 }
 
 async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
@@ -229,13 +374,12 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 	assert.deepEqual(await snapshot(), { ...saved, current_foster_id: sessions.neighbor.id });
 	assert.equal((await admin.query("select from animals where group_id=$1 and current_foster_id=$2",
 		[pair, sessions.neighbor.id])).rowCount, 2);
-	assert.equal((await admin.query("select placement_review from appointments")).rows[0].placement_review, true);
 	await button(modal, "Close editor").click();
 	await open.waitFor({ state: "detached" });
 	await editor.close();
 }
 
-test("approved placement, surgery, adoption photo recovery, transfer and household switch", () =>
+test("placement, mixed appointments, adoption photos, transfer, archive and account switch", () =>
 	withCluster(setup, async (leadDB, homeDB, config) => {
 		const admin = new Client(config);
 		const neighbor = new Client(config);
@@ -256,7 +400,7 @@ test("approved placement, surgery, adoption photo recovery, transfer and househo
 					({ id, name, status: "in_shelter", foster_visibility: "available_now" })),
 			}]);
 
-			Object.assign(sessions.pilot, { uploads: [], objects: new Map(), edits: 0 });
+			Object.assign(sessions.pilot, { rejectedResponses: 0, uploads: [], objects: new Map(), edits: 0 });
 			const errors = [];
 			async function mobile() {
 				const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 360, height: 720 } });
@@ -307,15 +451,7 @@ test("approved placement, surgery, adoption photo recovery, transfer and househo
 			await lead.getByText(/Request approved/).waitFor();
 			assert.equal((await admin.query("select from animals where group_id=$1 and current_foster_id=$2", [pair,sessions.pilot.id])).rowCount, 2);
 
-			await lead.goto(origin + "/schedule");
-			await button(lead, "New appointment").click();
-			await lead.getByRole("combobox", { name: "Foster" }).selectOption(sessions.pilot.id);
-			await lead.getByRole("combobox", { name: "Animal" }).selectOption(bean);
-			await lead.getByLabel("Date and time (Mountain)").fill("2099-01-20T08:30");
-			await lead.getByLabel("Location", { exact: true }).fill("Pilot Clinic");
-			await button(lead, "Save appointment").click();
-			await lead.getByText("Surgery · Bean").waitFor();
-
+			await bookPairVisits(lead, sessions.pilot.id, bean);
 			await home.clock.fastForward(31_000);
 			assert.equal(await button(home, "Chat, 1 unread conversation").count(), 0);
 			assert.ok(await pending.getByText("Bean and Pea").isVisible());
@@ -325,32 +461,23 @@ test("approved placement, surgery, adoption photo recovery, transfer and househo
 			await home.clock.fastForward(31_000);
 			await home.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Bean and Pea").waitFor();
 			await pending.waitFor({ state: "detached" });
-			await home.getByRole("link", { name: "Schedule, 1 awaiting confirmation" }).waitFor();
+			await badge(home, "Schedule, 2 awaiting confirmation").waitFor();
 			await button(home, "Chat, 1 unread conversation").click();
 			await home.getByText(/Pair approved/).waitFor();
 			await button(home, "Chat").waitFor();
 			const input = home.getByRole("textbox", { name: "Message" });
 			await input.fill("Private household draft");
 			const schedule = await home.context().newPage();
-			await schedule.goto(origin + "/schedule");
-			await schedule.getByText("Pilot Clinic", { exact: true }).waitFor();
-			await button(schedule, "Confirm").click();
-			await schedule.getByText("Confirmed", { exact: true }).waitFor();
-			assert.equal((await admin.query("select status from appointments")).rows[0].status, "confirmed");
-
-			assert.equal(await lead.getByRole("link", { name: "Schedule, 1 appointment to review" }).count(), 0);
-			await button(schedule, "Request change").click();
-			await schedule.getByText("Change requested", { exact: true }).waitFor();
-			await lead.clock.fastForward(31_000);
-			await lead.getByRole("link", { name: "Schedule, 1 appointment to review" }).waitFor();
-
+			await reviewVisits(lead, schedule, admin, sessions);
 			await adoptionHandoff(home, lead, sessions, admin, pair, bean);
+			await checkTransfer(lead, schedule, admin, sessions.pilot.id);
+			await archiveAndRestore(lead, admin, pair, bean, pea, sessions.neighbor.id);
 			await login(await home.context().newPage(), "neighbor");
 			await schedule.getByText("No upcoming appointments.").waitFor();
 			await home.getByRole("link", { name: "Open my chat" }).waitFor();
 			assert.equal(await input.count(), 0);
 			for (const tab of [home, schedule]) {
-				assert.doesNotMatch(await tab.locator("body").innerText(), /Pair approved|Pilot Clinic|Surgery · Bean/);
+				assert.doesNotMatch(await tab.locator("body").innerText(), /Pair approved|Pilot Clinic|Surgery · Bean|West desk|Supply pickup/);
 			}
 			await home.getByRole("link", { name: "Open my chat" }).click();
 			await input.waitFor();
