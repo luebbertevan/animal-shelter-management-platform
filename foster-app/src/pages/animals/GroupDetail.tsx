@@ -431,6 +431,9 @@ export default function GroupDetail() {
 				message, includeTag, notifyFoster,
 				review,
 			});
+			void queryClient.invalidateQueries({
+				queryKey: ["appointment-alerts", profile.organization_id, user.id],
+			});
 
 			// Invalidate queries
 			await queryClient.invalidateQueries({

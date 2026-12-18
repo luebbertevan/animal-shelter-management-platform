@@ -32,7 +32,7 @@ async function check(browser, role) {
 					{
 						id: "demo", organization_id: "rescue",
 						revision: 1,
-						status: "scheduled",
+						placement_review: false, status: "scheduled",
 						kind: "surgery",
 						foster_id: foster.id,
 						animal_id: animal.id,
@@ -79,7 +79,7 @@ async function check(browser, role) {
 				{
 					id: data.p_id, organization_id: "rescue",
 					revision: (data.p_revision ?? 0) + 1,
-					status: "scheduled",
+					placement_review: false, status: "scheduled",
 					kind: data.p_kind,
 					animal_id: data.p_animal_id,
 					foster_id: data.p_foster_id,

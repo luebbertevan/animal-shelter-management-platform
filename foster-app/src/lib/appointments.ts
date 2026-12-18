@@ -12,7 +12,7 @@ export async function loadAgenda(org: string, fosterId?: string) {
 	if (fosterId) query = query.eq("foster_id", fosterId);
 	const { data, error } = await query;
 	if (error || !Array.isArray(data) || data.some(row =>
-		row.organization_id !== org || (fosterId && row.foster_id !== fosterId)
+		typeof row.placement_review !== "boolean" || row.organization_id !== org || (fosterId && row.foster_id !== fosterId)
 	)) throw new Error("Unable to load appointments.");
 	return data as Appointment[];
 }
@@ -22,7 +22,6 @@ export async function loadParticipants(org: string, fosterId?: string) {
 		.from("animals")
 		.select("id,name,current_foster_id")
 		.eq("organization_id", org)
-		.not("current_foster_id", "is", null)
 		.order("name");
 	if (fosterId) animalQuery = animalQuery.eq("current_foster_id", fosterId);
 	const [animals, fosters] = await Promise.all([
@@ -70,7 +69,7 @@ export async function saveAppointment(
 	if (!location) throw new Error("Enter a location.");
 	const target: Appointment = {
 		id, organization_id: org,
-		revision: (existing?.revision ?? 0) + 1,
+		revision: (existing?.revision ?? 0) + 1, placement_review: false,
 		foster_id: existing?.foster_id ?? String(form.get("foster")),
 		kind: existing?.kind ?? form.get("kind") as Appointment["kind"],
 		animal_id: existing ? existing.animal_id : String(form.get("animal") ?? "") || null,

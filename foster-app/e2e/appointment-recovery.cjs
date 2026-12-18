@@ -8,16 +8,16 @@ const origin = "https://app.invalid";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const badge = (page, name) => page.getByRole("link", { name, exact: true });
 const slot = {
-	id: "surgery", organization_id: "one", foster_id: "home", animal_id: "bean", kind: "surgery",
+	id: "surgery", placement_review: false, organization_id: "one", foster_id: "home", animal_id: "bean", kind: "surgery",
 	starts_at: "2099-02-10T17:00:00Z", location: "Clinic", revision: 1, status: "scheduled",
 };
 
 async function setup(t, appointments = [{ ...slot }]) {
 	const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, channel: process.env.BROWSER_CHANNEL });
 	t.after(() => browser.close());
-	const state = { appointments, writes: [], checks: [], counts: [], lost: false, failReceipt: false, failReads: false };
+	const state = { placement: "home", appointments, writes: [], checks: [], counts: [], lost: false, failReceipt: false, failReads: false };
 	async function session(id, pathname = "/schedule") {
-		const role = id === "home" ? "foster" : "coordinator";
+		const role = ["home", "next", "other"].includes(id) ? "foster" : "coordinator";
 		const page = await browser.newPage({
 			viewport: { width: 320, height: 620 }, timezoneId: "America/New_York", serviceWorkers: "block",
 		});
@@ -50,7 +50,8 @@ async function setup(t, appointments = [{ ...slot }]) {
 						appointments.push(row);
 					}
 				} else {
-					if (!row || row.revision !== data.p_revision || row.status === "cancelled") {
+					if (!row || row.revision !== data.p_revision || row.status === "cancelled" ||
+						(row.placement_review && data.p_status !== "cancelled")) {
 						return reply({ code: "P0001", message: "Refresh" }, 400);
 					}
 					if (target === "schedule_appointment") {
@@ -61,11 +62,18 @@ async function setup(t, appointments = [{ ...slot }]) {
 				}
 				return state.lost ? route.abort("failed") : reply(row);
 			}
-			if (target === "profiles") return reply(q.id ? { id, role, organization_id: "one" } : [{ id: "home", full_name: "Test Foster" }]);
-			if (target === "animals") return reply([{ id: "bean", current_foster_id: "home", name: "Bean" }]);
+			if (target === "profiles") return reply(q.id ? { id, role, organization_id: "one" } : [
+				{ id: "home", full_name: "Test Foster" }, { id: "next", full_name: "Next Household" },
+			]);
+			if (target === "animals") {
+				if (role === "foster" && q.current_foster_id !== "eq." + state.placement) return reply([]);
+				return reply([{ id: "bean", current_foster_id: state.placement, name: "Bean" }]);
+			}
 			if (target !== "appointments") return reply([]);
 			const rows = appointments.filter(a => q.organization_id === "eq." + a.organization_id &&
-				(!q.foster_id || q.foster_id === "eq." + a.foster_id) && (!q.status || q.status === "eq." + a.status) &&
+				(!q.foster_id || q.foster_id === "eq." + a.foster_id) && (!q.status || (q.status === "neq.cancelled" ? a.status !== "cancelled" : q.status === "eq." + a.status)) &&
+				(!q.or || a.status === "change_requested" || a.placement_review) &&
+				(!q.placement_review || q.placement_review === "eq." + a.placement_review) &&
 				(!q.id || q.id === "eq." + a.id) && (!q.starts_at || Date.parse(a.starts_at) > Date.parse(q.starts_at.slice(3))));
 			if (req.method() === "HEAD") {
 				state.counts.push({ id, q });
@@ -157,7 +165,7 @@ for (const kind of ["supply_pickup", "supply_dropoff"]) {
 		await button(home, "Request change").click();
 		await home.getByText("Change requested", { exact: true }).waitFor();
 		await lead.clock.fastForward(31_000);
-		await badge(lead, "Schedule, 1 change request").waitFor();
+		await badge(lead, "Schedule, 1 appointment to review").waitFor();
 		await lead.getByText("1 change request to review").waitFor();
 		assert.equal(state.writes.length, 3);
 		assert.equal(state.checks.length, 3);
@@ -168,7 +176,8 @@ for (const kind of ["supply_pickup", "supply_dropoff"]) {
 		}
 		assert.ok(state.counts.every(({ id, q }) => q.organization_id === "eq.one" &&
 			q.starts_at.startsWith("gt.") && q.select === "id" && (id === "home" ?
-				q.foster_id === "eq.home" && q.status === "eq.scheduled" : q.status === "eq.change_requested")));
+				q.foster_id === "eq.home" && q.status === "eq.scheduled" && q.placement_review === "eq.false" :
+					q.status === "neq.cancelled" && q.or === "(status.eq.change_requested,placement_review.eq.true)")));
 		assert.ok(await lead.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 	});
 }
@@ -217,7 +226,7 @@ test("a coordinator sees a foster change request from the dashboard without open
 	await button(home, "Request change").click();
 	await home.getByText("Change requested", { exact: true }).waitFor();
 	await lead.clock.fastForward(31_000);
-	const pending = badge(lead, "Schedule, 1 change request");
+	const pending = badge(lead, "Schedule, 1 appointment to review");
 	await pending.waitFor();
 	assert.equal(new URL(lead.url()).pathname, "/dashboard");
 	assert.ok(await lead.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -229,4 +238,96 @@ test("a coordinator sees a foster change request from the dashboard without open
 	await home.clock.fastForward(31_000);
 	await home.getByText("New location", { exact: true }).waitFor();
 	await badge(home, "Schedule, 1 awaiting confirmation").waitFor();
+});
+
+test("reassigned surgery stays with the original participant until cancelled and booked separately", async t => {
+	const { session, state } = await setup(t);
+	const home = await session("home");
+	const lead = await session("lead");
+	await button(home, "Confirm").waitFor();
+	await button(lead, "Reschedule").waitFor();
+	state.placement = "next";
+	Object.assign(state.appointments[0], { placement_review: true, revision: 2 });
+	await Promise.all([home.clock.fastForward(31_000), lead.clock.fastForward(31_000)]);
+	await home.getByText(/visit is on hold/).waitFor();
+	await badge(home, "Schedule").waitFor();
+	assert.equal(await button(home, "Confirm").count(), 0);
+	assert.equal(await button(home, "Request change").count(), 0);
+	assert.doesNotMatch(await home.locator("main").innerText(), /Next Household|Clinic/);
+	await badge(lead, "Schedule, 1 appointment to review").waitFor();
+	await lead.getByText("Current foster · Next Household").waitFor();
+	await lead.getByText("Originally booked with Test Foster").waitFor();
+	assert.equal(await button(lead, "Reschedule").count(), 0);
+	assert.equal(await lead.getByRole("link", { name: "Review animal" }).getAttribute("href"), "/animals/bean");
+	assert.ok(await lead.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+	const next = await session("next");
+	await next.getByText("No upcoming appointments.").waitFor();
+	await button(lead, "Cancel appointment").click();
+	await button(lead, "Confirm cancellation").click();
+	await lead.getByText("Cancelled", { exact: true }).waitFor();
+	await badge(lead, "Schedule").waitFor();
+	await button(lead, "New appointment").click();
+	await lead.getByRole("combobox", { name: "Foster" }).selectOption("next");
+	await lead.getByRole("combobox", { name: "Animal" }).selectOption("bean");
+	await lead.getByLabel("Date and time (Mountain)").fill("2099-02-12T09:30");
+	await lead.getByLabel("Location", { exact: true }).fill("Second office");
+	await button(lead, "Save appointment").click();
+	await lead.getByText("Second office").waitFor();
+	await Promise.all([home.clock.fastForward(31_000), next.clock.fastForward(31_000)]);
+	await home.getByText("Cancelled", { exact: true }).waitFor();
+	assert.doesNotMatch(await home.locator("main").innerText(), /Second office|Next Household/);
+	await next.getByText("Second office").waitFor();
+	assert.doesNotMatch(await next.locator("main").innerText(), /Clinic|Cancelled|Test Foster/);
+	await button(next, "Confirm").click();
+	await next.getByText("Confirmed", { exact: true }).waitFor();
+	const other = await session("other");
+	await other.getByText("No upcoming appointments.").waitFor();
+	assert.equal(state.appointments.length, 2);
+	assert.equal(state.appointments[0].foster_id, "home");
+	assert.equal(state.appointments[0].status, "cancelled");
+	assert.equal(state.appointments[1].foster_id, "next");
+	assert.notEqual(state.appointments[1].id, state.appointments[0].id);
+	assert.equal(state.writes.length, 3);
+});
+
+test("a return during an open editor preserves the draft but prevents the old visit being saved", async t => {
+	const { session, state } = await setup(t, [{ ...slot, status: "confirmed" }]);
+	const lead = await session("lead");
+	await button(lead, "Reschedule").click();
+	const location = lead.getByLabel("Location", { exact: true });
+	await location.fill("Draft only");
+	state.placement = null;
+	Object.assign(state.appointments[0], { placement_review: true, revision: 2 });
+	await lead.clock.fastForward(31_000);
+	await lead.getByText("No current foster.").waitFor();
+	await lead.getByText("1 surgery needs placement review").waitFor();
+	assert.equal(await location.inputValue(), "Draft only");
+	assert.ok(await button(lead, "Save appointment").isDisabled());
+	await button(lead, "Discard").click();
+	await button(lead, "Cancel appointment").waitFor();
+	assert.equal(await button(lead, "Reschedule").count(), 0);
+	assert.equal(state.writes.length, 0);
+});
+
+test("a former foster cannot confirm from a stale tab before the next refresh", async t => {
+	const { session, state } = await setup(t);
+	const home = await session("home");
+	await button(home, "Confirm").waitFor();
+	state.placement = "next";
+	Object.assign(state.appointments[0], { placement_review: true, revision: 2 });
+	await button(home, "Confirm").click();
+	await home.getByText(/visit is on hold/).waitFor();
+	await home.getByText(/Review the latest schedule/).waitFor();
+	assert.equal(state.writes[0].data.p_revision, 1);
+	assert.equal(state.appointments[0].status, "scheduled");
+	assert.equal(await button(home, "Confirm").count(), 0);
+});
+
+test("an unverified placement never offers a response", async t => {
+	const { session, state } = await setup(t);
+	state.placement = null;
+	const home = await session("home");
+	await home.getByText(/Placement could not be verified/).waitFor();
+	assert.equal(await button(home, "Confirm").count(), 0);
+	assert.equal(state.writes.length, 0);
 });

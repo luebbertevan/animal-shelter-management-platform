@@ -95,9 +95,10 @@ export default function NavigationBar() {
 		queryFn: async () => {
 			let query = supabase.from("appointments").select("id", { head: true, count: "exact" })
 				.eq("organization_id", profile.organization_id)
-				.eq("status", isCoordinator ? "change_requested" : "scheduled")
 				.gt("starts_at", new Date().toISOString());
-			if (isFoster) query = query.eq("foster_id", user.id);
+			query = isCoordinator
+				? query.neq("status", "cancelled").or("status.eq.change_requested,placement_review.eq.true")
+				: query.eq("foster_id", user.id).eq("status", "scheduled").eq("placement_review", false);
 			const { count, error } = await query;
 			if (error || count === null) throw new Error("Schedule count unavailable");
 			return count;
@@ -106,7 +107,7 @@ export default function NavigationBar() {
 		retry: false,
 	});
 	const scheduleLabel = countFailed || countPaused ? "Schedule, status unavailable" : count
-		? isCoordinator ? `Schedule, ${count} change request${count === 1 ? "" : "s"}`
+		? isCoordinator ? `Schedule, ${count} appointment${count === 1 ? "" : "s"} to review`
 			: `Schedule, ${count} awaiting confirmation`
 		: "Schedule";
 	const [isMenuOpen, setIsMenuOpen] = useState(false);

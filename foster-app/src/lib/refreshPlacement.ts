@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 const placementKeys = new Set([
+	"appointments", "appointment-alerts", "appointment-participants",
 	"assignedAnimals", "assignedGroups", "animals", "groups", "group-animals",
 	"allAnimals", "request-group", "pending-request-animal", "pending-request-group",
 	"pending-requests", "coordinator-pending-requests-animal", "coordinator-pending-requests-group",

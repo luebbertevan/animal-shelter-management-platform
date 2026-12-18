@@ -120,3 +120,38 @@ raceTest("duplicate booking waits, stale cancellation and confirmation lose to r
 			assert.deepEqual(row.rows, [{ revision: rev+1, starts_at: time, status: "scheduled" }]);
 		}
 	});
+
+raceTest("transfer waits for a reschedule and blocks a concurrent former foster confirmation",
+	fixture(path.join(__dirname, "lifecycle_fixture.sql")) +
+	fixture(path.join(__dirname, "../migrations/20261217221500_retry_booking.sql")) +
+	fixture(path.join(__dirname, "../migrations/20261218041500_surgery_handoff.sql")), async (lead, second) => {
+		const org = "md5('one')::uuid";
+		const move = `select change_animal_placement(${org},md5('solo')::uuid,md5($1)::uuid,
+			(select updated_at from animals where id=md5('solo')::uuid),md5($2)::uuid,
+			'in_foster','not_visible',false,null,false)`;
+		await lead.query(move, [null, "foster"]);
+		const book = `select id from book_appointment(md5($1)::uuid,${org},md5('lead')::uuid,
+			md5($2)::uuid,'surgery','2099-03-02T17:00:00Z','Clinic',md5('solo')::uuid)`;
+		const first = (await lead.query(book, ["first", "foster"])).rows[0].id;
+		await second.query("select set_config('test.uid',md5('lead'),false)");
+		await lead.query("begin");
+		await lead.query(`select schedule_appointment(md5('foster')::uuid,'surgery',
+			'2099-03-03T17:00:00Z','Rescheduled',md5('solo')::uuid,$1,1)`, [first]);
+		const transfer = second.query(move, ["foster", "neighbor"]).then(() => "saved", err => err.message);
+		await releaseAfterWait(lead, second);
+		assert.equal(await transfer, "saved");
+		const result = await lead.query("select revision,placement_review,location from appointments where id=$1", [first]);
+		assert.deepEqual(result.rows, [{ revision: 3, placement_review: true, location: "Rescheduled" }]);
+
+		await lead.query("select respond_to_appointment($1,3,'cancelled')", [first]);
+		const next = (await lead.query(book, ["next", "neighbor"])).rows[0].id;
+		await second.query("select set_config('test.uid',md5('neighbor'),false)");
+		await lead.query("begin");
+		await lead.query(move, ["neighbor", "foster"]);
+		const confirm = second.query("select respond_to_appointment($1,1,'confirmed')", [next])
+			.then(() => "unexpected success", err => err.message);
+		await releaseAfterWait(lead, second);
+		assert.match(await confirm, /Response unavailable/);
+		const rows = await second.query("select id,revision,placement_review,status from appointments");
+		assert.deepEqual(rows.rows, [{ id: next, revision: 2, placement_review: true, status: "scheduled" }]);
+	});

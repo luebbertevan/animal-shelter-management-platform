@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
+import { appointmentAction } from "../lib/appointmentReceipt";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProtectedAuth } from "../hooks/useProtectedAuth";
 import { appointmentInputValue } from "../lib/appointmentTime";
@@ -183,6 +185,7 @@ export default function Schedule() {
 	const participants = useQuery({
 		queryKey: ["appointment-participants", ...scope],
 		queryFn: () => loadParticipants(org, fosterId),
+		refetchInterval: 30_000,
 		retry: false,
 	});
 	const action = useMutation({
@@ -225,8 +228,9 @@ export default function Schedule() {
 	const editChanged = editor && editor !== "new" && !unavailable && !current(editor);
 	const cancelChanged = cancel && !unavailable && !current(cancel);
 	const needsAction = rows.filter(row =>
-		row.status === (isCoordinator ? "change_requested" : "scheduled")
+		appointmentAction(row) === (isCoordinator ? "change" : "confirm")
 	).length;
+	const handoffs = rows.filter(row => appointmentAction(row) === "placement").length;
 
 	return (
 		<main className="mx-auto max-w-3xl px-4 py-6 sm:py-10 text-gray-900">
@@ -304,6 +308,11 @@ export default function Schedule() {
 					</button>
 				))}
 			</div>
+			{isCoordinator && !history && !unavailable && handoffs > 0 && (
+				<p role="status" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+					{handoffs === 1 ? "1 surgery needs" : `${handoffs} surgeries need`} placement review
+				</p>
+			)}
 			{!history && !unavailable && needsAction > 0 && (
 				<p role="status" className="mt-4 rounded-lg bg-pink-50 p-3 text-sm font-medium text-pink-900">
 					{isCoordinator
@@ -329,34 +338,60 @@ export default function Schedule() {
 					const foster = participants.data?.fosters.find(
 						(f) => f.id === row.foster_id
 					);
+					const review = appointmentAction(row) === "placement";
+					const hideDetails = !isCoordinator && row.placement_review;
+					const currentFoster = participants.data?.fosters.find(f => f.id === animal?.current_foster_id);
+					const placementUnknown = row.kind === "surgery" &&
+						(missingDetails || animal?.current_foster_id !== row.foster_id);
 					return (
 						<li key={row.id + ":" + row.revision} className="py-5 [overflow-wrap:anywhere]">
 							<div className="flex flex-wrap items-baseline justify-between gap-2">
 								<h2 className="font-semibold text-lg">
 									{appointmentKinds[row.kind]}
-									{row.animal_id &&
+									{row.animal_id && !hideDetails &&
 										" · " + (animal?.name || "Animal unavailable")}
 								</h2>
 								<span
 									className={
-										row.status === "confirmed"
+										!review && row.status === "confirmed"
 											? "text-sm text-emerald-800"
 											: "text-sm font-medium text-pink-800"
 									}
 								>
-									{statusLabel[row.status]}
+									{review ? "Placement changed" : statusLabel[row.status]}
 								</span>
 							</div>
 							<time dateTime={row.starts_at}>
 								{timeFormat.format(new Date(row.starts_at))}
 							</time>
-							<p className="text-gray-600">{row.location}</p>
+							{!hideDetails && <p className="text-gray-600">{row.location}</p>}
 							{isCoordinator && (
 								<p className="text-gray-600">
-									{foster?.full_name || "Foster name unavailable"}
+									{review && "Originally booked with "}{foster?.full_name || "Foster name unavailable"}
 								</p>
 							)}
-							{!history && row.status !== "cancelled" && !editor && (
+							{review && !history && (
+								<div className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+									{isCoordinator ? (
+										<>
+											<p className="font-semibold">
+												{missingDetails || !animal ? "Check the current placement."
+													: !animal.current_foster_id ? "No current foster."
+													: "Current foster · " + (currentFoster?.full_name || "Name unavailable")}
+											</p>
+											<p>Cancel this booking before scheduling a new visit with the current foster.</p>
+											<Link className="inline-flex min-h-11 items-center font-semibold underline"
+												to={`/animals/${row.animal_id}`}>Review animal</Link>
+										</>
+									) : (
+										<p>This visit is on hold. Check with your coordinator before travelling.</p>
+									)}
+								</div>
+							)}
+							{!review && !history && row.status !== "cancelled" && placementUnknown && (
+								<p className="mt-2 text-sm text-amber-900">Placement could not be verified. Check with the coordinator.</p>
+							)}
+							{!history && row.status !== "cancelled" && !editor && (isCoordinator || (!review && !placementUnknown)) && (
 								<fieldset
 									className="flex flex-wrap gap-2 mt-3"
 									disabled={action.isPending || unavailable}
@@ -381,13 +416,15 @@ export default function Schedule() {
 											</>
 										) : (
 											<>
-												<button
-													className={button}
-													disabled={missingDetails}
-													onClick={() => open(row)}
-												>
-													Reschedule
-												</button>
+												{!review && (
+													<button
+														className={button}
+														disabled={missingDetails || placementUnknown}
+														onClick={() => open(row)}
+													>
+														Reschedule
+													</button>
+												)}
 												<button
 													className={button}
 													onClick={() => { action.reset(); setCancel(row); }}

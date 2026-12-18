@@ -513,6 +513,9 @@ export default function AnimalDetail() {
 				message, includeTag, notifyFoster,
 				status: newStatus, visibility: newVisibility,
 			});
+			void queryClient.invalidateQueries({
+				queryKey: ["appointment-alerts", profile.organization_id, user.id],
+			});
 
 			// Invalidate queries
 			await queryClient.invalidateQueries({

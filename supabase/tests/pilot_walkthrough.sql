@@ -14,6 +14,7 @@ create policy synthetic_profile_read on profiles for select using (true);
 \ir ../migrations/20261217102000_reviewed_request.sql
 
 \ir ../migrations/20261217221500_retry_booking.sql
+\ir ../migrations/20261218041500_surgery_handoff.sql
 
 insert into pilot_foster_access(email,organization_id) values ('pilot@example.invalid',md5('one')::uuid);
 insert into auth.users(id,email) values (md5('pilot')::uuid,'pilot@example.invalid');
@@ -92,9 +93,23 @@ begin
 
     select updated_at into stamp from animals where id=bean;
     perform set_config('test.uid',lead::text,true);
+    surgery := book_appointment(md5('handoff')::uuid,org,lead,home,'surgery',slot,'Original clinic',bean);
     select jsonb_object_agg(id,updated_at) into versions from animals where group_id=pair;
     perform change_group_placement(org,pair,home,(select updated_at from animal_groups where id=pair),
         versions,md5('neighbor')::uuid,'in_foster','not_visible',true,'Welcome',true);
+    perform set_config('test.uid',home::text,true);
+    if not exists(select from appointments where id=surgery.id and placement_review and revision=2)
+    then raise exception 'Transfer did not flag the surgery'; end if;
+    begin
+        perform respond_to_appointment(surgery.id,2,'confirmed');
+        raise exception 'Former foster confirmed the surgery';
+    exception when raise_exception then
+        if sqlerrm not like 'Response unavailable%' then raise; end if;
+    end;
+    perform set_config('test.uid',md5('neighbor'),true);
+    if exists(select from appointments where id=surgery.id) then raise exception 'Old appointment exposed'; end if;
+    perform set_config('test.uid',lead::text,true);
+    perform respond_to_appointment(surgery.id,2,'cancelled');
     perform set_config('test.uid',home::text,true);
     begin
         perform save_foster_materials(bean,org,stamp,'Old draft','{}','{}');
