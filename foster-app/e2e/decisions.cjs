@@ -12,8 +12,8 @@ async function setup(t, grouped, mode = "") {
 	const created_at = "2026-01-01T00:00:00Z";
 	const foster = { id: "home", organization_id: "one", role: "foster", full_name: "Household".repeat(8) };
 	const lead = { ...foster, id: "lead", role: "coordinator", full_name: "Demo Lead" };
-	const group = { id: "pair", name: "Kittens", animal_ids: ["a","b"], group_photos: [], created_at };
-	const bean = { id: "a", name: "Bean", group_id: grouped ? group.id : null, photos: [],
+	const group = { organization_id: "one", id: "pair", name: "Kittens", animal_ids: ["a","b"], group_photos: [], created_at };
+	const bean = { organization_id: "one", id: "a", name: "Bean", group_id: grouped ? group.id : null, photos: [],
 		status: "in_shelter", foster_visibility: "foster_pending", created_at };
 	const animals = grouped ? [bean, { ...bean, id: "b", name: "Pea" }] : [bean];
 	const request = { id: "r", status: "pending", organization_id: "one", foster_profile_id: "home",
