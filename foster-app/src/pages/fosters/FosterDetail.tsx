@@ -15,10 +15,10 @@ import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import AnimalCard from "../../components/animals/AnimalCard";
 import GroupCard from "../../components/animals/GroupCard";
 import { fetchFosterById } from "../../lib/fosterQueries";
-import { fetchAnimalsByFosterId, fetchAnimals } from "../../lib/animalQueries";
-import { fetchGroupsByFosterId } from "../../lib/groupQueries";
+import { fetchAnimals } from "../../lib/animalQueries";
+import CurrentPlacements from "../../components/dashboard/CurrentPlacements";
 import { fetchMyPendingRequests } from "../../lib/fosterRequestQueries";
-import type { FosterRequest, AnimalGroup as AnimalGroupType } from "../../types";
+import type { FosterRequest } from "../../types";
 import { isOffline, getErrorMessage } from "../../lib/errorUtils";
 import { DETAIL_HEADER_BOTTOM } from "../../constants/detailPageLayout";
 
@@ -95,120 +95,6 @@ export default function FosterDetail() {
 		enabled: !!id && isCoordinator,
 	});
 
-	// Fetch assigned animals with fields needed for AnimalCard
-	const { data: assignedAnimals = [], isLoading: isLoadingAnimals } =
-		useQuery<Animal[], Error>({
-			queryKey: [
-				"foster-animals",
-				user.id,
-				profile.organization_id,
-				foster?.id,
-			],
-			queryFn: async () => {
-				if (!foster?.id) {
-					return [];
-				}
-				const animals = await fetchAnimalsByFosterId(
-					foster.id,
-					profile.organization_id,
-					{
-						fields: [
-							"id",
-							"name",
-							"status",
-							"sex_spay_neuter_status",
-							"priority",
-							"group_id",
-							"photos",
-							"date_of_birth",
-						],
-					}
-				);
-
-				// Fetch group names for animals that are in groups
-				const groupIds = [
-					...new Set(
-						animals
-							.map((a) => a.group_id)
-							.filter((id): id is string => !!id)
-					),
-				];
-
-				const groupsMap = new Map<string, string>();
-				if (groupIds.length > 0) {
-					try {
-						const { data: groups, error: groupsError } =
-							await supabase
-								.from("animal_groups")
-								.select("id, name")
-								.in("id", groupIds);
-
-						if (groupsError) {
-							console.error(
-								"Error fetching groups:",
-								groupsError
-							);
-						} else {
-							if (groups) {
-								groups.forEach(
-									(group: { id: string; name: string }) => {
-										if (group.id && group.name) {
-											groupsMap.set(group.id, group.name);
-										}
-									}
-								);
-							}
-						}
-					} catch (error) {
-						console.error("Error fetching groups:", error);
-					}
-				}
-
-				// Map animals with their group names
-				return animals.map((animal) => {
-					if (animal.group_id) {
-						const groupName = groupsMap.get(animal.group_id);
-						return {
-							...animal,
-							group_name: groupName,
-						};
-					}
-					return animal;
-				});
-			},
-			enabled: !!foster,
-		});
-
-	// Fetch assigned groups
-	const { data: assignedGroups = [], isLoading: isLoadingGroups } = useQuery<
-		AnimalGroup[],
-		Error
-	>({
-		queryKey: [
-			"foster-groups",
-			user.id,
-			profile.organization_id,
-			foster?.id,
-		],
-		queryFn: async () => {
-			if (!foster?.id) {
-				return [];
-			}
-
-			return fetchGroupsByFosterId(foster.id, profile.organization_id, {
-				fields: [
-					"id",
-					"name",
-					"description",
-					"animal_ids",
-					"priority",
-					"group_photos",
-				],
-			});
-		},
-		enabled: !!foster,
-	});
-
 	// Fetch all animals to get photos and life_stage for GroupCard
 	const { data: allAnimalsData = [] } = useQuery({
 		queryKey: ["allAnimals", user.id, profile.organization_id],
@@ -234,30 +120,7 @@ export default function FosterDetail() {
 		return map;
 	}, [allAnimalsData]);
 
-	const isLoading = isLoadingFoster || isLoadingAnimals || isLoadingGroups;
 	const isError = isErrorFoster || contactPaused;
-
-	// Group prioritization logic: Create a Set of assigned group IDs for quick lookup
-	const assignedGroupIds = useMemo(() => {
-		return new Set(assignedGroups.map((group) => group.id));
-	}, [assignedGroups]);
-
-	// Filter animals: only show animals that are NOT in an assigned group
-	// If an animal is in a group that's assigned to this foster, show the group instead
-	const filteredAnimals = useMemo(() => {
-		return assignedAnimals.filter((animal: Animal) => {
-			// If animal has no group_id, always show it
-			if (!animal.group_id) {
-				return true;
-			}
-			// If animal has a group_id, only show it if that group is NOT assigned to this foster
-			return !assignedGroupIds.has(animal.group_id);
-		});
-	}, [assignedAnimals, assignedGroupIds]);
-
-	// Check if there are any items to display (after filtering)
-	const hasAssignedItems =
-		filteredAnimals.length > 0 || assignedGroups.length > 0;
 
 	// Fetch pending requests for this foster (as viewed by coordinator)
 	const {
@@ -322,7 +185,7 @@ export default function FosterDetail() {
 	});
 
 	// Fetch groups for pending requests
-	const { data: pendingGroups = [] } = useQuery<AnimalGroupType[], Error>({
+	const { data: pendingGroups = [] } = useQuery<AnimalGroup[], Error>({
 		queryKey: [
 			"foster-pending-groups",
 			user.id,
@@ -344,7 +207,7 @@ export default function FosterDetail() {
 				throw error;
 			}
 
-			return (data as AnimalGroupType[]) || [];
+			return (data as AnimalGroup[]) || [];
 		},
 		enabled: !!foster && pendingGroupIds.length > 0,
 	});
@@ -376,7 +239,7 @@ export default function FosterDetail() {
 	// Determine if we should show the chat icon (don't show for current user)
 	const showChatIcon = foster && foster.id !== user.id && conversationId;
 
-	if (isLoading) {
+	if (isLoadingFoster) {
 		return (
 			<div className="min-h-screen p-4 bg-gray-50">
 				<div className="max-w-4xl mx-auto">
@@ -571,40 +434,7 @@ export default function FosterDetail() {
 					</div>
 				)}
 
-				{/* Currently Fostering */}
-				{hasAssignedItems && (
-					<div className="mb-4">
-						<h2 className="text-lg font-semibold text-gray-900 mb-4">
-							Currently Fostering
-						</h2>
-						<div className="grid gap-1.5 grid-cols-1 min-[375px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-							{assignedGroups.map((group) => (
-								<GroupCard
-									key={group.id}
-									group={group}
-									animalData={animalDataMap}
-									organizationId={profile.organization_id}
-								/>
-							))}
-							{filteredAnimals.map((animal) => (
-								<AnimalCard
-									key={animal.id}
-									animal={animal}
-									organizationId={profile.organization_id}
-								/>
-							))}
-						</div>
-					</div>
-				)}
-
-				{!hasAssignedItems && (
-					<div className="bg-white rounded-lg shadow-sm p-6">
-						<p className="text-gray-600">
-							No animals or groups currently assigned to this
-							foster.
-						</p>
-					</div>
-				)}
+				<CurrentPlacements fosterId={foster.id} />
 			</div>
 		</div>
 	);

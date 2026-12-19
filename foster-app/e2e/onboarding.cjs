@@ -57,6 +57,12 @@ async function fixture(t, width = 390) {
 			return reply(payload.p_id);
 		}
 		state.reads.push(url);
+		if (state.placements && url.searchParams.has("current_foster_id")) {
+			const target = url.pathname.split("/").pop();
+			const { animals, groups, fail } = state.placements;
+			if (target === "animals") return reply(animals);
+			if (target === "animal_groups") return fail ? reply({}, 400) : reply(groups);
+		}
 		if (url.pathname === "/rest/v1/profiles") {
 			if (state.failRead && url.searchParams.get("select") === "id,organization_id,role,phone_number") return reply({}, 400);
 			if (req.method() === "HEAD") return route.fulfill({ status: 200, headers: { "content-range": "0-0/1" } });
@@ -380,3 +386,55 @@ test("a mismatched directory or detail refresh removes cached contact data until
 		await phone.waitFor();
 	}
 });
+
+for (const viewer of ["home", "lead"]) {
+	test(viewer + " placement cards recover from mismatched or failed reads without showing stale assignments", async t => {
+		const { page, state } = await fixture(t, 320);
+		await page.clock.install();
+		const org = viewer === "lead" ? "one" : "two";
+		Object.assign(state.profiles.home, { id: "home", organization_id: org, full_name: "Pilot Home" });
+		const animal = { id: "one-cat", organization_id: org, current_foster_id: "home",
+			name: "Clover", status: "in_foster", group_id: null, photos: [] };
+		state.placements = { animals: [animal], groups: [] };
+		await login(page, viewer);
+		if (viewer === "lead") await page.goto(origin + "/fosters/home");
+		const title = page.getByRole("heading", { name: "Currently Fostering" });
+		const card = page.getByText("Clover", { exact: true });
+		const retry = page.getByRole("button", { name: "Retry placements" });
+		await card.waitFor();
+		for (const field of ["organization_id", "current_foster_id"]) {
+			const value = animal[field];
+			animal[field] = "other";
+			await page.clock.fastForward(31_000);
+			await retry.waitFor();
+			assert.equal(await card.count(), 0);
+			assert.equal(await title.count(), 0);
+			assert.equal(await page.getByText(/No animals or groups currently assigned/).count(), 0);
+			animal[field] = value;
+			await retry.click();
+			await card.waitFor();
+		}
+		state.placements.fail = true;
+		await page.clock.fastForward(31_000);
+		await retry.waitFor();
+		assert.equal(await card.count(), 0);
+		state.placements.fail = false;
+		await retry.click();
+		await card.waitFor();
+		await page.context().setOffline(true);
+		await page.getByText("Reconnect to check current placements.").waitFor();
+		assert.equal(await card.count(), 0);
+		assert.ok(await retry.isDisabled());
+		state.placements.animals = [];
+		await page.context().setOffline(false);
+		await retry.waitFor({ state: "detached" });
+		if (viewer === "lead") await page.getByText(/No animals or groups currently assigned/).waitFor();
+		await title.waitFor({ state: "detached" });
+		assert.equal(await card.count(), 0);
+		const keys = state.reads.filter(url => url.searchParams.get("current_foster_id") === "eq.home");
+		for (const table of ["animals", "animal_groups"]) {
+			assert.ok(keys.some(url => url.pathname.endsWith("/" + table) &&
+				url.searchParams.get("organization_id") === "eq." + org));
+		}
+	});
+}

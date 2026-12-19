@@ -58,6 +58,8 @@ const calls = {
 	list_record_archive: ["org","kind"],
 	schedule_appointment: ["foster_id","kind","starts_at","location","animal_id","id","revision"],
 	save_foster_materials: ["id","org","version","bio","remove","add"],
+	change_animal_placement: ["organization_id","animal_id","expected_foster","animal_version",
+		"foster_id","status","visibility","notify","message","include_tag"],
 	change_group_placement: ["organization_id","group_id","expected_foster","group_version",
 		"member_versions","foster_id","status","visibility","notify","message","include_tag"],
 	submit_reviewed_request: ["organization_id","foster_id","animal_id","group_id","version","members","attempt","message"],
@@ -579,7 +581,107 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 	await editor.close();
 }
 
-test("onboarding, scoped contact, group intake, availability board, placement, two-way chat, scheduling, adoption, transfer, archive and account switch", () =>
+// After restoring the empty group, Bean and Pea are separate placements.
+// No Realtime subscription or incoming message can help these open tabs.
+async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea) {
+	const url = origin + "/animals/" + bean;
+	const open = async (owner, path) => {
+		const tab = await owner.context().newPage();
+		await tab.goto(origin + path);
+		return tab;
+	};
+	const section = page => page.getByRole("heading", { name: "Currently Fostering" }).locator("..");
+	const animal = (page, id = bean) => page.locator('a[href^="/animals/' + id + '"]');
+	const state = async () => (await admin.query(
+		"select current_foster_id,status,foster_visibility,bio,photos from animals where id=$1", [bean])).rows[0];
+	const history = async () => (await admin.query("select id from messages order by id")).rows;
+	const before = await state();
+	const messages = await history();
+	assert.equal(before.current_foster_id, sessions.neighbor.id);
+	const returned = { ...before, current_foster_id: null, status: "in_shelter", foster_visibility: "available_now" };
+	const quietConfirm = async () => {
+		const notify = lead.getByRole("switch", { name: "Notify foster" });
+		await notify.press("Space");
+		assert.equal(await notify.getAttribute("aria-checked"), "false");
+		await button(lead, "Confirm").click();
+	};
+	const release = async () => {
+		await button(lead, "Unassign").click();
+		await quietConfirm();
+		await button(lead, "Assign Foster").waitFor();
+		assert.deepEqual(await state(), returned);
+	};
+	const assign = async (name, id) => {
+		await button(lead, "Assign Foster").click();
+		await lead.getByRole("button", { name }).click();
+		await quietConfirm();
+		await button(lead, "Unassign").waitFor();
+		assert.deepEqual(await state(), { ...before, current_foster_id: id });
+	};
+
+	await login(neighbor, "neighbor");
+	await animal(section(neighbor)).waitFor();
+	await animal(section(neighbor), pea).waitFor();
+	const dashboard = await open(home, "/dashboard");
+	const staff = await open(lead, "/dashboard");
+	const detail = await open(lead, "/fosters/" + sessions.pilot.id);
+	const board = await open(home, "/fosters-needed");
+	await board.setViewportSize({ width: 320, height: 568 });
+	await board.getByText(/No animals or groups need foster placement/).waitFor();
+	await detail.getByText(/No animals or groups currently assigned/).waitFor();
+	await lead.goto(url);
+	await release();
+	await neighbor.clock.fastForward(31_000);
+	await animal(section(neighbor)).waitFor({ state: "detached" });
+	await animal(section(neighbor), pea).waitFor();
+	await board.clock.fastForward(31_000);
+	await animal(board).getByText("Available Now").waitFor();
+	await animal(dashboard).waitFor();
+
+	await assign(/Pilot Home/, sessions.pilot.id);
+	await dashboard.clock.fastForward(31_000);
+	await detail.clock.fastForward(31_000);
+	await animal(section(dashboard)).waitFor();
+	await animal(section(detail)).waitFor();
+	await animal(board).waitFor({ state: "detached" });
+	assert.equal(await animal(section(staff)).count(), 0);
+	const editor = await open(home, "/animals/" + bean);
+	await button(editor, "Update Adoption Photos & Bio").click();
+	const modal = editor.getByRole("dialog", { name: "Adoption details" });
+	const bio = modal.getByRole("textbox", { name: "Adoption Bio" });
+	await bio.fill("Unsent after return");
+	await release();
+	await button(modal, "Save").click();
+	await modal.getByText(/Animal or placement changed/).waitFor();
+	assert.equal(await bio.inputValue(), "Unsent after return");
+	assert.equal(await button(modal, "Save").count(), 0);
+	assert.deepEqual(await state(), returned);
+	await editor.close();
+	await dashboard.clock.fastForward(31_000);
+	await detail.clock.fastForward(31_000);
+	await animal(section(dashboard)).waitFor({ state: "detached" });
+	await detail.getByText(/No animals or groups currently assigned/).waitFor();
+	await animal(board).waitFor();
+
+	// Coordinators can also foster. Check recovery after the foster board goes offline.
+	await assign(/^lead/i, sessions.lead.id);
+	await staff.clock.fastForward(31_000);
+	await animal(section(staff)).waitFor();
+	await board.clock.fastForward(31_000);
+	await animal(board).waitFor({ state: "detached" });
+	await board.context().setOffline(true);
+	await board.waitForFunction(() => !navigator.onLine);
+	await release();
+	await board.context().setOffline(false);
+	await board.waitForFunction(() => navigator.onLine);
+	await animal(board).getByText("Available Now").waitFor();
+	await staff.clock.fastForward(31_000);
+	await animal(section(staff)).waitFor({ state: "detached" });
+	assert.deepEqual(await history(), messages);
+	await Promise.all([board.close(), dashboard.close(), detail.close(), staff.close(), neighbor.context().close()]);
+}
+
+test("onboarding, scoped contact, group intake, availability board, placement, two-way chat, scheduling, adoption, transfer, archive, silent placement and account switch", () =>
 	withCluster(setup, async (leadDB, homeDB, config) => {
 		const admin = new Client(config);
 		const neighbor = new Client(config);
@@ -702,6 +804,7 @@ test("onboarding, scoped contact, group intake, availability board, placement, t
 			await adoptionHandoff(home, lead, sessions, admin, pair, bean);
 			await checkTransfer(lead, schedule, admin, sessions.pilot.id);
 			await archiveAndRestore(lead, admin, pair, bean, pea, sessions.neighbor.id);
+			await silentPlacement(home, lead, await mobile(), admin, sessions, bean, pea);
 			await login(await home.context().newPage(), "neighbor");
 			await schedule.getByText("No upcoming appointments.").waitFor();
 			await home.getByRole("link", { name: "Open my chat" }).waitFor();

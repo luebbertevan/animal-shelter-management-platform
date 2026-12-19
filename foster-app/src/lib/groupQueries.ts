@@ -235,8 +235,8 @@ export async function fetchAssignedGroups(
 			);
 		}
 
-		// Return empty array if no groups (this is valid, not an error)
-		return (data || []) as unknown as AnimalGroup[];
+		if (!Array.isArray(data)) throw new Error("Could not verify current placements.");
+		return data as unknown as AnimalGroup[];
 	} catch (err) {
 		throw new Error(
 			getErrorMessage(

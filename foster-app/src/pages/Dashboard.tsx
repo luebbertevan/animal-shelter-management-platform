@@ -8,8 +8,8 @@ import FosterUsPreview from "../components/dashboard/FosterUsPreview";
 import LoadingSpinner from "../components/ui/LoadingSpinner";
 import AnimalCard from "../components/animals/AnimalCard";
 import GroupCard from "../components/animals/GroupCard";
-import { fetchAssignedAnimals, fetchAnimals } from "../lib/animalQueries";
-import { fetchAssignedGroups } from "../lib/groupQueries";
+import { fetchAnimals } from "../lib/animalQueries";
+import CurrentPlacements from "../components/dashboard/CurrentPlacements";
 import {
 	fetchMyPendingRequests,
 	fetchOrgPendingRequests,
@@ -32,96 +32,6 @@ import type {
 
 export default function Dashboard() {
 	const { user, profile, isCoordinator, isFoster } = useProtectedAuth();
-
-	// Fetch assigned animals for Currently Fostering section
-	const { data: assignedAnimals = [], isLoading: isLoadingAnimals } =
-		useQuery({
-			queryKey: ["assignedAnimals", user.id, profile.organization_id],
-			queryFn: async () => {
-				const animals = await fetchAssignedAnimals(
-					user.id,
-					profile.organization_id,
-					{
-						fields: [
-							"id",
-							"name",
-							"status",
-							"sex_spay_neuter_status",
-							"priority",
-							"group_id",
-							"photos",
-							"date_of_birth",
-						],
-					}
-				);
-
-				// Fetch group names for animals that are in groups
-				const groupIds = [
-					...new Set(
-						animals
-							.map((a) => a.group_id)
-							.filter((id): id is string => !!id)
-					),
-				];
-
-				const groupsMap = new Map<string, string>();
-				if (groupIds.length > 0) {
-					try {
-						const { data: groups, error: groupsError } =
-							await supabase
-								.from("animal_groups")
-								.select("id, name")
-								.in("id", groupIds);
-
-						if (groupsError) {
-							console.error(
-								"Error fetching groups:",
-								groupsError
-							);
-						} else {
-							if (groups) {
-								groups.forEach((group) => {
-									if (group.id && group.name) {
-										groupsMap.set(group.id, group.name);
-									}
-								});
-							}
-						}
-					} catch (error) {
-						console.error("Error fetching groups:", error);
-					}
-				}
-
-				// Map animals with their group names
-				return animals.map((animal) => {
-					if (animal.group_id) {
-						const groupName = groupsMap.get(animal.group_id);
-						return {
-							...animal,
-							group_name: groupName,
-						};
-					}
-					return animal;
-				});
-			},
-		});
-
-	// Fetch assigned groups for Currently Fostering section
-	const { data: assignedGroups = [], isLoading: isLoadingGroups } = useQuery({
-		queryKey: ["assignedGroups", user.id, profile.organization_id],
-		queryFn: () => {
-			return fetchAssignedGroups(user.id, profile.organization_id, {
-				fields: [
-					"id",
-					"name",
-					"description",
-					"animal_ids",
-					"priority",
-					"group_photos",
-				],
-			});
-		},
-	});
 
 	// Fetch all animals to get photos and life_stage for GroupCard
 	const { data: allAnimalsData = [] } = useQuery({
@@ -249,31 +159,6 @@ export default function Dashboard() {
 		enabled: pendingGroupIds.length > 0,
 	});
 
-	const isLoadingFostering = isLoadingAnimals || isLoadingGroups;
-
-	// Group prioritization logic: Create a Set of assigned group IDs for quick lookup
-	const assignedGroupIds = useMemo(() => {
-		return new Set(assignedGroups.map((group) => group.id));
-	}, [assignedGroups]);
-
-	// Filter animals: only show animals that are NOT in an assigned group
-	// If an animal is in a group that's assigned to this user, show the group instead
-	const filteredAnimals = useMemo(() => {
-		return assignedAnimals.filter((animal: Animal) => {
-			// If animal has no group_id, always show it
-			if (!animal.group_id) {
-				return true;
-			}
-			// If animal has a group_id, only show it if that group is NOT assigned to this user
-			// (If the group IS assigned, we'll show the group instead of the individual animal)
-			return !assignedGroupIds.has(animal.group_id);
-		});
-	}, [assignedAnimals, assignedGroupIds]);
-
-	// Check if there are any items to display (after filtering)
-	const hasAssignedItems =
-		filteredAnimals.length > 0 || assignedGroups.length > 0;
-
 	// Pending requests section visibility (fosters)
 	const hasPendingItems =
 		pendingAnimals.length > 0 || pendingGroups.length > 0;
@@ -284,10 +169,6 @@ export default function Dashboard() {
 	const hasOrgPendingRequests = orgPendingRequests.length > 0;
 	const showOrgPendingSection =
 		isCoordinator && (isLoadingOrgPendingRequests || orgRequestsFailed || orgRequestsPaused || hasOrgPendingRequests);
-
-	// Only show section if loading (we don't know yet if there are items) or if there are items
-	// After loading completes, if there are no items, the section will not appear
-	const showFosteringSection = isLoadingFostering || hasAssignedItems;
 
 	return (
 		<div className="min-h-screen bg-gray-50">
@@ -495,34 +376,7 @@ export default function Dashboard() {
 					</div>
 				)}
 
-				{showFosteringSection && (
-					<div className="mb-4">
-						<h2 className="text-lg font-semibold text-gray-900 mb-4">
-							Currently Fostering
-						</h2>
-						{isLoadingFostering ? (
-							<LoadingSpinner message="Loading assigned animals and groups..." />
-						) : (
-							<div className="grid gap-1.5 grid-cols-1 min-[375px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-								{assignedGroups.map((group) => (
-									<GroupCard
-										key={group.id}
-										group={group}
-										animalData={animalDataMap}
-										organizationId={profile.organization_id}
-									/>
-								))}
-								{filteredAnimals.map((animal) => (
-									<AnimalCard
-										key={animal.id}
-										animal={animal}
-										organizationId={profile.organization_id}
-									/>
-								))}
-							</div>
-						)}
-					</div>
-				)}
+				<CurrentPlacements />
 
 				{isFoster && (
 					<FosterContact key={user.id + profile.organization_id} id={user.id} org={profile.organization_id} />

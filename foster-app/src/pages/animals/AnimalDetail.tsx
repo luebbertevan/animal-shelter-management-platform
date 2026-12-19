@@ -207,7 +207,7 @@ export default function AnimalDetail() {
 		string | null,
 		Error
 	>({
-		queryKey: ["foster", animal?.current_foster_id],
+		queryKey: ["foster", animal?.current_foster_id, user.id, profile.organization_id],
 		queryFn: async () => {
 			if (!animal?.current_foster_id) {
 				return null;
@@ -418,9 +418,10 @@ export default function AnimalDetail() {
 			await queryClient.invalidateQueries({
 				queryKey: ["animals", user.id, profile.organization_id, id],
 			});
-			await queryClient.invalidateQueries({
-				queryKey: ["foster", selectedFosterId],
-			});
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["foster", selectedFosterId, user.id, profile.organization_id] }),
+				queryClient.invalidateQueries({ queryKey: ["assignedAnimals", user.id, profile.organization_id, selectedFosterId] }),
+			]);
 
 			// Close dialog and reset state
 			setIsConfirmationDialogOpen(false);
@@ -521,9 +522,10 @@ export default function AnimalDetail() {
 			await queryClient.invalidateQueries({
 				queryKey: ["animals", user.id, profile.organization_id, id],
 			});
-			await queryClient.invalidateQueries({
-				queryKey: ["foster", review.current_foster_id],
-			});
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["foster", review.current_foster_id, user.id, profile.organization_id] }),
+				queryClient.invalidateQueries({ queryKey: ["assignedAnimals", user.id, profile.organization_id, review.current_foster_id] }),
+			]);
 			await queryClient.invalidateQueries({
 				queryKey: ["fosters-needed-all-animals"],
 			});
