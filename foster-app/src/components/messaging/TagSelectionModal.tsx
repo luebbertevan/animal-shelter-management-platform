@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import type { MessageTag, PhotoMetadata, LifeStage } from "../../types";
@@ -49,19 +49,13 @@ export default function TagSelectionModal({
 	const [groupFilters, setGroupFilters] = useState<GroupFilters>({});
 	const [groupPage, setGroupPage] = useState(1);
 
-	// Close on Escape key
+	const dialog = useRef<HTMLDialogElement>(null);
 	useEffect(() => {
-		if (!isOpen) return;
-
-		const handleEscape = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				onClose();
-			}
-		};
-
-		document.addEventListener("keydown", handleEscape);
-		return () => document.removeEventListener("keydown", handleEscape);
-	}, [isOpen, onClose]);
+		const node = dialog.current;
+		if (!isOpen || !node) return;
+		node.showModal();
+		return () => node.close();
+	}, [isOpen]);
 
 	// Fetch animals
 	const animalOffset = (animalPage - 1) * PAGE_SIZE;
@@ -416,114 +410,97 @@ export default function TagSelectionModal({
 	const groupTotalPages = Math.ceil(groupCount / PAGE_SIZE);
 
 	return (
-		<>
-			{/* Backdrop - very light overlay to keep background visible */}
-			<div
-				className="fixed inset-x-0 top-16 bottom-0 z-40"
-				style={{
-					backgroundColor: "rgba(0, 0, 0, 0.65)",
-					backdropFilter: "blur(4px)",
-					WebkitBackdropFilter: "blur(4px)",
-				}}
-				onClick={onClose}
-			/>
+		<dialog ref={dialog} aria-label="Tag Animal or Group" onCancel={onClose}
+			onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+			className="m-auto w-[calc(100%-1rem)] max-w-4xl max-h-[94dvh] rounded-lg backdrop:bg-black/60">
+			<div className="flex h-[90dvh] min-w-0 flex-col bg-white">
+				{/* Header */}
+				<div className="p-4 border-b border-gray-200 flex items-center justify-between">
+					<h3 className="text-lg font-semibold text-gray-900">
+						Tag Animal or Group
+					</h3>
+					<button
+						type="button"
+						onClick={onClose}
+						className="min-h-11 px-2 py-1 text-xs font-medium border-2 border-pink-500 text-pink-600 rounded-md hover:bg-pink-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 transition-colors"
+					>
+						Cancel
+					</button>
+				</div>
 
-			{/* Modal */}
-			<div className="fixed inset-x-0 top-16 bottom-0 z-50 flex items-center justify-center p-4 md:p-8 pointer-events-none">
-				<div
-					className="bg-white rounded-lg shadow-xl w-full h-full md:h-auto md:max-h-[90vh] md:max-w-4xl flex flex-col pointer-events-auto"
-					onClick={(e) => e.stopPropagation()}
-				>
-					{/* Header */}
-					<div className="p-4 border-b border-gray-200 flex items-center justify-between">
-						<h3 className="text-lg font-semibold text-gray-900">
-							Tag Animal or Group
-						</h3>
-						<button
-							type="button"
-							onClick={onClose}
-							className="px-2 py-1 text-xs font-medium border-2 border-pink-500 text-pink-600 rounded-md hover:bg-pink-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 transition-colors"
-						>
-							Cancel
-						</button>
-					</div>
+				{/* Tabs */}
+				<Tabs
+					tabs={[
+						{ id: "animals", label: "Animals" },
+						{ id: "groups", label: "Groups" },
+					]}
+					activeTab={activeTab}
+					onTabChange={(tabId) => {
+						setActiveTab(tabId as "animals" | "groups");
+					}}
+				/>
 
-					{/* Tabs */}
-					<Tabs
-						tabs={[
-							{ id: "animals", label: "Animals" },
-							{ id: "groups", label: "Groups" },
-						]}
-						activeTab={activeTab}
-						onTabChange={(tabId) => {
-							setActiveTab(tabId as "animals" | "groups");
-						}}
-					/>
+				{/* Content */}
+				<div className="flex-1 overflow-y-auto p-4">
+					{activeTab === "animals" && (
+						<div className="space-y-4">
+							{/* Search and Filters */}
+							<div className="flex items-center gap-2">
+								<SearchInput
+									label="Search animals"
+									value={animalSearchTerm}
+									onSearch={handleAnimalSearch}
+								/>
+								<AnimalFiltersComponent
+									filters={animalFilters}
+									onFiltersChange={
+										handleAnimalFiltersChange
+									}
+								/>
+							</div>
 
-					{/* Content */}
-					<div className="flex-1 overflow-y-auto p-4">
-						{activeTab === "animals" && (
-							<div className="space-y-4">
-								{/* Search and Filters */}
-								<div className="flex items-center gap-2">
-									<SearchInput
-										label="Search animals"
-										value={animalSearchTerm}
-										onSearch={handleAnimalSearch}
-									/>
-									<AnimalFiltersComponent
-										filters={animalFilters}
-										onFiltersChange={
-											handleAnimalFiltersChange
-										}
-									/>
+							{/* Active Filter Chips */}
+							{activeAnimalFilterChips.length > 0 && (
+								<div className="flex flex-wrap gap-2">
+									{activeAnimalFilterChips.map(
+										(chip, index) => (
+											<FilterChip
+												key={index}
+												label={chip.label}
+												onRemove={chip.onRemove}
+											/>
+										)
+									)}
 								</div>
+							)}
 
-								{/* Active Filter Chips */}
-								{activeAnimalFilterChips.length > 0 && (
-									<div className="flex flex-wrap gap-2">
-										{activeAnimalFilterChips.map(
-											(chip, index) => (
-												<FilterChip
-													key={index}
-													label={chip.label}
-													onRemove={chip.onRemove}
-												/>
-											)
-										)}
-									</div>
-								)}
+							{/* Loading State */}
+							{isLoadingAnimals && (
+								<div className="flex justify-center py-8">
+									<LoadingSpinner />
+								</div>
+							)}
 
-								{/* Loading State */}
-								{isLoadingAnimals && (
-									<div className="flex justify-center py-8">
-										<LoadingSpinner />
-									</div>
-								)}
-
-								{/* Animals Grid */}
-								{!isLoadingAnimals && (
-									<>
-										{animals.length === 0 ? (
-											<div className="text-center py-8 text-gray-500">
-												No animals found
-											</div>
-										) : (
-											<div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-												{animals.map((animal) => (
-													<div
-														key={animal.id}
-														onClick={(e) => {
-															e.preventDefault();
-															e.stopPropagation();
-															handleAnimalSelect(
-																animal.id,
-																animal.name ||
-																	"Unnamed Animal"
-															);
-														}}
-														className="cursor-pointer [&_a]:pointer-events-none"
-													>
+							{/* Animals Grid */}
+							{!isLoadingAnimals && (
+								<>
+									{animals.length === 0 ? (
+										<div className="text-center py-8 text-gray-500">
+											No animals found
+										</div>
+									) : (
+										<div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+											{animals.map((animal) => (
+												<div
+													key={animal.id} className="relative min-w-0"
+												>
+													<button type="button"
+														aria-label={`Tag animal ${animal.name || "Unnamed Animal"}`}
+														disabled={selectedTags.some(t => t.type === TAG_TYPES.ANIMAL && t.id === animal.id)}
+														onClick={() => handleAnimalSelect(animal.id, animal.name || "Unnamed Animal")}
+														className="absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:ring-pink-700 disabled:bg-white/60"
+													/>
+													<div inert>
 														<AnimalCard
 															animal={animal}
 															hideGroupIndicator={
@@ -534,88 +511,86 @@ export default function TagSelectionModal({
 															}
 														/>
 													</div>
-												))}
-											</div>
-										)}
+												</div>
+											))}
+										</div>
+									)}
 
-										{/* Pagination */}
-										{animalTotalPages > 1 && (
-											<Pagination
-												currentPage={animalPage}
-												totalPages={animalTotalPages}
-												onPageChange={setAnimalPage}
-												totalItems={animalCount}
-												itemsPerPage={PAGE_SIZE}
-											/>
-										)}
-									</>
-								)}
+									{/* Pagination */}
+									{animalTotalPages > 1 && (
+										<Pagination
+											currentPage={animalPage}
+											totalPages={animalTotalPages}
+											onPageChange={setAnimalPage}
+											totalItems={animalCount}
+											itemsPerPage={PAGE_SIZE}
+										/>
+									)}
+								</>
+							)}
+						</div>
+					)}
+
+					{activeTab === "groups" && (
+						<div className="space-y-4">
+							{/* Search and Filters */}
+							<div className="flex items-center gap-2">
+								<SearchInput
+									label="Search groups"
+									value={groupSearchTerm}
+									onSearch={handleGroupSearch}
+								/>
+								<GroupFiltersComponent
+									filters={groupFilters}
+									onFiltersChange={
+										handleGroupFiltersChange
+									}
+								/>
 							</div>
-						)}
 
-						{activeTab === "groups" && (
-							<div className="space-y-4">
-								{/* Search and Filters */}
-								<div className="flex items-center gap-2">
-									<SearchInput
-										label="Search groups"
-										value={groupSearchTerm}
-										onSearch={handleGroupSearch}
-									/>
-									<GroupFiltersComponent
-										filters={groupFilters}
-										onFiltersChange={
-											handleGroupFiltersChange
-										}
-									/>
+							{/* Active Filter Chips */}
+							{activeGroupFilterChips.length > 0 && (
+								<div className="flex flex-wrap gap-2">
+									{activeGroupFilterChips.map(
+										(chip, index) => (
+											<FilterChip
+												key={index}
+												label={chip.label}
+												onRemove={chip.onRemove}
+											/>
+										)
+									)}
 								</div>
+							)}
 
-								{/* Active Filter Chips */}
-								{activeGroupFilterChips.length > 0 && (
-									<div className="flex flex-wrap gap-2">
-										{activeGroupFilterChips.map(
-											(chip, index) => (
-												<FilterChip
-													key={index}
-													label={chip.label}
-													onRemove={chip.onRemove}
-												/>
-											)
-										)}
-									</div>
-								)}
+							{/* Loading State */}
+							{isLoadingGroups && (
+								<div className="flex justify-center py-8">
+									<LoadingSpinner />
+								</div>
+							)}
 
-								{/* Loading State */}
-								{isLoadingGroups && (
-									<div className="flex justify-center py-8">
-										<LoadingSpinner />
-									</div>
-								)}
-
-								{/* Groups Grid */}
-								{!isLoadingGroups && (
-									<>
-										{groups.length === 0 ? (
-											<div className="text-center py-8 text-gray-500">
-												No groups found
-											</div>
-										) : (
-											<div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-												{groups.map((group) => {
-													return (
-														<div
-															key={group.id}
-															onClick={(e) => {
-																e.preventDefault();
-																e.stopPropagation();
-																handleGroupSelect(
-																	group.id,
-																	group.name ||
-																		"Unnamed Group"
-																);
-															}}
-															className="cursor-pointer [&_a]:pointer-events-none"
-														>
+							{/* Groups Grid */}
+							{!isLoadingGroups && (
+								<>
+									{groups.length === 0 ? (
+										<div className="text-center py-8 text-gray-500">
+											No groups found
+										</div>
+									) : (
+										<div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+											{groups.map((group) => {
+												return (
+													<div
+														key={group.id} className="relative min-w-0"
+													>
+														<button type="button"
+															aria-label={`Tag group ${group.name || "Unnamed Group"}`}
+															disabled={selectedTags.some(t => t.type === TAG_TYPES.GROUP && t.id === group.id)}
+															onClick={() => handleGroupSelect(group.id, group.name || "Unnamed Group")}
+															className="absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:ring-pink-700 disabled:bg-white/60"
+														/>
+														<div inert>
 															<GroupCard
 																group={group}
 																animalData={
@@ -626,28 +601,28 @@ export default function TagSelectionModal({
 																}
 															/>
 														</div>
-													);
-												})}
-											</div>
-										)}
+													</div>
+												);
+											})}
+										</div>
+									)}
 
-										{/* Pagination */}
-										{groupTotalPages > 1 && (
-											<Pagination
-												currentPage={groupPage}
-												totalPages={groupTotalPages}
-												onPageChange={setGroupPage}
-												totalItems={groupCount}
-												itemsPerPage={PAGE_SIZE}
-											/>
-										)}
-									</>
-								)}
-							</div>
-						)}
-					</div>
+									{/* Pagination */}
+									{groupTotalPages > 1 && (
+										<Pagination
+											currentPage={groupPage}
+											totalPages={groupTotalPages}
+											onPageChange={setGroupPage}
+											totalItems={groupCount}
+											itemsPerPage={PAGE_SIZE}
+										/>
+									)}
+								</>
+							)}
+						</div>
+					)}
 				</div>
 			</div>
-		</>
+		</dialog>
 	);
 }

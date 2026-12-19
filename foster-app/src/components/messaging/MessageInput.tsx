@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { supabase } from "../../lib/supabase";
+import { insertMessage, prepareTags, deliverTags, type TagBatch } from "../../lib/chatDelivery";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
-import { getErrorMessage } from "../../lib/errorUtils";
 import {
 	uploadPhoto,
 	compressImage,
@@ -9,7 +8,6 @@ import {
 	validatePhotoFile,
 } from "../../lib/photoUtils";
 import {
-	transformTagsToLinks,
 	validateTagIds,
 	MAX_MESSAGE_TAGS,
 } from "../../lib/messageLinkUtils";
@@ -32,59 +30,6 @@ interface MessageInputProps {
 	onMessageSent: () => void;
 }
 
-/**
- * Inserts message links (tags) into the message_links table
- */
-async function insertMessageLinks(
-	messageId: string,
-	tags: MessageTag[]
-): Promise<void> {
-	if (tags.length === 0) return;
-
-	// Transform tags into message_links format using utility
-	const links = transformTagsToLinks(messageId, tags);
-
-	const { error } = await supabase.from("message_links").insert(links);
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to create message tags. Please try again."
-			)
-		);
-	}
-}
-
-// A lost response can mean the insert committed. Reuse the primary key on
-// retry and only accept a conflict after reading back this sender's draft.
-async function insertMessage(row: {
-	id: string;
-	conversation_id: string;
-	sender_id: string;
-	content: string;
-	photo_urls: string[] | null;
-}) {
-	const { error } = await supabase.from("messages").insert(row);
-	if (!error) return;
-
-	if (error.code === "23505") {
-		const { data } = await supabase
-			.from("messages")
-			.select("id, content, photo_urls")
-			.eq("id", row.id)
-			.eq("conversation_id", row.conversation_id)
-			.eq("sender_id", row.sender_id)
-			.single();
-		if (
-			data?.id === row.id &&
-			data.content === row.content &&
-			JSON.stringify(data.photo_urls) === JSON.stringify(row.photo_urls)
-		) return;
-	}
-	throw error;
-}
-
 export default function MessageInput({
 	conversationId,
 	onMessageSent,
@@ -101,6 +46,9 @@ export default function MessageInput({
 	const [selectedPhotos, setSelectedPhotos] = useState<SelectedPhoto[]>([]);
 	const [photoError, setPhotoError] = useState<string | null>(null);
 	const [tagError, setTagError] = useState<string | null>(null);
+	const [pendingTags, setPendingTags] = useState<TagBatch | null>(null);
+	const [retrying, setRetrying] = useState(false);
+	const [tagStatus, setTagStatus] = useState("");
 	const [selectedTags, setSelectedTags] = useState<MessageTag[]>([]);
 	const [isTagModalOpen, setIsTagModalOpen] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -115,8 +63,27 @@ export default function MessageInput({
 		}
 	}, [message]);
 
+	async function retryTags() {
+		if (!pendingTags || submitting.current) return;
+		submitting.current = true;
+		setRetrying(true);
+		setTagStatus("");
+		try {
+			if (await deliverTags(pendingTags, profile.organization_id)) {
+				setPendingTags(null);
+				setTagStatus("Tags confirmed.");
+				onMessageSent();
+			} else {
+				setTagStatus("Still unconfirmed. Check the chat and your connection.");
+			}
+		} finally {
+			submitting.current = false;
+			setRetrying(false);
+		}
+	}
+
 	const isDisabled =
-		preparing || sending ||
+		preparing || sending || retrying ||
 		(!message.trim() && selectedPhotos.length === 0 && selectedTags.length === 0);
 
 	const handleSubmit = async (e?: React.FormEvent) => {
@@ -128,6 +95,7 @@ export default function MessageInput({
 		setError(null);
 		setPhotoError(null);
 		setTagError(null);
+		setTagStatus("");
 
 		try {
 			if (selectedTags.length) {
@@ -171,14 +139,11 @@ export default function MessageInput({
 				attempt.current = { signature, id: crypto.randomUUID() };
 			}
 			const id = attempt.current.id;
-			await insertMessage({ id, ...draft });
+			const row = { id, ...draft };
+			const batch = selectedTags.length ? prepareTags(row, selectedTags) : null;
+			await insertMessage(row);
 
-			// A tag failure must never offer to resend an already delivered message.
-			try {
-				await insertMessageLinks(id, selectedTags);
-			} catch {
-				setTagError("Message sent, but tags couldn’t be confirmed. Check the chat.");
-			}
+			if (batch && !await deliverTags(batch)) setPendingTags(batch);
 
 			attempt.current = null;
 			uploadedUrls.current.clear();
@@ -382,6 +347,18 @@ export default function MessageInput({
 	return (
 		<div className="bg-white border-t border-gray-200 p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
 			<div className="max-h-[30dvh] overflow-y-auto [overflow-wrap:anywhere]">
+				{pendingTags && (
+					<div className="mb-1 rounded bg-amber-50 px-2 text-sm text-amber-950">
+						<p role="alert">Message sent. Tags unconfirmed for {pendingTags.tags.map(t => t.name).join(", ")}.</p>
+						<button type="button" disabled={sending || retrying} onClick={retryTags}
+							className="min-h-11 pr-4 font-semibold underline">
+							{retrying ? "Checking…" : "Retry tags only"}
+						</button>
+						<button type="button" disabled={sending || retrying} className="min-h-11 px-2"
+							onClick={() => { setPendingTags(null); setTagStatus(""); }}>Dismiss</button>
+					</div>
+				)}
+				{tagStatus && <p role="status" className="px-2 text-sm">{tagStatus}</p>}
 				{photoError && (
 					<div role="alert" className="mb-2 p-2 bg-red-50 border border-red-200 rounded text-red-600 text-sm">
 						{photoError}
@@ -503,7 +480,7 @@ export default function MessageInput({
 					<button
 						type="button"
 						onClick={() => setIsTagModalOpen(true)}
-						disabled={sending || selectedTags.length >= MAX_MESSAGE_TAGS}
+						disabled={!!pendingTags || sending || selectedTags.length >= MAX_MESSAGE_TAGS}
 						className="shrink-0 size-11 grid place-items-center text-gray-600 hover:text-pink-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
 						aria-label="Tag animal or group"
 						title="Tag animal or group"

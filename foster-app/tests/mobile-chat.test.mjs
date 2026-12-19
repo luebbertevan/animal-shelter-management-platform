@@ -367,3 +367,72 @@ test("a mixed message page never displays another thread's text", async t => {
 	await page.getByText(/Could not verify the messages/).waitFor();
 	assert.equal(await page.getByText("Previous household").count(), 0);
 });
+
+async function interruptedTags(t, width) {
+	const { page, input, posts } = await openChat(t, width);
+	const animal = { id: "bean", organization_id: "rescue", name: "Bean", status: "in_foster" };
+	const batches = [];
+	const state = { animal, receipt: "wrong", batches };
+	await page.route("**/rest/v1/animals?*", route => {
+		const single = new URL(route.request().url()).searchParams.has("id");
+		return route.fulfill({ json: single ? state.animal : [animal] });
+	});
+	await page.route("**/rest/v1/message_links*", route => {
+		const req = route.request();
+		if (req.method() === "POST") {
+			batches.push(req.postDataJSON());
+			return route.fulfill({ status: 409, json: { code: "23505" } });
+		}
+		const [link] = batches[0];
+		const q = new URL(req.url()).searchParams;
+		assert.equal(q.get("message_id"), "eq." + posts[0].id);
+		assert.equal(q.get("id"), "in.(" + link.id + ")");
+		return route.fulfill({ json: state.receipt === "wrong" ? [{ ...link, animal_id: "pea" }] : [link] });
+	});
+	const button = name => page.getByRole("button", { name, exact: true });
+	await button("Tag animal or group").click();
+	const dialog = page.getByRole("dialog");
+	await dialog.waitFor();
+	await page.keyboard.press("Escape");
+	await dialog.waitFor({ state: "detached" });
+	await button("Tag animal or group").click();
+	await button("Tag animal Bean").press("Space");
+	await input.fill("Bean is settling in.");
+	await button("Send").click();
+	const retry = button("Retry tags only");
+	await retry.waitFor();
+	return { state, page, input, posts, retry, button };
+}
+
+test("a wrong tag receipt stays pending and a changed target blocks retry without replaying text", async t => {
+	const { state, page, input, posts, retry, button } = await interruptedTags(t, 320);
+	await input.fill("Next check-in");
+	state.animal.organization_id = "elsewhere";
+	await retry.click();
+	await page.getByText(/Still unconfirmed/).waitFor();
+	assert.equal(state.batches.length, 1);
+	state.animal.organization_id = "rescue";
+	state.receipt = "saved";
+	await retry.click();
+	await page.getByText("Tags confirmed.").waitFor();
+	assert.equal(state.batches.length, 2);
+	assert.deepEqual(state.batches[1], state.batches[0]);
+	assert.equal(posts.length, 1);
+	assert.equal(await input.inputValue(), "Next check-in");
+	assert.ok(await button("Tag animal or group").isEnabled());
+});
+
+test("an unrelated send preserves the pending tag, switching accounts clears it", async t => {
+	const { state, page, input, posts, retry, button } = await interruptedTags(t, 390);
+	await input.fill("No photos yet.");
+	await button("Send").click();
+	await page.waitForFunction(() => document.querySelector("textarea").value === "");
+	assert.equal(posts.length, 2);
+	assert.ok(await retry.isVisible());
+	await page.evaluate(() => window.dispatchEvent(new Event("switch-account")));
+	await retry.waitFor({ state: "detached" });
+	await input.waitFor();
+	assert.equal(state.batches.length, 1);
+	assert.ok(await button("Tag animal or group").isEnabled());
+	assert.doesNotMatch(await page.locator("body").innerText(), /Bean/);
+});

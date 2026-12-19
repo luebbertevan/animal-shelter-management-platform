@@ -10,13 +10,20 @@ const { fixture, withCluster } = require("../../supabase/tests/local-cluster.cjs
 const origin = "https://app.invalid";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const setup = fixture(path.join(__dirname, "../../supabase/tests/pilot_fixture.sql")) + `
-	alter table messages add column created_at timestamptz default clock_timestamp();
+	alter table messages add column created_at timestamptz default clock_timestamp(), add column photo_urls text[];
+	alter table message_links add column id uuid primary key default gen_random_uuid(),
+		add column foster_profile_id uuid, add check (num_nonnulls(group_id,animal_id,foster_profile_id)=1);
 	-- Stand-ins for the legacy chat policies omitted from the minimal fixture.
 	alter table conversations enable row level security;
 	create policy test_threads on conversations for select using (
 		foster_profile_id = auth.uid() or exists (select from profiles p where p.id=auth.uid()
 			and p.role='coordinator' and p.organization_id=conversations.organization_id));
 	alter table messages enable row level security;
+	alter table message_links enable row level security;
+	create policy test_link_read on message_links for select using (
+		exists (select from messages m where m.id=message_id));
+	create policy test_link_post on message_links for insert with check (
+		exists (select from messages m where m.id=message_id and m.sender_id=auth.uid()));
 	create policy test_post on messages for insert with check (sender_id=auth.uid()
 		and exists (select from conversations c where c.id=conversation_id));
 	create policy test_history on messages for select using (
@@ -36,9 +43,11 @@ const reads = {
 	conversations: `select to_jsonb(c) || jsonb_build_object('messages',array(
 		select jsonb_build_object('id',m.id) from messages m where m.conversation_id=c.id
 		and sender_id<>auth.uid() order by created_at desc,id desc limit 1)) as item from conversations c`,
+	message_links: "select to_jsonb(l) as item from message_links l",
 	messages: `select to_jsonb(m) || jsonb_build_object('profiles',p,'message_links',array(
-		select to_jsonb(l) || jsonb_build_object('animal_groups',g)
-		from message_links l join animal_groups g on g.id=l.group_id where l.message_id=m.id))
+		select to_jsonb(l) || jsonb_build_object('animal_groups',g,'animals',a)
+		from message_links l left join animal_groups g on g.id=l.group_id
+		left join animals a on a.id=l.animal_id where l.message_id=m.id))
 		as item from messages m join profiles p on p.id=m.sender_id order by created_at desc`,
 };
 const calls = {
@@ -109,6 +118,29 @@ async function serve(route, sessions, admin) {
 	}
 	const target = url.pathname.split("/").pop();
 	if (req.method() === "POST") {
+		if (target === "messages") {
+			const row = req.postDataJSON();
+			session.posts.push(row);
+			try {
+				await query("insert into messages(id,conversation_id,sender_id,content,photo_urls) values($1,$2,$3,$4,$5)",
+					[row.id, row.conversation_id, row.sender_id, row.content, row.photo_urls]);
+			} catch (error) {
+				if (error.code === "23505") return reply({ code: error.code }, 409);
+				throw error;
+			}
+			if (session === sessions.pilot && session.posts.length === 1) return route.abort("failed");
+			return reply(null, 201);
+		}
+		if (target === "message_links") {
+			assert.equal(session, sessions.lead);
+			const links = req.postDataJSON();
+			session.links.push(links);
+			if (session.links.length === 1) return reply({ message: "Interrupted" }, 400);
+			await query("insert into message_links select * from jsonb_populate_recordset(null::message_links,$1)",
+				[JSON.stringify(links)]);
+			// The second attempt committed, but the sender has to verify by reading.
+			return route.abort("failed");
+		}
 		assert.ok(Object.hasOwn(calls, target));
 		const body = req.postDataJSON();
 		const keys = calls[target].map(k => "p_" + k);
@@ -261,6 +293,81 @@ async function groupIntake(lead, sessions, admin) {
 
 const visit = (page, kind) => page.locator("main li").filter({ has: page.getByRole("heading", { name: kind }) });
 const badge = (page, name) => page.getByRole("link", { name, exact: true });
+
+async function chatWalkthrough(home, lead, sessions, admin, pair, bean) {
+	const thread = home.url();
+	const unread = "Chat, 1 unread conversation";
+	const compose = page => page.getByRole("textbox", { name: "Message" });
+	const question = "Can Bean and Pea share a carrier?";
+	const answer = "Please bring two carriers.";
+	const staff = await lead.context().newPage();
+	await staff.clock.install();
+	await staff.setViewportSize({ width: 320, height: 640 });
+	await staff.goto(thread);
+	await staff.getByText(/Available for both/).waitFor();
+	await button(staff, "Chat").waitFor();
+	await button(staff, "Home").click();
+	await staff.waitForURL("**/dashboard");
+	assert.equal(await button(home, "Tag animal or group").count(), 0);
+	await compose(home).fill(question);
+	await button(home, "Send").click();
+	await button(home, "Retry").click();
+	await home.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value === "");
+	await home.getByText(question, { exact: true }).waitFor();
+	assert.equal(sessions.pilot.posts.length, 2);
+	assert.deepEqual(sessions.pilot.posts[0], sessions.pilot.posts[1]);
+	await staff.clock.fastForward(31_000);
+	await button(staff, unread).waitFor();
+	await staff.goto(thread);
+	await staff.getByText(question, { exact: true }).waitFor();
+	await button(staff, "Chat").waitFor();
+	await button(home, "Home").click();
+	await home.waitForURL("**/dashboard");
+
+	await compose(staff).fill(answer);
+	const tag = button(staff, "Tag animal or group");
+	await tag.click();
+	const picker = staff.getByRole("dialog", { name: "Tag Animal or Group" });
+	await button(picker, "Tag animal Bean").press("Enter");
+	await tag.click();
+	await picker.getByRole("tab", { name: "Groups" }).click();
+	await button(picker, "Tag group Bean and Pea").click();
+	await button(staff, "Send").click();
+	const retry = button(staff, "Retry tags only");
+	await retry.waitFor();
+	assert.equal(await compose(staff).inputValue(), "");
+	await compose(staff).fill("Next draft");
+	assert.ok(await tag.isDisabled());
+	assert.ok(await staff.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+	// Read the message before tags recover. A late tag must not create an alert.
+	await home.clock.fastForward(31_000);
+	await button(home, unread).click();
+	await home.getByText(answer, { exact: true }).waitFor();
+	await button(home, "Chat").waitFor();
+	const animal = home.locator('a[href^="/animals/' + bean + '"]');
+	assert.equal(await animal.count(), 0);
+	await retry.press("Enter");
+	await staff.getByText("Tags confirmed.").waitFor();
+	assert.equal(await compose(staff).inputValue(), "Next draft");
+	assert.equal(sessions.lead.posts.length, 1);
+	assert.equal(sessions.lead.links.length, 2);
+	assert.deepEqual(sessions.lead.links[0], sessions.lead.links[1]);
+	await home.clock.fastForward(31_000);
+	await animal.waitFor();
+	await button(home, "Chat").waitFor();
+	const result = await admin.query("select id,content from messages where content=any($1) order by created_at", [[question,answer]]);
+	assert.deepEqual(result.rows, [{ id: sessions.pilot.posts[0].id, content: question },
+		{ id: sessions.lead.posts[0].id, content: answer }]);
+	const id = result.rows[1].id;
+	const links = await admin.query("select animal_id,group_id from message_links where message_id=$1 order by animal_id", [id]);
+	assert.deepEqual(links.rows, [{ animal_id: bean, group_id: null }, { animal_id: null, group_id: pair }]);
+	for (const actor of [sessions.other, sessions.neighbor]) {
+		assert.equal((await actor.db.query("select from messages where id=$1", [id])).rowCount, 0);
+		assert.equal((await actor.db.query("select from message_links where message_id=$1", [id])).rowCount, 0);
+	}
+	await staff.close();
+}
 
 async function bookPairVisits(lead, foster, bean) {
 	await lead.goto(origin + "/schedule");
@@ -472,7 +579,7 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 	await editor.close();
 }
 
-test("onboarding, scoped contact, group intake, placement, scheduling, adoption, transfer, archive and account switch", () =>
+test("onboarding, scoped contact, group intake, placement, two-way chat, scheduling, adoption, transfer, archive and account switch", () =>
 	withCluster(setup, async (leadDB, homeDB, config) => {
 		const admin = new Client(config);
 		const neighbor = new Client(config);
@@ -485,7 +592,7 @@ test("onboarding, scoped contact, group intake, placement, scheduling, adoption,
 			await homeDB.query("select set_config('test.uid',md5('pilot'),false)");
 			const sessions = {};
 			for (const [name, db] of Object.entries({ lead: leadDB, pilot: homeDB, neighbor, other })) {
-				sessions[name] = { db, ready: Promise.resolve(), id: (await db.query("select auth.uid()")).rows[0].uid };
+				sessions[name] = { db, posts: [], links: [], ready: Promise.resolve(), id: (await db.query("select auth.uid()")).rows[0].uid };
 			}
 			sessions.lead.groups = [];
 			sessions.pilot.phoneWrites = 0;
@@ -556,6 +663,7 @@ test("onboarding, scoped contact, group intake, placement, scheduling, adoption,
 			await button(home, "Chat, 1 unread conversation").click();
 			await home.getByText(/Pair approved/).waitFor();
 			await button(home, "Chat").waitFor();
+			await chatWalkthrough(home, lead, sessions, admin, pair, bean);
 			const input = home.getByRole("textbox", { name: "Message" });
 			await input.fill("Private household draft");
 			const schedule = await home.context().newPage();

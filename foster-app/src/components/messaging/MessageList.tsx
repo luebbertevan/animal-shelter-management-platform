@@ -136,6 +136,9 @@ export default function MessageList({
 		queryKey: ["messages", conversationId, profile.organization_id, user.id],
 		queryFn: () => fetchMessages(conversationId),
 		enabled: !!conversationId,
+		// Tags can arrive after a message has already been read. Refresh short
+		// threads without replacing pages of history loaded by scrolling.
+		refetchInterval: query => (query.state.data?.length ?? 0) < MESSAGE_LIMIT ? 30_000 : false,
 	});
 
 	useReadReceipt(
