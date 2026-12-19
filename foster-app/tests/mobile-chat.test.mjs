@@ -436,3 +436,39 @@ test("an unrelated send preserves the pending tag, switching accounts clears it"
 	assert.ok(await button("Tag animal or group").isEnabled());
 	assert.doesNotMatch(await page.locator("body").innerText(), /Bean/);
 });
+
+test("a refreshed chat follows the bottom but leaves an earlier reader and their alert in place", async t => {
+	const { page, incoming } = await openChat(t, 320, "switch");
+	const seen = id => page.waitForFunction(expected =>
+		localStorage.getItem("fosty:read:rescue:tester:a") === expected, id);
+	incoming.set("a", "initial");
+	await page.clock.fastForward(31_000);
+	await seen("initial");
+	const start = page.getByText(/^hello/);
+	const scroller = start.locator('xpath=ancestor::div[contains(@class,"overflow-y-auto")][1]');
+	assert.ok(await scroller.evaluate(el => el.scrollHeight > el.clientHeight));
+	const row = (id, content) => ({
+		conversation_id: "a", id, sender_id: "other", profiles: { full_name: longName },
+		content, created_at: "2026-01-01T12:00:00Z", message_links: [],
+	});
+	const rows = [row("initial", "hello\n" + "x".repeat(500))];
+	await page.route("**/rest/v1/messages?*", route => route.fulfill({ json: rows }));
+	const append = async id => {
+		rows.unshift(row(id, id + " update ".repeat(32)));
+		incoming.set("a", id);
+		await page.clock.fastForward(31_000);
+		await page.getByText(new RegExp("^" + id)).waitFor();
+	};
+	await append("second");
+	await seen("second");
+	await scroller.evaluate(el => {
+		el.scrollTop = 0;
+		el.dispatchEvent(new Event("scroll"));
+	});
+	await append("third");
+	await page.getByRole("button", { name: /1 unread/ }).waitFor();
+	assert.equal(await scroller.evaluate(el => el.scrollTop), 0);
+	assert.equal(await page.evaluate(() => localStorage.getItem("fosty:read:rescue:tester:a")), "second");
+	await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+	await seen("third");
+});
