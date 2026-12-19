@@ -22,5 +22,8 @@ export function useMyRequests() {
 		enabled: isFoster,
 		select: indexRequests,
 		retry: false,
+		refetchInterval: 30_000,
+		refetchOnReconnect: "always",
+		refetchOnWindowFocus: "always",
 	});
 }

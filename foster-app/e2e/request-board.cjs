@@ -22,15 +22,15 @@ async function board(t, role = "foster", mode = "") {
 		expires_at: Math.floor(Date.now() / 1000) + 3600,
 	})), user);
 	const created_at = "2026-01-01T00:00:00Z";
-	const solo = { id: "a", name: animalName, status: "in_shelter", created_at,
+	const solo = { organization_id: "one", id: "a", name: animalName, status: "in_shelter", created_at,
 		foster_visibility: "foster_pending", photos: [], group_id: null, priority: true };
 	const member = { ...solo, name: "Pea", id: "b", group_id: "pair" };
-	const group = { id: "pair", name: longName, animal_ids: ["b"], group_photos: [], created_at };
+	const group = { organization_id: "one", id: "pair", name: longName, animal_ids: ["b"], group_photos: [], created_at };
 	const request = { id: "r1", animal_id: "a", group_id: null, animals: solo,
 		profiles: { id: "home", full_name: fosterName }, foster_profile_id: "home", organization_id: "one",
 		status: "pending", created_at };
 	const pair = { ...request, id: "r2", animal_id: null, animals: null, group_id: "pair", animal_groups: group };
-	const state = { mode, writes: [], checks: [], rows: [request, pair] };
+	const state = { solo, member, group, mode, writes: [], checks: [], rows: [request, pair] };
 	if (mode === "multiple") state.rows.push({ ...pair, id: "r3", foster_profile_id: "neighbor" });
 	await page.route("**/*", async route => {
 		const req = route.request();
@@ -50,7 +50,8 @@ async function board(t, role = "foster", mode = "") {
 			if (state.mode === "rejected") return reply({ code: "P0001", message: "Request is no longer pending." }, 400);
 			pair.status = "cancelled";
 			member.foster_visibility = "available_now";
-			if (state.mode === "lost") return route.abort("failed");
+			if (state.mode === "wrong-receipt") pair.foster_profile_id = "another";
+			if (state.mode === "lost" || state.mode === "wrong-receipt") return route.abort("failed");
 			return route.fulfill({ status: 204 });
 		}
 		if (target === "profiles") return reply({ id: user, organization_id: "one", role });
@@ -120,7 +121,7 @@ test("failed status reads offer retry and never leave an old cancellation active
 	assert.deepEqual(state.writes, []);
 });
 
-for (const mode of ["lost", "rejected"]) {
+for (const mode of ["lost", "rejected", "wrong-receipt"]) {
 	test("group cancellation with " + mode + " reply checks only the original request", async t => {
 		const { page, visit, button, state } = await board(t, "foster", mode);
 		await visit("/fosters-needed");
@@ -163,4 +164,60 @@ test("coordinator can open a requester separately and filter without a false emp
 	await input.press("Enter");
 	await page.getByText(/No pending requests match/).waitFor();
 	assert.equal(await page.getByText("No pending foster requests.").count(), 0);
+});
+
+test("a replacement request cannot inherit an open cancellation draft", async t => {
+	const { page, visit, button, state } = await board(t);
+	await page.clock.install();
+	await visit("/fosters-needed");
+	const cancel = button("Cancel request for " + longName);
+	await cancel.click();
+	const dialog = page.getByRole("dialog");
+	const input = dialog.getByRole("textbox");
+	await input.fill("Draft for the first request");
+	state.rows[1] = { ...state.rows[1], id: "replacement" };
+	await page.clock.fastForward(31_000);
+	await dialog.getByText(/no longer pending/).waitFor();
+	assert.ok(await dialog.getByRole("button", { name: "Cancel Request", exact: true }).isDisabled());
+	assert.equal(await input.inputValue(), "Draft for the first request");
+	await page.keyboard.press("Escape");
+	await cancel.click();
+	assert.equal(await input.inputValue(), "");
+	assert.ok(await dialog.getByRole("button", { name: "Cancel Request", exact: true }).isEnabled());
+	assert.deepEqual(state.writes, []);
+});
+
+test("a partial group stays off the board without hiding unrelated animals or leaking a member", async t => {
+	const { page, visit, button, state } = await board(t);
+	state.member.group_id = null;
+	await visit("/fosters-needed");
+	const refresh = button("Refresh availability");
+	await refresh.waitFor();
+	await button("Cancel request for " + animalName).waitFor();
+	assert.equal(await page.getByRole("heading", { name: "Pea" }).count(), 0);
+	assert.equal(await page.getByRole("heading", { name: longName }).count(), 0);
+	state.member.group_id = "pair";
+	await refresh.click();
+	await button("Cancel request for " + longName).waitFor();
+	assert.equal(await refresh.count(), 0);
+});
+
+test("wrong organization or household responses hide cached cards or cancellation controls until verified", async t => {
+	const { page, visit, button, state } = await board(t);
+	await visit("/fosters-needed");
+	const cancel = button("Cancel request for " + longName);
+	await cancel.waitFor();
+	state.group.organization_id = "two";
+	await button("Refresh fosters needed").click();
+	await page.getByText(/Could not verify availability/).waitFor();
+	assert.equal(await page.getByRole("heading", { name: longName }).count(), 0);
+	state.group.organization_id = "one";
+	state.rows[1].foster_profile_id = "neighbor";
+	await button("Try Again").click();
+	await button("Retry request status").waitFor();
+	assert.equal(await cancel.count(), 0);
+	state.rows[1].foster_profile_id = "home";
+	await button("Retry request status").click();
+	await cancel.waitFor();
+	assert.deepEqual(state.writes, []);
 });

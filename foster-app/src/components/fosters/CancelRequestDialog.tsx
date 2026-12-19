@@ -4,6 +4,7 @@ import { XMarkIcon } from "@heroicons/react/24/outline";
 
 interface CancelRequestDialogProps {
 	isOpen: boolean;
+	blocked?: string;
 	onClose: () => void;
 	onConfirm: (message: string) => Promise<void>;
 	animalOrGroupName: string;
@@ -11,6 +12,7 @@ interface CancelRequestDialogProps {
 
 export default function CancelRequestDialog({
 	isOpen,
+	blocked,
 	onClose,
 	onConfirm,
 	animalOrGroupName,
@@ -24,6 +26,7 @@ export default function CancelRequestDialog({
 	const defaultCancelMessage = `I have cancelled my request to foster ${animalOrGroupName}.`;
 
 	const handleCancel = async () => {
+		if (blocked || isCancelling) return;
 		setIsCancelling(true);
 		setError(null);
 
@@ -112,7 +115,9 @@ export default function CancelRequestDialog({
 							</p>
 						</div>
 
-						{/* Error message */}
+						{blocked && !isCancelling && (
+							<p role="status" className="mt-3 text-sm text-amber-900">{blocked}</p>
+						)}
 						{error && (
 							<div role="alert" className="mt-4 rounded-md bg-red-50 p-3 border border-red-200">
 								<p className="text-sm text-red-700">{error}</p>
@@ -133,7 +138,7 @@ export default function CancelRequestDialog({
 						<button
 							type="button"
 							onClick={handleCancel}
-							disabled={isCancelling}
+							disabled={isCancelling || !!blocked}
 							className="min-h-11 rounded-md bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:opacity-50"
 						>
 							{isCancelling ? "Cancelling..." : "Cancel Request"}

@@ -138,6 +138,18 @@ export async function fetchMyPendingRequests(
 		);
 	}
 
+	const targets = new Set<string>();
+	const ids = new Set<string>();
+	for (const row of data) {
+		const target = row.group_id ? "group:" + row.group_id : "animal:" + row.animal_id;
+		if (!row.id || ids.has(row.id) || targets.has(target) ||
+			row.foster_profile_id !== fosterId || row.organization_id !== organizationId ||
+			row.status !== "pending" || !!row.animal_id === !!row.group_id) {
+			throw new Error("Could not verify your pending requests. Please refresh.");
+		}
+		ids.add(row.id);
+		targets.add(target);
+	}
 	return data || [];
 }
 

@@ -579,7 +579,7 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 	await editor.close();
 }
 
-test("onboarding, scoped contact, group intake, placement, two-way chat, scheduling, adoption, transfer, archive and account switch", () =>
+test("onboarding, scoped contact, group intake, availability board, placement, two-way chat, scheduling, adoption, transfer, archive and account switch", () =>
 	withCluster(setup, async (leadDB, homeDB, config) => {
 		const admin = new Client(config);
 		const neighbor = new Client(config);
@@ -626,13 +626,33 @@ test("onboarding, scoped contact, group intake, placement, two-way chat, schedul
 			await Promise.all([login(home, "pilot"), login(lead, "lead")]);
 
 			await contactWalkthrough(home, lead, await mobile(), sessions);
+			// No incoming chat or Realtime event accompanies publication or our own request.
+			const board = await home.context().newPage();
+			await board.setViewportSize({ width: 320, height: 568 });
+			await board.goto(origin + "/fosters-needed");
+			const empty = board.getByText(/No animals or groups need foster placement/);
+			await empty.waitFor();
 			const { pair, bean, pea } = await groupIntake(lead, sessions, admin);
-			await home.goto(origin + "/groups/" + pair);
+			await board.clock.fastForward(31_000);
+			await board.getByText("Available Now", { exact: true }).waitFor();
+			const card = page => page.locator('a[href="/groups/' + pair + '"]');
+			assert.equal(await card(board).count(), 1);
+			assert.equal(await board.locator('a[href^="/animals/"]').count(), 0);
+			await home.getByRole("link", { name: "View more", exact: true }).click();
+			await home.waitForURL("**/fosters-needed");
+			await card(home).press("Enter");
+			await home.waitForURL("**/groups/" + pair);
 			await button(home, "Request to Foster").click();
 			const request = home.getByRole("dialog");
 			await request.getByRole("textbox").fill("Available for both");
 			await button(request, "Submit Request").click();
 			await request.waitFor({ state: "hidden" });
+			await board.clock.fastForward(31_000);
+			await board.getByText("Requested", { exact: true }).waitFor();
+			await button(board, "Cancel request for Bean and Pea").click();
+			const cancel = board.getByRole("dialog", { name: "Cancel Request" });
+			await cancel.getByRole("textbox").fill("Still considering");
+			const confirm = button(cancel, "Cancel Request");
 			await home.goto(origin + "/dashboard");
 			const pending = home.getByRole("heading", { name: "Pending Requests" }).locator("..");
 			await pending.getByText("Bean and Pea").waitFor();
@@ -640,6 +660,8 @@ test("onboarding, scoped contact, group intake, placement, two-way chat, schedul
 			sessions.pilot.offline = true;
 			await home.context().setOffline(true);
 			await home.waitForFunction(() => !navigator.onLine);
+			await cancel.getByText(/Reconnect/).waitFor();
+			assert.ok(await confirm.isDisabled());
 			await lead.goto(origin + "/groups/" + pair);
 			await lead.getByText("Available for both").waitFor();
 			await button(lead, "Accept").click();
@@ -659,6 +681,15 @@ test("onboarding, scoped contact, group intake, placement, two-way chat, schedul
 			await home.clock.fastForward(31_000);
 			await home.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Bean and Pea").waitFor();
 			await pending.waitFor({ state: "detached" });
+			await cancel.getByText(/no longer pending/).waitFor();
+			assert.ok(await confirm.isDisabled());
+			assert.equal(await cancel.getByRole("textbox").inputValue(), "Still considering");
+			await button(cancel, "Close").click();
+			await empty.waitFor();
+			assert.equal(await card(board).count(), 0);
+			assert.deepEqual((await admin.query("select status from foster_requests where group_id=$1", [pair])).rows,
+				[{ status: "approved" }]);
+			await board.close();
 			await badge(home, "Schedule, 2 awaiting confirmation").waitFor();
 			await button(home, "Chat, 1 unread conversation").click();
 			await home.getByText(/Pair approved/).waitFor();

@@ -54,9 +54,10 @@ export async function cancelFosterRequest(
 	// A lost response can follow a committed cancellation. Never replay the
 	// notice or infer success from a missing row (approval also removes it).
 	const { data, error: readError } = await supabase.from("foster_requests")
-		.select("id, status").eq("id", requestId).eq("organization_id", organizationId)
+		.select("id, status, organization_id, foster_profile_id").eq("id", requestId).eq("organization_id", organizationId)
 		.eq("foster_profile_id", fosterId).maybeSingle();
-	if (!readError && data?.id === requestId && data.status === "cancelled") return;
+	if (!readError && data?.id === requestId && data.status === "cancelled" &&
+		data.organization_id === organizationId && data.foster_profile_id === fosterId) return;
 	throw placementError(error);
 }
 
