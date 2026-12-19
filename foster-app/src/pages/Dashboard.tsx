@@ -1,6 +1,7 @@
-import { useNavigate } from "react-router-dom";
+import FosterContact from "../components/dashboard/FosterContact";
+import LogoutButton from "../components/LogoutButton";
 import { useMemo } from "react";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../lib/supabase";
 import { useProtectedAuth } from "../hooks/useProtectedAuth";
 import FosterUsPreview from "../components/dashboard/FosterUsPreview";
@@ -30,8 +31,6 @@ import type {
 } from "../types";
 
 export default function Dashboard() {
-	const navigate = useNavigate();
-	const queryClient = useQueryClient();
 	const { user, profile, isCoordinator, isFoster } = useProtectedAuth();
 
 	// Fetch assigned animals for Currently Fostering section
@@ -153,16 +152,21 @@ export default function Dashboard() {
 	const {
 		data: pendingRequests = [],
 		isLoading: isLoadingPendingRequests,
+		isSuccess: requestsReady,
 	} = useQuery<FosterRequest[], Error>({
 		queryKey: ["pending-requests", user.id, profile.organization_id],
 		queryFn: () => fetchMyPendingRequests(user.id, profile.organization_id),
 		enabled: isFoster,
+		retry: false,
 	});
 
 	// Fetch org-wide pending requests for coordinators
 	const {
 		data: orgPendingRequests = [],
 		isLoading: isLoadingOrgPendingRequests,
+		isError: orgRequestsFailed,
+		isPaused: orgRequestsPaused,
+		refetch: retryOrgRequests,
 	} = useQuery<FosterRequestWithDetails[], Error>({
 		queryKey: ["org-pending-requests", user.id, profile.organization_id],
 		queryFn: () =>
@@ -171,6 +175,7 @@ export default function Dashboard() {
 				sortDirection: "desc",
 			}),
 		enabled: isCoordinator,
+		retry: false,
 	});
 
 	// Derive pending animal and group IDs
@@ -273,37 +278,23 @@ export default function Dashboard() {
 	const hasPendingItems =
 		pendingAnimals.length > 0 || pendingGroups.length > 0;
 	const showPendingSection =
-		isFoster && (isLoadingPendingRequests || hasPendingItems);
+		isFoster && (isLoadingPendingRequests || (requestsReady && hasPendingItems));
 
 	// Coordinator org pending requests section visibility
 	const hasOrgPendingRequests = orgPendingRequests.length > 0;
 	const showOrgPendingSection =
-		isCoordinator && (isLoadingOrgPendingRequests || hasOrgPendingRequests);
+		isCoordinator && (isLoadingOrgPendingRequests || orgRequestsFailed || orgRequestsPaused || hasOrgPendingRequests);
 
 	// Only show section if loading (we don't know yet if there are items) or if there are items
 	// After loading completes, if there are no items, the section will not appear
 	const showFosteringSection = isLoadingFostering || hasAssignedItems;
-
-	const handleLogout = async () => {
-		const { error } = await supabase.auth.signOut();
-
-		if (error) {
-			console.error("Error signing out:", error);
-		}
-
-		// Clear React Query cache to prevent showing previous user's data
-		queryClient.clear();
-
-		// Always redirect - local session is cleared regardless of network errors
-		navigate("/login", { replace: true });
-	};
 
 	return (
 		<div className="min-h-screen bg-gray-50">
 			{profile.organization_name && (
 				<div className="w-full bg-gradient-to-b from-pink-50 via-pink-50/70 to-transparent pb-4 pt-5 sm:pb-5 sm:pt-6">
 					<header className="mx-auto max-w-5xl px-4 text-center sm:px-6">
-						<h1 className="dashboard-org-title-entrance pb-0.5 text-3xl font-semibold tracking-tight text-pink-600 min-[400px]:text-4xl sm:text-5xl md:text-6xl lg:text-7xl">
+						<h1 className="dashboard-org-title-entrance break-words pb-0.5 text-3xl font-semibold tracking-tight text-pink-600 min-[400px]:text-4xl sm:text-5xl md:text-6xl lg:text-7xl">
 							{profile.organization_name}
 						</h1>
 						<div className="dashboard-org-title-divider" aria-hidden="true" />
@@ -330,7 +321,14 @@ export default function Dashboard() {
 								View All
 							</Link>
 						</div>
-						{isLoadingOrgPendingRequests ? (
+						{orgRequestsFailed || orgRequestsPaused ? (
+							<div role="alert" className="text-sm text-amber-900">
+								Pending requests could not be verified.
+								<button type="button" className="block min-h-11 underline" onClick={() => void retryOrgRequests()}>
+									Retry pending requests
+								</button>
+							</div>
+						) : isLoadingOrgPendingRequests ? (
 							<LoadingSpinner message="Loading pending requests..." />
 						) : (
 							<ul className="space-y-3">
@@ -339,6 +337,9 @@ export default function Dashboard() {
 										request.animal?.name ||
 										request.group?.name ||
 										"Unnamed";
+									if (!request.group && !request.animal) {
+										return <li key={request.id}>Placement details unavailable. Open the request queue to review.</li>;
+									}
 									const isGroup = !!request.group;
 									const entityLink = isGroup
 										? `/groups/${request.group?.id}`
@@ -434,7 +435,7 @@ export default function Dashboard() {
 												>
 													{entityName}
 												</Link>
-												<div className="flex items-center gap-2 text-xs text-gray-500">
+												<div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 [overflow-wrap:anywhere]">
 													<Link
 														to={`/fosters/${request.foster_profile_id}`}
 														className="text-pink-600 hover:text-pink-700 hover:underline"
@@ -523,15 +524,14 @@ export default function Dashboard() {
 					</div>
 				)}
 
-				<div className="mt-8 pb-4 text-center">
+				{isFoster && (
+					<FosterContact key={user.id + profile.organization_id} id={user.id} org={profile.organization_id} />
+				)}
+
+				<div className="mt-8 pb-4 text-center break-words">
 					<p className="text-sm text-gray-600">
 						Signed in as {user.email}{" "}
-						<button
-							onClick={handleLogout}
-							className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
-						>
-							Log out
-						</button>
+						<LogoutButton />
 					</p>
 				</div>
 			</div>

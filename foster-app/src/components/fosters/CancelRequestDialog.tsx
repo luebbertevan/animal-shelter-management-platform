@@ -1,3 +1,4 @@
+import { Dialog, DialogPanel, DialogTitle } from "@headlessui/react";
 import { useState } from "react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 
@@ -28,6 +29,7 @@ export default function CancelRequestDialog({
 
 		try {
 			await onConfirm(message);
+			setMessage("");
 			onClose();
 		} catch (err) {
 			setError(
@@ -49,7 +51,7 @@ export default function CancelRequestDialog({
 	};
 
 	return (
-		<div className="fixed inset-0 z-50 overflow-y-auto">
+		<Dialog open={isOpen} onClose={handleClose} className="fixed inset-0 z-50 overflow-y-auto">
 			{/* Backdrop */}
 			<div
 				className="fixed inset-0 bg-black/50 transition-opacity"
@@ -59,14 +61,15 @@ export default function CancelRequestDialog({
 
 			{/* Dialog */}
 			<div className="flex min-h-full items-center justify-center p-4">
-				<div className="relative w-full max-w-sm transform rounded-lg bg-white shadow-xl transition-all">
+				<DialogPanel className="relative min-w-0 w-full [overflow-wrap:anywhere] max-w-sm transform rounded-lg bg-white shadow-xl transition-all">
 					{/* Header */}
 					<div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-						<h3 className="text-lg font-semibold text-gray-900">
+						<DialogTitle className="text-lg font-semibold text-gray-900">
 							Cancel Request
-						</h3>
+						</DialogTitle>
 						<button
 							type="button"
+							aria-label="Close"
 							onClick={handleClose}
 							disabled={isCancelling}
 							className="rounded-md p-1 text-gray-400 hover:text-gray-500 focus:outline-none focus:ring-2 focus:ring-pink-500"
@@ -95,7 +98,7 @@ export default function CancelRequestDialog({
 							<textarea
 								id="cancel-request-message"
 								rows={3}
-								className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-pink-500 focus:outline-none focus:ring-1 focus:ring-pink-500"
+								className="w-full rounded-md border border-gray-300 px-3 py-2 text-base focus:border-pink-500 focus:outline-none focus:ring-1 focus:ring-pink-500"
 								placeholder={defaultCancelMessage}
 								value={message}
 								onChange={(e) => setMessage(e.target.value)}
@@ -111,19 +114,19 @@ export default function CancelRequestDialog({
 
 						{/* Error message */}
 						{error && (
-							<div className="mt-4 rounded-md bg-red-50 p-3 border border-red-200">
+							<div role="alert" className="mt-4 rounded-md bg-red-50 p-3 border border-red-200">
 								<p className="text-sm text-red-700">{error}</p>
 							</div>
 						)}
 					</div>
 
 					{/* Footer */}
-					<div className="flex justify-end gap-3 border-t border-gray-200 px-4 py-3">
+					<div className="flex flex-col min-[400px]:flex-row justify-end gap-3 border-t border-gray-200 px-4 py-3">
 						<button
 							type="button"
 							onClick={handleClose}
 							disabled={isCancelling}
-							className="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 disabled:opacity-50"
+							className="min-h-11 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 disabled:opacity-50"
 						>
 							Keep Request
 						</button>
@@ -131,14 +134,14 @@ export default function CancelRequestDialog({
 							type="button"
 							onClick={handleCancel}
 							disabled={isCancelling}
-							className="rounded-md bg-red-500 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:opacity-50"
+							className="min-h-11 rounded-md bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:opacity-50"
 						>
 							{isCancelling ? "Cancelling..." : "Cancel Request"}
 						</button>
 					</div>
-				</div>
+				</DialogPanel>
 			</div>
-		</div>
+		</Dialog>
 	);
 }
 

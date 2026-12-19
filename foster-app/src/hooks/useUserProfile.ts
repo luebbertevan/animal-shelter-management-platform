@@ -45,8 +45,10 @@ export function useUserProfile(authState: AuthState): ProfileState {
 					.eq("id", authState.user.id)
 					.single();
 
-				if (error) {
-					console.error("Error fetching profile:", error);
+				if (error || !data ||
+					(data.role !== "coordinator" && data.role !== "foster") ||
+					typeof data.organization_id !== "string" || !data.organization_id.trim()
+				) {
 					return null;
 				}
 

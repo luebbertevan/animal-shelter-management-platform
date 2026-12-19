@@ -1,0 +1,382 @@
+// Production bundle with synthetic Auth and PostgREST. No Supabase connection.
+const { chromium } = require("playwright");
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const origin = "https://app.invalid";
+const sessionKey = "sb-pilot-auth-token";
+
+async function fixture(t, width = 390) {
+	const browser = await chromium.launch({
+		executablePath: process.env.CHROMIUM_PATH, channel: process.env.BROWSER_CHANNEL,
+	});
+	t.after(() => browser.close());
+	const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height: 700 } });
+	context.setDefaultTimeout(10000);
+	const state = { saves: [], reads: [], logouts: [], profiles: {
+		lead: { role: "coordinator", organization_id: "one", organizations: { name: "First Rescue" } },
+		home: { role: "foster", organization_id: "two", organizations: { name: "Second Rescue" } },
+	} };
+	await context.route("**/*", async route => {
+		const req = route.request();
+		const url = new URL(req.url());
+		if (url.origin === origin) {
+			const file = req.isNavigationRequest() ? "index.html" : url.pathname.slice(1);
+			return route.fulfill({ path: path.join(__dirname, "../dist", file) }).catch(() => route.abort());
+		}
+		if (url.origin !== "https://pilot.invalid") return route.abort();
+		const reply = (json, status = 200) => route.fulfill({ json, status });
+		switch (url.pathname) {
+			case "/auth/v1/signup": {
+				const { email, data } = req.postDataJSON();
+				state.registration = { email, data };
+				return reply({ id: "home", email, identities: [] });
+			}
+			case "/auth/v1/token": {
+				const { email } = req.postDataJSON();
+				const id = email.split("@")[0];
+				return reply({ access_token: "fixture-" + id, token_type: "bearer",
+					refresh_token: "fixture", expires_in: 3600, user: { id, email } });
+			}
+			case "/auth/v1/logout":
+				state.logouts.push(url.searchParams.get("scope"));
+				if (state.failLogout) return reply({ message: "Unavailable" }, 500);
+				return route.fulfill({ status: 204 });
+		}
+		if (url.pathname === "/rest/v1/rpc/save_foster_phone") {
+			const payload = req.postDataJSON();
+			state.saves.push(payload);
+			if (state.failSave) return reply({ code: "P0001", message: "Rejected" }, 400);
+			const home = state.profiles.home;
+			if (payload.p_previous !== home.phone_number && payload.p_phone !== home.phone_number) {
+				return reply({ code: "PT409", message: "Changed" }, 409);
+			}
+			home.phone_number = payload.p_phone;
+			if (state.loseSave) return reply({ message: "Unknown" }, 400);
+			return reply(payload.p_id);
+		}
+		state.reads.push(url);
+		if (url.pathname === "/rest/v1/profiles") {
+			if (state.failRead && url.searchParams.get("select") === "id,organization_id,role,phone_number") return reply({}, 400);
+			if (req.method() === "HEAD") return route.fulfill({ status: 200, headers: { "content-range": "0-0/1" } });
+			if (!url.searchParams.has("id")) return reply([state.profiles.home]);
+		}
+		if (url.pathname === "/rest/v1/profiles" && url.searchParams.get("id")?.startsWith("eq.")) {
+			return reply(state.profiles[url.searchParams.get("id").slice(3)] ?? null);
+		}
+		return reply([]);
+	});
+	const page = await context.newPage();
+	return { context, page, state };
+}
+
+async function login(page, id) {
+	await page.goto(origin + "/login");
+	await page.getByLabel("Email").fill(id + "@example.invalid");
+	await page.getByLabel("Password").fill("fixture-only");
+	await page.getByRole("button", { name: "Log in" }).click();
+	await page.waitForURL("**/dashboard");
+}
+
+test("320px signup sends only a name, handles confirmation and supports keyboard submission", async t => {
+	const { page, state } = await fixture(t, 320);
+	await page.goto(origin + "/signup");
+	await page.getByLabel("Name").fill("   ");
+	await page.getByLabel("Email").fill("home@example.invalid");
+	await page.getByLabel("Password", { exact: true }).fill("fixture-only");
+	await page.getByLabel("Confirm Password").fill("fixture-only");
+	await page.keyboard.press("Enter");
+	await page.getByText("Enter your name.").waitFor();
+	assert.equal(state.registration, undefined);
+	assert.equal(await page.getByRole("switch").count(), 0);
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+	await page.getByLabel("Name").fill(" Demo Home ");
+	await page.keyboard.press("Enter");
+	await page.getByRole("heading", { name: "Check your email" }).waitFor();
+	assert.deepEqual(state.registration, { email: "home@example.invalid", data: { full_name: "Demo Home" } });
+	assert.equal(state.reads.length, 0);
+	await page.getByRole("link", { name: "Log in" }).click();
+	await page.waitForURL("**/login");
+});
+
+test("foster cannot open coordinator pages via direct URLs", async t => {
+	const { page } = await fixture(t);
+	await login(page, "home");
+	await page.getByText("Second Rescue", { exact: true }).first().waitFor();
+	for (const route of ["animals", "animals/new", "animals/bulk-add", "animals/solo/edit",
+		"groups", "groups/new", "groups/demo/edit", "chats", "fosters", "fosters/neighbor", "foster-requests"]) {
+		await page.goto(origin + "/" + route);
+		await page.waitForURL("**/fosters-needed");
+	}
+});
+
+test("switching accounts in another tab replaces the protected view and logout closes both tabs", async t => {
+	const { page, context, state } = await fixture(t, 1280);
+	await login(page, "lead");
+	await page.getByText("First Rescue", { exact: true }).first().waitFor();
+	const second = await context.newPage();
+	await login(second, "home");
+	for (const tab of [page, second]) {
+		await tab.getByText("Second Rescue", { exact: true }).first().waitFor();
+		assert.doesNotMatch(await tab.locator("body").innerText(), /First Rescue|lead@example/);
+	}
+	await second.getByRole("button", { name: "Log out" }).click();
+	await Promise.all([page.waitForURL("**/login"), second.waitForURL("**/login")]);
+	assert.deepEqual(state.logouts, ["local"]);
+	assert.equal(await page.evaluate(key => localStorage.getItem(key), sessionKey), null);
+	await page.goto(origin + "/dashboard");
+	await page.waitForURL("**/login");
+});
+
+test("missing, malformed and unscoped profiles fail closed and can recover", async t => {
+	const { page, state } = await fixture(t, 768);
+	const valid = state.profiles.lead;
+	for (const profile of [null, { ...valid, role: "unknown" }, { ...valid, organization_id: "" }]) {
+		state.profiles.lead = profile;
+		await login(page, "lead");
+		await page.getByRole("alert").waitFor();
+		assert.equal(await page.getByRole("navigation").count(), 0);
+		assert.ok(state.reads.every(url => url.pathname === "/rest/v1/profiles"));
+	}
+	state.profiles.lead = valid;
+	await page.getByRole("button", { name: "Try again" }).click();
+	await page.getByText("First Rescue", { exact: true }).first().waitFor();
+});
+
+for (const offline of [true, false]) {
+	test((offline ? "offline profile gate" : "failed server signout") + " clears only the active project locally", async t => {
+		const { page, context, state } = await fixture(t);
+		await login(page, "lead");
+		await page.getByText("First Rescue", { exact: true }).first().waitFor();
+		const second = await context.newPage();
+		await second.goto(origin + "/dashboard");
+		await second.getByText("First Rescue", { exact: true }).first().waitFor();
+		await page.evaluate(() => localStorage.setItem("unrelated", "preserve"));
+		if (offline) {
+			// Serve the shell from the fixture with the browser offline signal set.
+			await page.route("https://pilot.invalid/**", route => route.abort("internetdisconnected"));
+			await page.addInitScript(() => Object.defineProperty(navigator, "onLine", { value: false }));
+			await page.reload();
+			await page.getByRole("alert").waitFor();
+		} else {
+			state.failLogout = true;
+		}
+		await page.getByRole("button", { name: "Log out" }).click();
+		await page.getByText(/Signed out on this browser/).waitFor();
+		await second.waitForURL("**/login");
+		assert.deepEqual(state.logouts, offline ? [] : ["local"]);
+		assert.equal(await page.evaluate(key => localStorage.getItem(key), sessionKey), null);
+		assert.equal(await page.evaluate(() => localStorage.getItem("unrelated")), "preserve");
+		await page.goto(origin + "/animals/new");
+		await page.waitForURL("**/login");
+	});
+}
+
+async function contact(t, initial = null) {
+	const { context, page, state } = await fixture(t, 320);
+	Object.assign(state.profiles.home, { id: "home", full_name: "Demo Home", phone_number: initial });
+	await login(page, "home");
+	const button = name => page.getByRole("button", { name, exact: true });
+	const toggle = button("My phone number");
+	await toggle.waitFor();
+	const input = page.getByLabel("Phone number (optional)");
+	return { context, page, state, button, toggle, input, save: button("Save number") };
+}
+
+test("optional phone works by keyboard, stays scoped and clears with a blank save", async t => {
+	const { page, state, input, toggle, save } = await contact(t);
+	await toggle.press("Enter");
+	await input.waitFor();
+	const read = state.reads.find(url => url.searchParams.get("select") === "id,organization_id,role,phone_number");
+	assert.equal(read.searchParams.get("id"), "eq.home");
+	assert.equal(read.searchParams.get("organization_id"), "eq.two");
+	assert.equal(read.searchParams.get("role"), "eq.foster");
+	for (const width of [320, 390, 768, 1280]) {
+		await page.setViewportSize({ width, height: 640 });
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+		assert.ok((await save.boundingBox()).height >= 44);
+	}
+	await page.setViewportSize({ width: 320, height: 560 });
+	await input.fill("555");
+	await input.press("Enter");
+	await page.getByText(/Use 7 to 15 digits/).waitFor();
+	assert.deepEqual(state.saves, []);
+	await input.fill(" (303) 555-0100 ");
+	await input.press("Enter");
+	await page.getByText("Phone number saved.").waitFor();
+	assert.deepEqual(state.saves, [{ p_id: "home", p_org: "two", p_previous: null, p_phone: "(303) 555-0100" }]);
+	await page.reload();
+	await toggle.click();
+	assert.equal(await input.inputValue(), "(303) 555-0100");
+	await input.fill("   ");
+	await save.click();
+	await page.getByText("Phone number removed.").waitFor();
+	assert.equal(state.saves[1].p_phone, null);
+	assert.equal(state.profiles.home.phone_number, null);
+});
+
+test("phone read and save failures preserve drafts and a lost reply needs no replay", async t => {
+	const { page, input, state, button, toggle, save } = await contact(t, "3035550101");
+	state.failRead = true;
+	await toggle.click();
+	await page.getByText(/Could not load your number/).waitFor();
+	assert.equal(await input.count(), 0);
+	state.failRead = false;
+	await button("Try again").click();
+	await input.fill("3035550102");
+	state.failSave = true;
+	await save.click();
+	await page.getByText(/Could not confirm the save/).waitFor();
+	assert.equal(await input.inputValue(), "3035550102");
+	assert.equal(state.profiles.home.phone_number, "3035550101");
+	state.failSave = false;
+	state.loseSave = true;
+	await save.click();
+	await page.getByText("Phone number saved.").waitFor();
+	assert.equal(state.profiles.home.phone_number, "3035550102");
+	assert.deepEqual(state.saves, Array(2).fill(state.saves[0]));
+});
+
+test("a stale draft waits for explicit reload, and cancel never writes", async t => {
+	const { page, state, input, toggle, save, button } = await contact(t);
+	await toggle.click();
+	await input.fill("3035550103");
+	state.profiles.home.phone_number = "3035550104";
+	await save.click();
+	await page.getByText(/Your number changed elsewhere/).waitFor();
+	assert.equal(await input.inputValue(), "3035550103");
+	assert.equal(await input.isEditable(), false);
+	await button("Reload number").click();
+	await page.waitForFunction(() => document.querySelector('input[type="tel"]')?.value === "3035550104");
+	await input.fill("3035550105");
+	await button("Cancel").click();
+	assert.equal(state.saves.length, 1);
+	assert.equal(state.profiles.home.phone_number, "3035550104");
+});
+
+test("switching accounts discards the draft and coordinator contact views are read only", async t => {
+	const { page, context, state, input, toggle } = await contact(t, "3035550106");
+	await toggle.click();
+	await input.fill("3035550107");
+	state.profiles.lead.organization_id = state.profiles.home.organization_id;
+	state.profiles.home.full_name = "LongName".repeat(10);
+	state.profiles.home.email = "contact".repeat(8) + "@example.invalid";
+	const other = await context.newPage();
+	await login(other, "lead");
+	await page.getByText("First Rescue", { exact: true }).first().waitFor();
+	assert.equal(await input.count(), 0);
+	assert.equal(await toggle.count(), 0);
+	for (const path of ["/fosters", "/fosters/home"]) {
+		await page.goto(origin + path);
+		await page.getByText("3035550106", { exact: true }).waitFor();
+		assert.equal(await page.locator('input[type="tel"]').count(), 0);
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
+	}
+	assert.deepEqual(state.saves, []);
+});
+
+test("foster search supports touch, clear, IME and keyboard across pilot widths", async t => {
+	const { page } = await fixture(t, 320);
+	await login(page, "home");
+	await page.goto(origin + "/fosters-needed");
+	const input = page.getByRole("searchbox", { name: "Search animals and groups" });
+	const search = page.getByRole("button", { name: "Search", exact: true });
+	const clear = page.getByRole("button", { name: "Clear search" });
+	await input.fill("  Bean  ");
+	for (const width of [320, 390, 768, 1280]) {
+		await page.setViewportSize({ width, height: 640 });
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+		for (const control of [search, clear]) {
+			const box = await control.boundingBox();
+			assert.ok(box.width >= 44 && box.height >= 44);
+		}
+	}
+	await page.setViewportSize({ width: 320, height: 640 });
+	await input.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+	assert.equal(new URL(page.url()).searchParams.has("search"), false);
+	await search.click();
+	await page.waitForURL(url => url.searchParams.get("search") === "Bean");
+	for (const term of ["Pea", "Bean", "Pea"]) {
+		await clear.click();
+		await page.waitForURL(url => !url.searchParams.has("search"));
+		assert.equal(await input.inputValue(), "");
+		await input.fill(term);
+		await input.press("Enter");
+		await page.waitForURL(url => url.searchParams.get("search") === term);
+	}
+});
+
+test("coordinator search and intake controls have accessible names at 320px", async t => {
+	const { page, state } = await fixture(t, 320);
+	Object.assign(state.profiles.home, { id: "home", organization_id: "one", full_name: "Demo Home" });
+	await login(page, "lead");
+	for (const [route, name] of [["animals", "Search animals"], ["groups", "Search groups"],
+		["fosters", "Search fosters"], ["foster-requests", "Search requests"], ["groups/new", "Search animals"]]) {
+		await page.goto(origin + "/" + route);
+		await page.getByRole("searchbox", { name, exact: true }).waitFor();
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route);
+	}
+	await page.goto(origin + "/animals/new");
+	const priority = page.getByRole("switch", { name: "High Priority" });
+	await priority.press("Space");
+	assert.equal(await priority.getAttribute("aria-checked"), "true");
+	await page.getByText("High Priority", { exact: true }).click();
+	assert.equal(await priority.getAttribute("aria-checked"), "false");
+	await page.getByRole("spinbutton", { name: "Age Estimate" }).waitFor();
+	await page.getByRole("combobox", { name: "Age unit" }).waitFor();
+	for (const field of ["Primary Breed", "Physical Characteristics"]) {
+		await page.getByRole("button", { name: "Show " + field + " suggestions" }).waitFor();
+	}
+});
+
+test("an uncertain phone removal retries just the read, even when the saved value is null", async t => {
+	const { page, state, toggle, input, button, save } = await contact(t, "3035550108");
+	await toggle.click();
+	await input.fill("");
+	state.loseSave = state.failRead = true;
+	await save.click();
+	await page.getByText(/Could not verify your number/).waitFor();
+	assert.equal(await input.isEditable(), false);
+	assert.equal(state.profiles.home.phone_number, null);
+	state.failRead = false;
+	await button("Check save").press("Enter");
+	await page.getByText("Phone number removed.").waitFor();
+	assert.equal(state.saves.length, 1);
+});
+
+test("the phone editor rejects a different household's reply and recovers without a write", async t => {
+	const { page, state, toggle, input, button } = await contact(t, "3035550108");
+	state.profiles.home.id = "another";
+	await toggle.click();
+	await page.getByText(/Could not load your number/).waitFor();
+	assert.equal(await input.count(), 0);
+	state.profiles.home.id = "home";
+	await button("Try again").click();
+	assert.equal(await input.inputValue(), "3035550108");
+	assert.equal(state.saves.length, 0);
+});
+
+test("a mismatched directory or detail refresh removes cached contact data until verified", async t => {
+	const { page, state } = await fixture(t, 390);
+	await page.clock.install();
+	Object.assign(state.profiles.home, { id: "home", organization_id: "one",
+		full_name: "Pilot Home", phone_number: "3035550108" });
+	await login(page, "lead");
+	const phone = page.getByText("3035550108", { exact: true });
+	for (const [path, field, retry] of [["/fosters", "organization_id", "Try Again"],
+		["/fosters/home", "id", "Retry contact"]]) {
+		await page.goto(origin + path);
+		await phone.waitFor();
+		const expected = state.profiles.home[field];
+		state.profiles.home[field] = "different";
+		await page.clock.fastForward(31_000);
+		const recover = page.getByRole("button", { name: retry });
+		await recover.waitFor();
+		assert.equal(await phone.count(), 0);
+		assert.doesNotMatch(await page.locator("body").innerText(), /Pilot Home/);
+		state.profiles.home[field] = expected;
+		await recover.click();
+		await phone.waitFor();
+	}
+});

@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { supabase } from "../../lib/supabase";
+import { insertMessage, prepareTags, deliverTags, type TagBatch } from "../../lib/chatDelivery";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
-import { getErrorMessage } from "../../lib/errorUtils";
 import {
 	uploadPhoto,
 	compressImage,
@@ -9,7 +8,6 @@ import {
 	validatePhotoFile,
 } from "../../lib/photoUtils";
 import {
-	transformTagsToLinks,
 	validateTagIds,
 	MAX_MESSAGE_TAGS,
 } from "../../lib/messageLinkUtils";
@@ -32,108 +30,25 @@ interface MessageInputProps {
 	onMessageSent: () => void;
 }
 
-type UploadResult =
-	| { success: true; photo: SelectedPhoto; url: string }
-	| { success: false; photo: SelectedPhoto; error: unknown };
-
-/**
- * Inserts message links (tags) into the message_links table
- */
-async function insertMessageLinks(
-	messageId: string,
-	tags: MessageTag[]
-): Promise<void> {
-	if (tags.length === 0) return;
-
-	// Transform tags into message_links format using utility
-	const links = transformTagsToLinks(messageId, tags);
-
-	const { error } = await supabase.from("message_links").insert(links);
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to create message tags. Please try again."
-			)
-		);
-	}
-}
-
-async function sendMessage(
-	conversationId: string,
-	senderId: string,
-	content: string,
-	photoUrls: string[] | null = null,
-	tags: MessageTag[] = []
-): Promise<string> {
-	// Insert message first
-	const { data, error } = await supabase
-		.from("messages")
-		.insert({
-			conversation_id: conversationId,
-			sender_id: senderId,
-			content: content.trim() || "", // Allow empty content if photos exist
-			photo_urls: photoUrls && photoUrls.length > 0 ? photoUrls : null,
-		})
-		.select("id")
-		.single();
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(error, "Failed to send message. Please try again.")
-		);
-	}
-
-	// If message was created successfully and we have tags, insert the links
-	if (data?.id && tags.length > 0) {
-		try {
-			await insertMessageLinks(data.id, tags);
-		} catch (linkError) {
-			// If link insertion fails, we still have the message created
-			// Return error info so component can show user notification
-			// Message is still sent, but tags failed
-			const errorMessage =
-				linkError instanceof Error
-					? linkError.message
-					: "Failed to create message tags";
-			throw createTagInsertionError(errorMessage, data.id);
-		}
-	}
-
-	return data.id;
-}
-
-/**
- * Custom error for tag insertion failures
- * Allows message to be sent but indicates tags failed
- */
-interface TagInsertionError extends Error {
-	messageId: string;
-}
-
-function createTagInsertionError(
-	message: string,
-	messageId: string
-): TagInsertionError {
-	const error = new Error(message) as TagInsertionError;
-	error.name = "TagInsertionError";
-	error.messageId = messageId;
-	return error;
-}
-
 export default function MessageInput({
 	conversationId,
 	onMessageSent,
 }: MessageInputProps) {
 	const { user, profile, isCoordinator } = useProtectedAuth();
 	const [message, setMessage] = useState("");
+	const submitting = useRef(false);
+	const attempt = useRef<{ signature: string; id: string } | null>(null);
+	const uploadedUrls = useRef(new Map<string, string>());
+	const [preparing, setPreparing] = useState(false);
 	const [sending, setSending] = useState(false);
 	const [uploading, setUploading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [selectedPhotos, setSelectedPhotos] = useState<SelectedPhoto[]>([]);
 	const [photoError, setPhotoError] = useState<string | null>(null);
 	const [tagError, setTagError] = useState<string | null>(null);
+	const [pendingTags, setPendingTags] = useState<TagBatch | null>(null);
+	const [retrying, setRetrying] = useState(false);
+	const [tagStatus, setTagStatus] = useState("");
 	const [selectedTags, setSelectedTags] = useState<MessageTag[]>([]);
 	const [isTagModalOpen, setIsTagModalOpen] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -148,181 +63,113 @@ export default function MessageInput({
 		}
 	}, [message]);
 
+	async function retryTags() {
+		if (!pendingTags || submitting.current) return;
+		submitting.current = true;
+		setRetrying(true);
+		setTagStatus("");
+		try {
+			if (await deliverTags(pendingTags, profile.organization_id)) {
+				setPendingTags(null);
+				setTagStatus("Tags confirmed.");
+				onMessageSent();
+			} else {
+				setTagStatus("Still unconfirmed. Check the chat and your connection.");
+			}
+		} finally {
+			submitting.current = false;
+			setRetrying(false);
+		}
+	}
+
+	const isDisabled =
+		preparing || sending || retrying ||
+		(!message.trim() && selectedPhotos.length === 0 && selectedTags.length === 0);
+
 	const handleSubmit = async (e?: React.FormEvent) => {
 		e?.preventDefault();
+		if (isDisabled || submitting.current) return;
 
-		// Validation: must have either message text, photos, or tags
-		const trimmedMessage = message.trim();
-		if (!trimmedMessage && selectedPhotos.length === 0 && selectedTags.length === 0) {
-			return;
-		}
-
+		submitting.current = true;
 		setSending(true);
 		setError(null);
 		setPhotoError(null);
 		setTagError(null);
+		setTagStatus("");
 
 		try {
-			const photoUrls: string[] = [];
-			const failedPhotos: SelectedPhoto[] = [];
-
-			// Upload photos if any are selected
-			if (selectedPhotos.length > 0) {
-				setUploading(true);
-
-				// Upload all photos in parallel
-				const organizationId = profile.organization_id;
-				const uploadPromises = selectedPhotos.map(
-					async (photo): Promise<UploadResult> => {
-						try {
-							const url = await uploadPhoto(
-								photo.file,
-								organizationId,
-								conversationId
-							);
-							return { success: true, photo, url };
-						} catch (err) {
-							return { success: false, photo, error: err };
-						}
-					}
-				);
-
-				const uploadResults = await Promise.all(uploadPromises);
-
-				// Separate successful and failed uploads
-				uploadResults.forEach((result) => {
-					if (result.success) {
-						photoUrls.push(result.url);
-					} else {
-						failedPhotos.push(result.photo);
-					}
-				});
-
-				setUploading(false);
-
-				// If all photos failed, don't send message
-				if (failedPhotos.length === selectedPhotos.length) {
-					setPhotoError(
-						`${failedPhotos.length} photo${
-							failedPhotos.length !== 1 ? "s" : ""
-						} failed to upload. Please try again.`
-					);
-					setSending(false);
-					return;
-				}
-
-				// If some photos failed, show error but continue
-				if (failedPhotos.length > 0) {
-					setPhotoError(
-						`${failedPhotos.length} photo${
-							failedPhotos.length !== 1 ? "s" : ""
-						} failed to upload. Message sent with ${
-							photoUrls.length
-						} photo${photoUrls.length !== 1 ? "s" : ""}.`
-					);
-					// Remove failed photos from selection
-					setSelectedPhotos((prev) => {
-						const updated = prev.filter(
-							(p) => !failedPhotos.some((fp) => fp.id === p.id)
-						);
-						selectedPhotosRef.current = updated;
-						// Clean up failed photo preview URLs
-						failedPhotos.forEach((photo) => {
-							URL.revokeObjectURL(photo.preview);
-						});
-						return updated;
-					});
-				}
-			}
-
-			// Use selected tags from state
-
-			// Validate tags before sending (if any are selected)
-			if (selectedTags.length > 0) {
-				const validation = await validateTagIds(
-					selectedTags,
-					profile.organization_id
-				);
+			if (selectedTags.length) {
+				const validation = await validateTagIds(selectedTags, profile.organization_id);
 				if (!validation.valid) {
-					setTagError(
-						`Cannot send message: ${validation.errors.join(
-							", "
-						)}. Please remove invalid tags.`
-					);
-					setSending(false);
+					setTagError(validation.errors.join(", ") + ". Check the selected tags.");
 					return;
 				}
 			}
 
-			// Send message with successful photo URLs and tags
-			try {
-				await sendMessage(
-					conversationId,
-					user.id,
-					trimmedMessage,
-					photoUrls.length > 0 ? photoUrls : null,
-					selectedTags
-				);
-
-				// Clear input, photos, and tags on success
-				setMessage("");
-				// Clean up remaining photo preview URLs
-				selectedPhotos.forEach((photo) => {
-					URL.revokeObjectURL(photo.preview);
-				});
-				setSelectedPhotos([]);
-				selectedPhotosRef.current = [];
-				setSelectedTags([]);
-				// Clear photo error if message was sent successfully
-				if (failedPhotos.length === 0) {
-					setPhotoError(null);
-				}
-				// Notify parent to refetch messages
-				onMessageSent();
-			} catch (err) {
-				// Handle tag insertion errors separately (message was sent, tags failed)
-				if (
-					err &&
-					typeof err === "object" &&
-					"name" in err &&
-					err.name === "TagInsertionError"
-				) {
-					setTagError(
-						"Message sent, but some tags could not be added. Please try again."
-					);
-					// Still clear input, photos, and tags and notify parent since message was sent
-					setMessage("");
-					selectedPhotos.forEach((photo) => {
-						URL.revokeObjectURL(photo.preview);
-					});
-					setSelectedPhotos([]);
-					selectedPhotosRef.current = [];
-					setSelectedTags([]);
-					onMessageSent();
-				} else {
-					// Regular error - message send failed
-					setError(
-						err instanceof Error
-							? err.message
-							: "Failed to send message. Please try again."
-					);
+			// Wait for every upload before unlocking retry. Keep successful URLs
+			// in selection order even when uploads finish out of order.
+			const photoUrls: string[] = [];
+			if (selectedPhotos.length) {
+				setUploading(true);
+				const results = await Promise.allSettled(selectedPhotos.map(async (photo) => {
+					const cached = uploadedUrls.current.get(photo.id);
+					if (cached) return cached;
+					const url = await uploadPhoto(photo.file, profile.organization_id, conversationId);
+					uploadedUrls.current.set(photo.id, url);
+					return url;
+				}));
+				setUploading(false);
+				for (const result of results) {
+					if (result.status === "rejected") {
+						setError("Photo upload failed. Nothing sent. Retry to finish uploading.");
+						return;
+					}
+					photoUrls.push(result.value);
 				}
 			}
-		} catch (err) {
-			setError(
-				err instanceof Error
-					? err.message
-					: "Failed to send message. Please try again."
-			);
+
+			const draft = {
+				conversation_id: conversationId,
+				sender_id: user.id,
+				content: message.trim(),
+				photo_urls: photoUrls.length ? photoUrls : null,
+			};
+			const signature = JSON.stringify([draft, selectedTags]);
+			if (attempt.current?.signature !== signature) {
+				attempt.current = { signature, id: crypto.randomUUID() };
+			}
+			const id = attempt.current.id;
+			const row = { id, ...draft };
+			const batch = selectedTags.length ? prepareTags(row, selectedTags) : null;
+			await insertMessage(row);
+
+			if (batch && !await deliverTags(batch)) setPendingTags(batch);
+
+			attempt.current = null;
+			uploadedUrls.current.clear();
+			setMessage("");
+			selectedPhotos.forEach((photo) => URL.revokeObjectURL(photo.preview));
+			setSelectedPhotos([]);
+			selectedPhotosRef.current = [];
+			setSelectedTags([]);
+		} catch {
+			setError("Couldn’t confirm delivery. Retry this draft or check the chat before editing.");
+			return;
 		} finally {
+			submitting.current = false;
 			setSending(false);
 			setUploading(false);
 		}
+		onMessageSent();
 	};
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-		// Send on Enter (but allow Shift+Enter for new line)
-		if (e.key === "Enter" && !e.shiftKey) {
+		// Leave Return to touch keyboards and active IME composition.
+		if (
+			e.key === "Enter" && !e.shiftKey &&
+			!e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 &&
+			!window.matchMedia("(pointer: coarse)").matches
+		) {
 			e.preventDefault();
 			handleSubmit();
 		}
@@ -331,6 +178,7 @@ export default function MessageInput({
 	// Process files (shared between file input and paste). Compresses oversized files first, then validates (DRY: uses photoUtils).
 	const processFiles = useCallback(
 		async (files: File[]) => {
+			if (preparing || submitting.current) return;
 			if (selectedPhotos.length + files.length > MAX_PHOTOS) {
 				setPhotoError(
 					`Maximum ${MAX_PHOTOS} photos per message. Please remove some photos first.`
@@ -341,23 +189,32 @@ export default function MessageInput({
 			const newPhotos: SelectedPhoto[] = [];
 			const errors: string[] = [];
 
-			for (const file of files) {
-				// Compress first if over limit, then validate the result (same order as upload path)
-				let fileToAdd = file;
-				if (file.size > PHOTO_MAX_FILE_SIZE) {
-					fileToAdd = await compressImage(file);
+			setPreparing(true);
+			try {
+				for (const file of files) {
+					// Compress first if over limit, then validate the result (same order as upload path)
+					let fileToAdd = file;
+					if (file.size > PHOTO_MAX_FILE_SIZE) {
+						fileToAdd = await compressImage(file);
+					}
+					const validationError = validatePhotoFile(fileToAdd);
+					if (validationError) {
+						errors.push(validationError);
+					} else {
+						const preview = URL.createObjectURL(fileToAdd);
+						newPhotos.push({
+							file: fileToAdd,
+							preview,
+							id: crypto.randomUUID(),
+						});
+					}
 				}
-				const validationError = validatePhotoFile(fileToAdd);
-				if (validationError) {
-					errors.push(validationError);
-				} else {
-					const preview = URL.createObjectURL(fileToAdd);
-					newPhotos.push({
-						file: fileToAdd,
-						preview,
-						id: crypto.randomUUID(),
-					});
-				}
+			} catch {
+				newPhotos.forEach((photo) => URL.revokeObjectURL(photo.preview));
+				setPhotoError("Couldn’t prepare photos. Please select them again.");
+				return;
+			} finally {
+				setPreparing(false);
 			}
 
 			if (errors.length > 0) {
@@ -372,7 +229,7 @@ export default function MessageInput({
 				});
 			}
 		},
-		[selectedPhotos.length]
+		[selectedPhotos.length, preparing]
 	);
 
 	// Handle file selection from input
@@ -433,6 +290,8 @@ export default function MessageInput({
 
 	// Remove photo from selection
 	const handleRemovePhoto = (photoId: string) => {
+		uploadedUrls.current.delete(photoId);
+		setError(null);
 		setSelectedPhotos((prev) => {
 			const photo = prev.find((p) => p.id === photoId);
 			if (photo) {
@@ -455,13 +314,6 @@ export default function MessageInput({
 		};
 	}, []); // Only run on unmount
 
-	// Format file size for display
-
-	const isDisabled =
-		sending ||
-		uploading ||
-		(!message.trim() && selectedPhotos.length === 0 && selectedTags.length === 0);
-
 	const handlePhotoButtonClick = () => {
 		fileInputRef.current?.click();
 	};
@@ -481,95 +333,112 @@ export default function MessageInput({
 			return;
 		}
 
+		setError(null);
 		setSelectedTags([...selectedTags, tag]);
 	};
 
 	const handleRemoveTag = (tagToRemove: MessageTag) => {
+		setError(null);
 		setSelectedTags(selectedTags.filter(
 			(tag) => !(tag.type === tagToRemove.type && tag.id === tagToRemove.id)
 		));
 	};
 
 	return (
-		<div className="bg-white border-t border-gray-200 p-1.5">
+		<div className="bg-white border-t border-gray-200 p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+			<div className="max-h-[30dvh] overflow-y-auto [overflow-wrap:anywhere]">
+				{pendingTags && (
+					<div className="mb-1 rounded bg-amber-50 px-2 text-sm text-amber-950">
+						<p role="alert">Message sent. Tags unconfirmed for {pendingTags.tags.map(t => t.name).join(", ")}.</p>
+						<button type="button" disabled={sending || retrying} onClick={retryTags}
+							className="min-h-11 pr-4 font-semibold underline">
+							{retrying ? "Checking…" : "Retry tags only"}
+						</button>
+						<button type="button" disabled={sending || retrying} className="min-h-11 px-2"
+							onClick={() => { setPendingTags(null); setTagStatus(""); }}>Dismiss</button>
+					</div>
+				)}
+				{tagStatus && <p role="status" className="px-2 text-sm">{tagStatus}</p>}
+				{photoError && (
+					<div role="alert" className="mb-2 p-2 bg-red-50 border border-red-200 rounded text-red-600 text-sm">
+						{photoError}
+					</div>
+				)}
+				{tagError && (
+					<div role="alert" className="mb-2 p-2 bg-yellow-50 border border-yellow-200 rounded text-yellow-700 text-sm">
+						{tagError}
+					</div>
+				)}
+				{uploading && (
+					<div role="status" className="mb-2 p-2 bg-blue-50 border border-blue-200 rounded text-blue-600 text-sm flex items-center gap-2">
+						<LoadingSpinner />
+						<span>Uploading photos...</span>
+					</div>
+				)}
+
+				{/* Selected tags chips */}
+				{selectedTags.length > 0 && (
+					<div className="mb-3">
+						<div className="flex flex-wrap gap-2">
+							{selectedTags.map((tag, index) => (
+								<div
+									key={`${tag.type}-${tag.id}-${index}`}
+									className="inline-flex max-w-full items-center gap-1 px-3 py-1 bg-pink-100 text-pink-800 rounded-full text-sm"
+								>
+									<span className="truncate">@{tag.name}</span>
+									<button
+										type="button"
+										disabled={sending}
+										onClick={() => handleRemoveTag(tag)}
+										className="ml-1 shrink-0 size-8 text-pink-600 hover:text-pink-800 font-bold"
+										aria-label={`Remove ${tag.name} tag`}
+									>
+										×
+									</button>
+								</div>
+							))}
+						</div>
+					</div>
+				)}
+
+				{/* Photo previews */}
+				{selectedPhotos.length > 0 && (
+					<div className="mb-3">
+						<div className="flex items-center justify-between mb-2">
+							<p className="text-sm text-gray-600">
+								{selectedPhotos.length} photo
+								{selectedPhotos.length !== 1 ? "s" : ""} selected
+							</p>
+						</div>
+						<div className="flex gap-3 overflow-x-auto p-2">
+							{selectedPhotos.map((photo) => (
+								<div key={photo.id} className="relative shrink-0">
+									<img
+										src={photo.preview}
+										alt={photo.file.name}
+										loading="lazy"
+										className="size-16 object-cover rounded border border-gray-300"
+									/>
+									<button
+										type="button"
+										disabled={sending}
+										onClick={() => handleRemovePhoto(photo.id)}
+										className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full size-8 flex items-center justify-center text-xs font-bold hover:bg-red-600 transition-colors"
+										aria-label={`Remove ${photo.file.name}`}
+									>
+										×
+									</button>
+								</div>
+							))}
+						</div>
+					</div>
+				)}
+			</div>
 			{error && (
-				<div className="mb-2 p-2 bg-red-50 border border-red-200 rounded text-red-600 text-sm">
+				<div role="alert" className="mb-2 p-2 bg-red-50 border border-red-200 rounded text-red-600 text-sm">
 					{error}
 				</div>
 			)}
-			{photoError && (
-				<div className="mb-2 p-2 bg-red-50 border border-red-200 rounded text-red-600 text-sm">
-					{photoError}
-				</div>
-			)}
-			{tagError && (
-				<div className="mb-2 p-2 bg-yellow-50 border border-yellow-200 rounded text-yellow-700 text-sm">
-					{tagError}
-				</div>
-			)}
-			{uploading && (
-				<div className="mb-2 p-2 bg-blue-50 border border-blue-200 rounded text-blue-600 text-sm flex items-center gap-2">
-					<LoadingSpinner />
-					<span>Uploading photos...</span>
-				</div>
-			)}
-
-			{/* Selected tags chips */}
-			{selectedTags.length > 0 && (
-				<div className="mb-3">
-					<div className="flex flex-wrap gap-2">
-						{selectedTags.map((tag, index) => (
-							<div
-								key={`${tag.type}-${tag.id}-${index}`}
-								className="inline-flex items-center gap-1 px-3 py-1 bg-pink-100 text-pink-800 rounded-full text-sm"
-							>
-								<span>@{tag.name}</span>
-								<button
-									type="button"
-									onClick={() => handleRemoveTag(tag)}
-									className="ml-1 text-pink-600 hover:text-pink-800 font-bold"
-									aria-label={`Remove ${tag.name} tag`}
-								>
-									×
-								</button>
-							</div>
-						))}
-					</div>
-				</div>
-			)}
-
-			{/* Photo previews */}
-			{selectedPhotos.length > 0 && (
-				<div className="mb-3">
-					<div className="flex items-center justify-between mb-2">
-						<p className="text-sm text-gray-600">
-							{selectedPhotos.length} photo
-							{selectedPhotos.length !== 1 ? "s" : ""} selected
-						</p>
-					</div>
-					<div className="flex flex-wrap gap-2">
-						{selectedPhotos.map((photo) => (
-							<div key={photo.id} className="relative group">
-								<img
-									src={photo.preview}
-									alt={photo.file.name}
-									loading="lazy"
-									className="w-20 h-20 object-cover rounded border border-gray-300"
-								/>
-								<button
-									type="button"
-									onClick={() => handleRemovePhoto(photo.id)}
-									className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold hover:bg-red-600 transition-colors"
-									aria-label="Remove photo"
-								>
-									×
-								</button>
-							</div>
-						))}
-					</div>
-				</div>
-			)}
-
 			<form onSubmit={handleSubmit} className="flex gap-1 items-end">
 				{/* Hidden file input */}
 				<input
@@ -585,8 +454,8 @@ export default function MessageInput({
 				<button
 					type="button"
 					onClick={handlePhotoButtonClick}
-					disabled={sending || selectedPhotos.length >= MAX_PHOTOS}
-					className="shrink-0 p-2 text-gray-600 hover:text-pink-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
+					disabled={sending || preparing || selectedPhotos.length >= MAX_PHOTOS}
+					className="shrink-0 size-11 grid place-items-center text-gray-600 hover:text-pink-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
 					aria-label="Add photos"
 					title="Add photos"
 				>
@@ -611,8 +480,8 @@ export default function MessageInput({
 					<button
 						type="button"
 						onClick={() => setIsTagModalOpen(true)}
-						disabled={sending || selectedTags.length >= MAX_MESSAGE_TAGS}
-						className="shrink-0 p-2 text-gray-600 hover:text-pink-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
+						disabled={!!pendingTags || sending || selectedTags.length >= MAX_MESSAGE_TAGS}
+						className="shrink-0 size-11 grid place-items-center text-gray-600 hover:text-pink-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
 						aria-label="Tag animal or group"
 						title="Tag animal or group"
 					>
@@ -636,14 +505,19 @@ export default function MessageInput({
 				<textarea
 					ref={textareaRef}
 					value={message}
-					onChange={(e) => setMessage(e.target.value)}
+					aria-label="Message"
+					placeholder="Message"
+					onChange={(e) => {
+						setMessage(e.target.value);
+						setError(null);
+					}}
 					onKeyDown={handleKeyDown}
 					disabled={sending}
 					rows={1}
 					className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed resize-none overflow-y-auto bg-white hide-scrollbar text-gray-900"
 					style={{
-						minHeight: "40px",
-						maxHeight: "120px",
+						minHeight: "44px",
+						maxHeight: "max(44px, min(20dvh, 120px))",
 						scrollbarWidth: "none",
 						msOverflowStyle: "none",
 					}}
@@ -651,13 +525,10 @@ export default function MessageInput({
 				<Button
 					type="submit"
 					disabled={isDisabled}
-					className="w-auto! shrink-0 px-4 py-2"
+					fullWidth={false}
+					className="min-h-11 shrink-0 px-3! bg-pink-700! disabled:bg-gray-500!"
 				>
-					{uploading
-						? "Uploading..."
-						: sending
-						? "Sending..."
-						: "Send"}
+					{preparing ? "Wait…" : sending ? "Sending…" : error ? "Retry" : "Send"}
 				</Button>
 			</form>
 

@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import type { FormEvent } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "../../lib/supabase";
+import { animalReview } from "../../lib/animalUtils";
+import { saveRecord } from "../../lib/recordLifecycle";
+import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import { useAnimalForm } from "../../hooks/useAnimalForm";
 import { useAnimalFormSuggestionQueries } from "../../hooks/useAnimalFormSuggestionQueries";
@@ -23,8 +25,7 @@ import {
 } from "../../lib/metadataUtils";
 import { wouldFosterVisibilityChangeConflict } from "../../lib/groupUtils";
 import { calculateDOBFromAge } from "../../lib/ageUtils";
-import { uploadAnimalPhoto, deleteAnimalPhoto } from "../../lib/photoUtils";
-import { deleteAnimal } from "../../lib/animalUtils";
+import { uploadAnimalPhoto } from "../../lib/photoUtils";
 import { animalToFormState } from "../../lib/animalFormUtils";
 import { animalStatusDropdownOptionsWithTerminal } from "../../lib/animalStatusOptions";
 import type { PhotoMetadata, Animal } from "../../types";
@@ -35,26 +36,44 @@ import {
 
 export default function EditAnimal() {
 	const { id } = useParams<{ id: string }>();
+	return <Editor key={id} id={id} />;
+}
+
+function Editor({ id }: { id: string | undefined }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { user, profile, isCoordinator } = useProtectedAuth();
 
-	// Fetch animal data (must be before early return)
+	// Keep one snapshot for the life of this form, including confirmation dialogs.
+	const [reviewId] = useState(() => crypto.randomUUID());
+	const uploads = useRef(new Map<File, PhotoMetadata>());
+	const getSignal = useIntakeSignal();
 	const {
-		data: animal,
+		data: review,
 		isLoading: isLoadingAnimal,
 		isError: isErrorAnimal,
 		error: animalError,
 	} = useQuery({
-		queryKey: ["animals", user.id, profile.organization_id, id],
+		queryKey: ["animal-review", user.id, profile.organization_id, id, reviewId],
+		staleTime: Infinity,
+		gcTime: 0,
 		queryFn: async () => {
 			if (!id) {
 				throw new Error("Animal ID is required");
 			}
-			return fetchAnimalById(id, profile.organization_id);
+			const animal = await fetchAnimalById(id, profile.organization_id);
+			const group = animal.group_id ? await fetchGroupById(animal.group_id, profile.organization_id) : null;
+			const members = group ? await fetchAnimalsByIds(group.animal_ids, profile.organization_id,
+				{ fields: ["id", "updated_at", "foster_visibility"] }) : [];
+			const snapshot = animalReview(animal, group && { ...group, reviewed: members });
+			return { animal, group, members, snapshot };
 		},
 		enabled: !!id && isCoordinator,
 	});
+
+	const animal = review?.animal;
+	const group = review?.group;
+	const groupAnimals = review?.members ?? [];
 
 	// Use the form hook with existing animal data (must be before early return)
 	const {
@@ -82,7 +101,7 @@ export default function EditAnimal() {
 
 	const [loading, setLoading] = useState(false);
 	const [submitError, setSubmitError] = useState<string | null>(null);
-	const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
 	const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
 	const [uploadingPhotos, setUploadingPhotos] = useState(false);
 	const [photoUploadError, setPhotoUploadError] = useState<string | null>(
@@ -124,18 +143,6 @@ export default function EditAnimal() {
 		isLoadingPhysicalCharacteristics,
 	} = useAnimalFormSuggestionQueries(profile.organization_id);
 
-	// Fetch group info if animal is in a group
-	const { data: group } = useQuery({
-		queryKey: ["group", animal?.group_id],
-		queryFn: async () => {
-			if (!animal?.group_id) {
-				return null;
-			}
-			return fetchGroupById(animal.group_id, profile.organization_id);
-		},
-		enabled: !!animal?.group_id && isCoordinator,
-	});
-
 	// Fetch current foster name for deceased/euthanized confirmation dialog
 	const { data: currentFoster } = useQuery({
 		queryKey: ["foster", animal?.current_foster_id],
@@ -147,29 +154,6 @@ export default function EditAnimal() {
 			);
 		},
 		enabled: !!animal?.current_foster_id && isCoordinator,
-	});
-
-	// Fetch all animals in the group to check for conflicts
-	const { data: groupAnimals = [] } = useQuery<Animal[], Error>({
-		queryKey: [
-			"group-animals",
-			user.id,
-			profile.organization_id,
-			group?.animal_ids,
-		],
-		queryFn: async () => {
-			if (!group?.animal_ids || group.animal_ids.length === 0) {
-				return [];
-			}
-			return fetchAnimalsByIds(
-				group.animal_ids,
-				profile.organization_id,
-				{
-					fields: ["id", "foster_visibility"],
-				}
-			);
-		},
-		enabled: !!group && !!group.animal_ids && isCoordinator,
 	});
 
 	// Redirect non-coordinators (after all hooks)
@@ -224,13 +208,14 @@ export default function EditAnimal() {
 
 	const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
+		if (showDeleteConfirm || deleting || loading) return;
 		setSubmitError(null);
 
 		if (!validateForm()) {
 			return;
 		}
 
-		if (!id || !animal) {
+		if (!id || !animal || !review || animal.id !== id) {
 			setSubmitError("Animal ID is required");
 			return;
 		}
@@ -281,402 +266,77 @@ export default function EditAnimal() {
 		await performSubmit(false, false);
 	};
 
-	// Perform the actual submission
-	// updateAllVisibility: when true, update all group animals' foster_visibility (visibility conflict flow)
-	// updateAllStatus: when true, update all group animals' status and foster_visibility (status-in-group flow)
-	const performSubmit = async (
-		updateAllVisibility: boolean,
-		updateAllStatus: boolean
-	) => {
-		if (!id || !animal) {
-			setSubmitError("Animal ID is required");
-			return;
-		}
-
+	const performSubmit = async (updateAllVisibility: boolean, updateAllStatus: boolean) => {
+		if (!review || !animal || animal.id !== id || loading || deleting) return;
+		const signal = getSignal();
 		setLoading(true);
-
+		setSubmitError(null);
+		setPhotoUploadError(null);
 		try {
 			checkOfflineAndThrow();
-
-			// When saving as deceased/euthanized, unassign and remove from group
-			const savingAsDeceasedOrEuthanized =
-				isDeceasedOrEuthanized(formState.status);
-			const previousGroupId = animal.group_id ?? null;
-
-			// Prepare data for update
-			const animalData: Record<string, unknown> = {
-				name: formState.name.trim() || null,
-				status: formState.status,
-			};
-
-			if (savingAsDeceasedOrEuthanized) {
-				animalData.current_foster_id = null;
-				animalData.group_id = null;
-				animalData.foster_visibility = "not_visible";
-			}
-
-			// Add optional fields
-			if (formState.sexSpayNeuterStatus) {
-				animalData.sex_spay_neuter_status =
-					formState.sexSpayNeuterStatus;
-			} else {
-				animalData.sex_spay_neuter_status = null;
-			}
-
-			if (formState.lifeStage) {
-				animalData.life_stage = formState.lifeStage;
-			} else {
-				animalData.life_stage = null;
-			}
-
-			if (formState.primaryBreed.trim()) {
-				animalData.primary_breed = formState.primaryBreed.trim();
-			} else {
-				animalData.primary_breed = null;
-			}
-
-			if (formState.physicalCharacteristics.trim()) {
-				animalData.physical_characteristics =
-					formState.physicalCharacteristics.trim();
-			} else {
-				animalData.physical_characteristics = null;
-			}
-
-			if (formState.medicalNeeds.trim()) {
-				animalData.medical_needs = formState.medicalNeeds.trim();
-			} else {
-				animalData.medical_needs = null;
-			}
-
-			if (formState.behavioralNeeds.trim()) {
-				animalData.behavioral_needs = formState.behavioralNeeds.trim();
-			} else {
-				animalData.behavioral_needs = null;
-			}
-
-			if (formState.bio.trim()) {
-				animalData.bio = formState.bio.trim();
-			} else {
-				animalData.bio = null;
-			}
-
-			animalData.priority = formState.priority;
-			// Add foster_visibility (unless already set for deceased/euthanized)
-			if (!savingAsDeceasedOrEuthanized) {
-				animalData.foster_visibility = formState.fosterVisibility;
-			}
-
-			// If updating all animals in group (visibility conflict), update their foster_visibility
-			if (
-				updateAllVisibility &&
-				animal.group_id &&
-				group?.animal_ids
-			) {
-				const { error: groupUpdateError } = await supabase
-					.from("animals")
-					.update({ foster_visibility: formState.fosterVisibility })
-					.in("id", group.animal_ids)
-					.eq("organization_id", profile.organization_id);
-
-				if (groupUpdateError) {
-					console.error(
-						"Error updating group animals' foster_visibility:",
-						groupUpdateError
-					);
-					setSubmitError(
-						"Failed to update all animals in group. Please try again."
-					);
-					setLoading(false);
-					return;
-				}
-			}
-
-			// If applying status to all animals in group, update their status and foster_visibility
-			if (
-				updateAllStatus &&
-				animal.group_id &&
-				group?.animal_ids
-			) {
-				const { error: groupStatusError } = await supabase
-					.from("animals")
-					.update({
-						status: formState.status,
-						foster_visibility: formState.fosterVisibility,
-					})
-					.in("id", group.animal_ids)
-					.eq("organization_id", profile.organization_id);
-
-				if (groupStatusError) {
-					console.error(
-						"Error updating group animals' status:",
-						groupStatusError
-					);
-					setSubmitError(
-						"Failed to update all animals in group. Please try again."
-					);
-					setLoading(false);
-					return;
-				}
-			}
-
-			// Add date_of_birth
-			let finalDOB: string | null = null;
-			if (formState.dateOfBirth) {
-				finalDOB = formState.dateOfBirth;
-			} else if (
-				formState.ageValue !== "" &&
-				formState.ageValue > 0 &&
-				formState.ageUnit
-			) {
-				const calculatedDOB = calculateDOBFromAge(
-					formState.ageValue,
-					formState.ageUnit
-				);
-				if (calculatedDOB) {
-					finalDOB = calculatedDOB;
-				}
-			}
-			animalData.date_of_birth = finalDOB;
-
-			// Delete photos from storage first
-			if (photosToDelete.length > 0) {
-				const deletePromises = photosToDelete.map((photoUrl) =>
-					deleteAnimalPhoto(photoUrl, profile.organization_id).catch(
-						(err) => {
-							console.error("Error deleting photo:", err);
-							// Continue even if some deletions fail
-							return null;
-						}
-					)
-				);
-				await Promise.all(deletePromises);
-			}
-
-			// Update animal in database
-			const { error: updateError } = await supabase
-				.from("animals")
-				.update(animalData)
-				.eq("id", id);
-
-			if (updateError) {
-				console.error("Error updating animal:", updateError);
-				setSubmitError(
-					getErrorMessage(
-						updateError,
-						"Failed to update animal. Please try again."
-					)
-				);
-				setLoading(false);
-				return;
-			}
-
-			// When saved as deceased/euthanized, remove animal from group's animal_ids
-			if (savingAsDeceasedOrEuthanized && previousGroupId && group?.animal_ids) {
-				const updatedAnimalIds = group.animal_ids.filter(
-					(animalId: string) => animalId !== id
-				);
-				const { error: groupUpdateError } = await supabase
-					.from("animal_groups")
-					.update({ animal_ids: updatedAnimalIds })
-					.eq("id", previousGroupId)
-					.eq("organization_id", profile.organization_id);
-
-				if (groupUpdateError) {
-					console.error(
-						"Error removing animal from group:",
-						groupUpdateError
-					);
-					setSubmitError(
-						"Animal updated, but failed to remove from group. Please edit the group to remove this animal."
-					);
-					setLoading(false);
-					return;
-				}
-			}
-
-			// Handle photo updates (additions and deletions)
-			const existingPhotos = animal.photos || [];
-			const remainingPhotos = existingPhotos.filter(
-				(photo) => !photosToDelete.includes(photo.url)
-			);
-			const photoMetadata: PhotoMetadata[] = [...remainingPhotos];
-
-			// Track if photos were modified (either deleted or added)
-			const photosWereDeleted = photosToDelete.length > 0;
-			let photosWereAdded = false;
-
-			if (selectedPhotos.length > 0) {
-				setUploadingPhotos(true);
-				setPhotoUploadError(null);
-
-				try {
-					const uploadPromises = selectedPhotos.map(
-						async (
-							file
-						): Promise<{
-							success: boolean;
-							url?: string;
-							error?: unknown;
-						}> => {
-							try {
-								const url = await uploadAnimalPhoto(
-									file,
-									profile.organization_id,
-									id
-								);
-								return { success: true, url };
-							} catch (err) {
-								return { success: false, error: err };
-							}
-						}
-					);
-
-					const uploadResults = await Promise.all(uploadPromises);
-					const successfulUploads: string[] = [];
-					const failedUploads: number = uploadResults.filter(
-						(result) => !result.success
-					).length;
-
-					uploadResults.forEach((result) => {
-						if (result.success && result.url) {
-							successfulUploads.push(result.url);
-							photoMetadata.push({
-								url: result.url,
-								uploaded_at: new Date().toISOString(),
-								uploaded_by: user.id,
-							});
-							photosWereAdded = true;
-						}
-					});
-
-					setUploadingPhotos(false);
-
-					if (failedUploads > 0) {
-						setPhotoUploadError(
-							`Animal updated successfully. ${failedUploads} photo${
-								failedUploads !== 1 ? "s" : ""
-							} failed to upload.`
-						);
+			const photos = (animal.photos ?? []).filter(photo => !photosToDelete.includes(photo.url));
+			setUploadingPhotos(selectedPhotos.length > 0);
+			for (const file of selectedPhotos) {
+				let photo = uploads.current.get(file);
+				if (!photo) {
+					try {
+						const url = await uploadAnimalPhoto(file, profile.organization_id, id);
+						photo = { url, uploaded_at: new Date().toISOString(), uploaded_by: user.id };
+						uploads.current.set(file, photo);
+					} catch {
+						setPhotoUploadError("Upload failed. Retry or remove the file before saving.");
+						throw new Error("The animal was not updated. Check the selected photos.");
 					}
-				} catch (err) {
-					console.error("Error uploading photos:", err);
-					setUploadingPhotos(false);
-					setPhotoUploadError(
-						"Animal updated successfully, but photo upload failed."
-					);
 				}
+				signal?.throwIfAborted();
+				photos.push(photo);
 			}
-
-			// Update photo metadata in database if photos were added or deleted
-			if (photosWereDeleted || photosWereAdded) {
-				const { error: photoUpdateError } = await supabase
-					.from("animals")
-					.update({ photos: photoMetadata })
-					.eq("id", id);
-
-				if (photoUpdateError) {
-					console.error(
-						"Error updating animal photos:",
-						photoUpdateError
-					);
-					setSubmitError(
-						getErrorMessage(
-							photoUpdateError,
-							"Failed to update photo metadata. Please try again."
-						)
-					);
-				}
-			}
-
-			// Invalidate queries to refresh data
-			queryClient.invalidateQueries({
-				queryKey: ["animals", user.id, profile.organization_id],
+			const dob = formState.dateOfBirth || (formState.ageValue && formState.ageUnit
+				? calculateDOBFromAge(formState.ageValue, formState.ageUnit) : null);
+			await saveRecord(queryClient, "review_animal_edit", {
+				...review.snapshot, p_org: profile.organization_id, p_archive: false,
+				p_all_visibility: updateAllVisibility, p_all_status: updateAllStatus,
+				p_fields: {
+					name: formState.name.trim() || null, status: formState.status,
+					foster_visibility: formState.fosterVisibility, priority: formState.priority,
+					sex_spay_neuter_status: formState.sexSpayNeuterStatus || null,
+					life_stage: formState.lifeStage || null, primary_breed: formState.primaryBreed.trim() || null,
+					physical_characteristics: formState.physicalCharacteristics.trim() || null,
+					medical_needs: formState.medicalNeeds.trim() || null,
+					behavioral_needs: formState.behavioralNeeds.trim() || null,
+					bio: formState.bio.trim() || null, date_of_birth: dob || null, photos,
+				},
 			});
-			queryClient.invalidateQueries({
-				queryKey: ["animals", user.id, profile.organization_id, id],
-			});
-			// If we updated all animals in group or removed this animal from a group, invalidate group queries
-			const groupIdToInvalidate =
-				(updateAllVisibility || updateAllStatus) && animal.group_id
-					? animal.group_id
-					: savingAsDeceasedOrEuthanized && previousGroupId
-						? previousGroupId
-						: null;
-			if (groupIdToInvalidate) {
-				queryClient.invalidateQueries({
-					queryKey: ["group", groupIdToInvalidate],
-				});
-				queryClient.invalidateQueries({
-					queryKey: [
-						"group-animals",
-						user.id,
-						profile.organization_id,
-						group?.animal_ids,
-					],
-				});
-				queryClient.invalidateQueries({
-					queryKey: ["groups", user.id, profile.organization_id],
-				});
-			}
-
-			setSuccessMessage("Animal updated successfully!");
-
-			setTimeout(() => {
-				navigate(`/animals/${id}`, { replace: true });
-			}, 1500);
+			if (!signal?.aborted) navigate(`/animals/${id}`, { replace: true });
 		} catch (err) {
-			console.error("Unexpected error:", err);
-			setSubmitError(
-				getErrorMessage(
-					err,
-					"An unexpected error occurred. Please try again."
-				)
-			);
-		} finally {
+			setSubmitError(getErrorMessage(err, "Could not save the animal."));
 			setLoading(false);
+		} finally {
 			setUploadingPhotos(false);
 		}
 	};
 
 	const handleDelete = async () => {
-		if (!id || !animal) {
-			setDeleteError("Animal ID is required");
+		if (!review || !animal || animal.id !== id || loading || deleting) return;
+		if (animal.current_foster_id) {
+			setDeleteError("Return this animal from foster care before archiving.");
 			return;
 		}
-
-		// Confirm deletion
 		if (!showDeleteConfirm) {
 			setShowDeleteConfirm(true);
 			return;
 		}
-
+		const signal = getSignal();
 		setDeleting(true);
 		setDeleteError(null);
-
 		try {
-			checkOfflineAndThrow();
-
-			await deleteAnimal(id, profile.organization_id, animal.photos);
-
-			// Remove the deleted animal from cache and invalidate the list
-			// Don't invalidate the specific animal query as it no longer exists (would cause 406 error)
-			queryClient.removeQueries({
-				queryKey: ["animals", user.id, profile.organization_id, id],
+			await saveRecord(queryClient, "review_animal_edit", {
+				...review.snapshot, p_org: profile.organization_id, p_archive: true,
+				p_all_visibility: false, p_all_status: false, p_fields: {},
 			});
-			queryClient.invalidateQueries({
-				queryKey: ["animals", user.id, profile.organization_id],
-			});
-
-			// Redirect to animals list
-			navigate("/animals", { replace: true });
+			if (!signal?.aborted) navigate("/animals", { replace: true });
 		} catch (err) {
-			console.error("Error deleting animal:", err);
-			setDeleteError(
-				getErrorMessage(
-					err,
-					"Failed to delete animal. Please try again."
-				)
-			);
+			setDeleteError(getErrorMessage(err, "Could not archive the animal."));
 			setDeleting(false);
 			setShowDeleteConfirm(false);
 		}
@@ -713,7 +373,7 @@ export default function EditAnimal() {
 	return (
 		<div className="min-h-screen p-4 bg-gray-50">
 			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-md p-6">
+				<div className="bg-white rounded-lg shadow-md p-3 sm:p-6">
 					<AnimalFormPageHeader
 						title="Edit Animal"
 						onCancel={() =>
@@ -784,7 +444,7 @@ export default function EditAnimal() {
 						onSubmit={handleSubmit}
 						loading={loading}
 						submitError={submitError}
-						successMessage={successMessage}
+						successMessage={null}
 						submitButtonText="Update Animal"
 						fosterVisibilityLabel="Visibility on Fosters Needed Page"
 						visibilityDropdownDisabled={isDeceasedOrEuthanized(
@@ -819,13 +479,13 @@ export default function EditAnimal() {
 										<strong>{group.name || "Unnamed Group"}</strong>
 									</p>
 								)}
-								{animal?.current_foster_id && currentFoster && (
+								{animal?.current_foster_id && (
 									<p>
 										<strong>{animal?.name || "This animal"}</strong> will be
 										unassigned from{" "}
 										<strong>
-											{currentFoster.full_name ||
-												currentFoster.email ||
+											{currentFoster?.full_name ||
+												currentFoster?.email ||
 												"the current foster"}
 										</strong>
 									</p>
@@ -906,7 +566,7 @@ export default function EditAnimal() {
 							/>
 							<div className="fixed inset-0 z-50 flex items-center justify-center p-4">
 								<div
-									className="bg-white rounded-lg shadow-xl max-w-md w-full p-6"
+									className="bg-white rounded-lg shadow-xl max-w-md w-full p-4 sm:p-6 break-words max-h-[90dvh] overflow-y-auto"
 									onClick={(e) => e.stopPropagation()}
 								>
 									<h3 className="text-lg font-semibold text-gray-900 mb-4">
@@ -942,13 +602,15 @@ export default function EditAnimal() {
 										</Button>
 										<Button
 											variant="primary"
-											onClick={() => {
+											onClick={async () => {
 												const showVisibilityAfter = pendingVisibilityModalAfterStatus;
 												setStagedApplyStatusToAll(false);
 												setShowGroupStatusModal(false);
 												setPendingVisibilityModalAfterStatus(false);
 												if (showVisibilityAfter) {
 													setShowGroupConflictModal(true);
+												} else {
+													await performSubmit(false, false);
 												}
 											}}
 										>

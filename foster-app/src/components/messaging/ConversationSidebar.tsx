@@ -1,3 +1,4 @@
+import { useUnreadChats } from "../../hooks/useUnreadChats";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
@@ -79,7 +80,8 @@ export default function ConversationSidebar({
 	autoSelectFirst = false,
 	className = "",
 }: ConversationSidebarProps) {
-	const { profile } = useProtectedAuth();
+	const { profile, user } = useProtectedAuth();
+	const { unread } = useUnreadChats();
 
 	const {
 		data: conversations,
@@ -87,7 +89,7 @@ export default function ConversationSidebar({
 		isError,
 		error,
 	} = useQuery<ConversationWithFosterName[]>({
-		queryKey: ["conversations", profile.organization_id],
+		queryKey: ["conversations", profile.organization_id, user.id],
 		queryFn: async () => {
 			return fetchConversations(profile.organization_id);
 		},
@@ -171,7 +173,7 @@ export default function ConversationSidebar({
 									onClick={() =>
 										onSelectConversation(conversation.id)
 									}
-									className={`w-full pl-6 pr-4 py-3 text-left text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pink-500 ${
+									className={`flex items-center gap-2 w-full pl-6 pr-4 py-3 text-left text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pink-500 ${
 										isSelected
 											? "bg-pink-100 text-gray-900 hover:bg-pink-200"
 											: isCoordinatorChat
@@ -179,9 +181,14 @@ export default function ConversationSidebar({
 												: "text-gray-900 hover:bg-gray-50"
 									}`}
 								>
-									<span className="block truncate">
+									<span className="min-w-0 flex-1 truncate">
 										{displayName}
 									</span>
+									{unread.has(conversation.id) && (
+										<span className="rounded-full bg-pink-700 px-2 py-0.5 text-xs text-white">
+											Unread
+										</span>
+									)}
 								</button>
 							</li>
 						);

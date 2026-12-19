@@ -1,0 +1,54 @@
+name: Pilot checks
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise onboarding, appointments and placement in disposable Postgres
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb foster_test
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/appointments.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/group_placement.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/request_placement.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/onboarding.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/group_membership.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/record_lifecycle.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/foster_materials.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/pilot_walkthrough.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/reviewed_request.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/booking_recovery.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/surgery_handoff.sql
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.0
+      - name: Test and build the application
+        working-directory: foster-app
+        run: |
+          bun install --frozen-lockfile
+          bun test ./tests/appointmentTime.test.ts ./tests/appointmentReceipt.test.ts ./tests/intakeRows.test.ts ./tests/groupDraft.test.ts ./tests/recordLifecycle.test.ts ./tests/fosterPhone.test.ts ./tests/adoptionReceipt.test.ts
+          bun run lint
+          VITE_SUPABASE_URL=https://pilot.invalid VITE_SUPABASE_ANON_KEY=fixture bun run build
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Verify pilot workflows with synthetic API responses
+        working-directory: foster-app
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.62.1 pg@8.23.1
+          PATH="$(pg_config --bindir):$PATH" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test ../supabase/tests/decision-race.cjs
+          PATH="$(pg_config --bindir):$PATH" BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/pilot-walkthrough.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node e2e/schedule.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/onboarding.cjs e2e/appointment-recovery.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/request-board.cjs e2e/decisions.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/intake.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/record-lifecycle.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/group-placement.cjs e2e/animal-placement.cjs
+          CHROMIUM_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test tests/mobile-chat.test.mjs

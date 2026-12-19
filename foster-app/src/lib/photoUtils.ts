@@ -49,7 +49,7 @@ function stripQueryAndHash(value: string): string {
 	return value.split("#")[0].split("?")[0];
 }
 
-function getStoragePathFromPublicUrl(photoUrl: string): string | null {
+export function getStoragePathFromPublicUrl(photoUrl: string): string | null {
 	// Expected format:
 	// - https://<project>.supabase.co/storage/v1/object/public/photos/<path>
 	// - https://<project>.supabase.co/storage/v1/render/image/public/photos/<path>
@@ -478,10 +478,12 @@ export async function uploadPhoto(
 export async function uploadAnimalPhoto(
 	file: File,
 	organizationId: string,
-	animalId: string
+	animalId: string,
+	signal?: AbortSignal
 ): Promise<string> {
 	// Compress first, then validate compressed size (so large originals can be accepted)
 	const compressedFile = await compressImage(file);
+	signal?.throwIfAborted();
 	validateFile(compressedFile);
 
 	// Generate unique filename with timestamp

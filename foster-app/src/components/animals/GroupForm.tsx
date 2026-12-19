@@ -510,6 +510,7 @@ export default function GroupForm({
 							{/* Search Input */}
 							{onAnimalSearch && (
 								<SearchInput
+									label="Search animals"
 									value={animalSearchTerm || ""}
 									onSearch={onAnimalSearch}
 									disabled={loading || isLoadingAnimals}
@@ -586,6 +587,17 @@ export default function GroupForm({
 									return (
 										<div
 											key={animal.id}
+											role="checkbox"
+											aria-checked={isSelected}
+											aria-label={animal.name || "Unnamed animal"}
+											aria-disabled={loading}
+											tabIndex={loading ? -1 : 0}
+											onKeyDown={event => {
+												if (event.key === " " || event.key === "Enter") {
+													event.preventDefault();
+													if (!loading && !event.repeat) toggleAnimalSelection(animal.id);
+												}
+											}}
 											onClick={(e) => {
 												e.preventDefault();
 												e.stopPropagation();
@@ -606,6 +618,7 @@ export default function GroupForm({
 											}`}
 										>
 											<div
+												inert
 												style={{
 													pointerEvents: "none",
 												}}
@@ -667,7 +680,7 @@ export default function GroupForm({
 				</ErrorMessage>
 			)}
 
-			{submitError && <ErrorMessage>{submitError}</ErrorMessage>}
+			{submitError && <div role="alert"><ErrorMessage>{submitError}</ErrorMessage></div>}
 
 			{successMessage && (
 				<div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-md text-sm">
@@ -675,29 +688,34 @@ export default function GroupForm({
 				</div>
 			)}
 
-			{deleteError && <ErrorMessage>{deleteError}</ErrorMessage>}
+			{deleteError && <div role="alert"><ErrorMessage>{deleteError}</ErrorMessage></div>}
 
 			{showDeleteConfirm && (
 				<div className="bg-red-50 border border-red-200 rounded-md p-4">
 					<p className="text-sm text-red-800 mb-2">
-						Are you sure you want to delete this group?
+						Archive this group? Photos and history are kept. Restoring creates an empty group. Unsaved edits will be discarded.
 						{groupHasAnimals &&
-							" The animals in this group will remain but will no longer be grouped together."}
+							" The animals stay on the active list and leave the group."}
 					</p>
 					{groupHasFoster && groupHasAnimals && onUnassignBeforeDeleteChange && (
 						<div className="mb-3">
-							<Toggle
-								label="Unassign all animals from current foster"
-								checked={unassignBeforeDelete}
-								onChange={onUnassignBeforeDeleteChange}
-								disabled={deleting}
-								switchOnLeft
-							/>
+							<label className="flex items-center gap-3 min-h-11 text-sm">
+								<input type="checkbox" className="size-5 shrink-0"
+									checked={unassignBeforeDelete}
+									onChange={e => onUnassignBeforeDeleteChange(e.target.checked)}
+									disabled={deleting}
+								/>
+								Return all animals to shelter and make them available for fostering
+							</label>
+							{!unassignBeforeDelete && (
+								<p className="text-sm">Current foster assignments will stay in place.</p>
+							)}
 						</div>
 					)}
-					<div className="flex gap-2">
+					<div className="flex flex-col sm:flex-row gap-2">
 						<Button
 							variant="outline"
+							type="button"
 							onClick={onDeleteCancel}
 							disabled={deleting}
 						>
@@ -705,19 +723,20 @@ export default function GroupForm({
 						</Button>
 						<Button
 							variant="danger"
+							type="button"
 							onClick={onDeleteConfirm}
 							disabled={deleting}
 						>
-							{deleting ? "Deleting..." : "Delete Group"}
+							{deleting ? "Archiving…" : "Archive Group"}
 						</Button>
 					</div>
 				</div>
 			)}
 
-			<div className="flex gap-4">
+			<div className="flex flex-col sm:flex-row gap-3">
 				<Button
 					type="submit"
-					disabled={loading || showVisibilityConflictError}
+					disabled={loading || showVisibilityConflictError || deleting || showDeleteConfirm}
 				>
 					{loading
 						? submitButtonText.includes("Create")
@@ -732,7 +751,7 @@ export default function GroupForm({
 						onClick={onDeleteClick}
 						disabled={loading || deleting}
 					>
-						Delete Group
+						Archive Group
 					</Button>
 				)}
 			</div>

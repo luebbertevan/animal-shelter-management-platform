@@ -180,13 +180,13 @@ export default function AnimalForm({
 					error={errors.dateOfBirth}
 				/>
 				<div>
-					<label className="block text-sm font-medium text-gray-700 mb-1">
+					<label htmlFor="animal-age" className="block text-sm font-medium text-gray-700 mb-1">
 						Age Estimate
 					</label>
 					<div className="flex gap-2">
 						<div className="flex-1">
 							<input
-								type="number"
+								id="animal-age" type="number" inputMode="numeric"
 								min="0"
 								step="1"
 								value={formState.ageValue}
@@ -216,6 +216,7 @@ export default function AnimalForm({
 							/>
 						</div>
 						<select
+							aria-label="Age unit"
 							value={formState.ageUnit}
 							onChange={(e) =>
 								handleAgeUnitChange(
@@ -335,7 +336,7 @@ export default function AnimalForm({
 				</ErrorMessage>
 			)}
 
-			{submitError && <ErrorMessage>{submitError}</ErrorMessage>}
+			{submitError && <div role="alert"><ErrorMessage>{submitError}</ErrorMessage></div>}
 
 			{successMessage && (
 				<div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-md text-sm">
@@ -343,18 +344,19 @@ export default function AnimalForm({
 				</div>
 			)}
 
-			{deleteError && <ErrorMessage>{deleteError}</ErrorMessage>}
+			{deleteError && <div role="alert"><ErrorMessage>{deleteError}</ErrorMessage></div>}
 
 			{showDeleteConfirm && (
 				<div className="bg-red-50 border border-red-200 rounded-md p-4">
 					<p className="text-sm text-red-800 mb-3">
-						Are you sure you want to delete this animal? This action
-						cannot be undone. The animal will be removed from all
-						groups and all photos will be deleted.
+						Archive this animal? The saved record leaves its group and the active list.
+						Photos and history are kept. Restoring will not reassign the animal.
+						Unsaved edits will be discarded.
 					</p>
-					<div className="flex gap-2">
+					<div className="flex flex-col sm:flex-row gap-2">
 						<Button
 							variant="outline"
+							type="button"
 							onClick={onDeleteCancel}
 							disabled={deleting}
 						>
@@ -362,17 +364,18 @@ export default function AnimalForm({
 						</Button>
 						<Button
 							variant="danger"
+							type="button"
 							onClick={onDeleteConfirm}
 							disabled={deleting}
 						>
-							{deleting ? "Deleting..." : "Delete Animal"}
+							{deleting ? "Archiving…" : "Archive Animal"}
 						</Button>
 					</div>
 				</div>
 			)}
 
-			<div className="flex gap-4">
-				<Button type="submit" disabled={loading || uploadingPhotos}>
+			<div className="flex flex-col sm:flex-row gap-3">
+				<Button type="submit" disabled={loading || uploadingPhotos || deleting || showDeleteConfirm}>
 					{uploadingPhotos
 						? "Uploading photos..."
 						: loading
@@ -388,7 +391,7 @@ export default function AnimalForm({
 						onClick={onDeleteClick}
 						disabled={loading || uploadingPhotos || deleting}
 					>
-						Delete Animal
+						Archive Animal
 					</Button>
 				)}
 			</div>

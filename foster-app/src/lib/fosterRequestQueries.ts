@@ -61,63 +61,6 @@ export async function fetchPendingRequestForGroup(
 }
 
 /**
- * Batch check for pending requests for multiple animals and groups
- * Returns a map of item IDs to their request (if any)
- */
-export async function fetchPendingRequestsForItems(
-	animalIds: string[],
-	groupIds: string[],
-	fosterId: string,
-	organizationId: string
-): Promise<Map<string, FosterRequest>> {
-	const resultMap = new Map<string, FosterRequest>();
-
-	// Fetch animal requests
-	if (animalIds.length > 0) {
-		const { data: animalRequests, error: animalError } = await supabase
-			.from("foster_requests")
-			.select("*")
-			.eq("organization_id", organizationId)
-			.eq("foster_profile_id", fosterId)
-			.in("animal_id", animalIds)
-			.eq("status", "pending");
-
-		if (animalError) {
-			console.error("Error fetching animal requests:", animalError);
-		} else if (animalRequests) {
-			for (const request of animalRequests) {
-				if (request.animal_id) {
-					resultMap.set(request.animal_id, request);
-				}
-			}
-		}
-	}
-
-	// Fetch group requests
-	if (groupIds.length > 0) {
-		const { data: groupRequests, error: groupError } = await supabase
-			.from("foster_requests")
-			.select("*")
-			.eq("organization_id", organizationId)
-			.eq("foster_profile_id", fosterId)
-			.in("group_id", groupIds)
-			.eq("status", "pending");
-
-		if (groupError) {
-			console.error("Error fetching group requests:", groupError);
-		} else if (groupRequests) {
-			for (const request of groupRequests) {
-				if (request.group_id) {
-					resultMap.set(request.group_id, request);
-				}
-			}
-		}
-	}
-
-	return resultMap;
-}
-
-/**
  * Fetch all pending requests for a specific animal (for coordinators)
  */
 export async function fetchAllPendingRequestsForAnimal(
@@ -186,10 +129,10 @@ export async function fetchMyPendingRequests(
 		.eq("status", "pending")
 		.order("created_at", { ascending: false });
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch your requests. Please try again."
 			)
 		);
@@ -284,10 +227,10 @@ export async function fetchOrgPendingRequests(
 
 	const { data, error } = await query;
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);
@@ -369,10 +312,10 @@ export async function fetchPendingRequestsForAnimalWithDetails(
 		.eq("status", "pending")
 		.order("created_at", { ascending: true });
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);
@@ -424,10 +367,10 @@ export async function fetchPendingRequestsForGroupWithDetails(
 		.eq("status", "pending")
 		.order("created_at", { ascending: true });
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);

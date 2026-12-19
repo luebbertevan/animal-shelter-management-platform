@@ -1,4 +1,5 @@
-import { useRef, useEffect, useMemo, useState } from "react";
+import { useReadReceipt } from "../../hooks/useUnreadChats";
+import { useRef, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
@@ -93,6 +94,9 @@ async function fetchMessages(
 	// message_links includes joined data from animals, animal_groups, and profiles
 	// Cast the data to our known type since Supabase doesn't infer JOIN types
 	const messagesWithProfile = (data || []) as unknown as MessageWithLinks[];
+	if (messagesWithProfile.some(row => row.conversation_id !== conversationId)) {
+		throw new Error("Could not verify the messages in this chat.");
+	}
 
 	// Reverse to get oldest first for display (since we fetched newest first)
 	// Use shared transformation function
@@ -111,7 +115,6 @@ export default function MessageList({
 	const queryClient = useQueryClient();
 	const messagesEndRef = useRef<HTMLDivElement>(null);
 	const messagesContainerRef = useRef<HTMLDivElement>(null);
-	const isFirstLoadRef = useRef<boolean>(true);
 	const isLoadingOlderRef = useRef<boolean>(false);
 	const [oldestMessageDate, setOldestMessageDate] = useState<string | null>(
 		null
@@ -119,8 +122,6 @@ export default function MessageList({
 	const [hasMoreMessages, setHasMoreMessages] = useState<boolean>(false);
 	const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
 	const [isAtTop, setIsAtTop] = useState<boolean>(false);
-	const [hasScrolledToBottom, setHasScrolledToBottom] =
-		useState<boolean>(false);
 
 	const {
 		data: messages,
@@ -129,10 +130,18 @@ export default function MessageList({
 		error,
 		refetch,
 	} = useQuery<MessageWithMetadata[]>({
-		queryKey: ["messages", conversationId],
+		queryKey: ["messages", conversationId, profile.organization_id, user.id],
 		queryFn: () => fetchMessages(conversationId),
 		enabled: !!conversationId,
+		// Tags can arrive after a message has already been read. Refresh short
+		// threads without replacing pages of history loaded by scrolling.
+		refetchInterval: query => (query.state.data?.length ?? 0) < MESSAGE_LIMIT ? 30_000 : false,
 	});
+
+	useReadReceipt(
+		conversationId, messages, messagesEndRef,
+		!isError && !!messages?.length, refetch
+	);
 
 	// Collect unique animal IDs for any GROUP tags currently in the message list.
 	// This lets GroupCard fall back to individual animal photos when a group has no group photos.
@@ -204,15 +213,15 @@ export default function MessageList({
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [messages]); // Only run when messages change, not when oldestMessageDate changes
 
-	// Reset first load flag and pagination state when conversation changes
-	useEffect(() => {
-		isFirstLoadRef.current = true;
-		isLoadingOlderRef.current = false;
-		setOldestMessageDate(null);
-		setHasMoreMessages(false);
-		setIsAtTop(false);
-		setHasScrolledToBottom(false);
-	}, [conversationId]);
+	// A cached chat can paint before its latest reply arrives. Keep the end
+	// visible only for readers who were already there before the refresh.
+	const followingEnd = useRef(true);
+	useLayoutEffect(() => {
+		// On a cached mount the parent ref may not be assigned yet.
+		const pane = parentScrollableContainerRef?.current ?? messagesContainerRef.current?.parentElement;
+		if (!pane || !messages?.length || isLoadingOlderRef.current || !followingEnd.current) return;
+		pane.scrollTop = pane.scrollHeight;
+	}, [messages, parentScrollableContainerRef]);
 
 	// Track scroll position to show "Load Older Messages" button only when at top
 	useEffect(() => {
@@ -220,6 +229,8 @@ export default function MessageList({
 		if (!scrollableContainer) return;
 
 		const handleScroll = () => {
+			const { scrollHeight, clientHeight, scrollTop } = scrollableContainer;
+			followingEnd.current = scrollHeight - clientHeight - scrollTop <= 2;
 			// Check if scrolled to top (within 10px threshold for better UX)
 			const isScrolledToTop = scrollableContainer.scrollTop <= 10;
 			setIsAtTop(isScrolledToTop);
@@ -284,7 +295,7 @@ export default function MessageList({
 			if (olderMessages.length > 0) {
 				// Prepend older messages to the cached messages
 				queryClient.setQueryData<MessageWithMetadata[]>(
-					["messages", conversationId],
+					["messages", conversationId, profile.organization_id, user.id],
 					(cachedMessages) => {
 						if (!cachedMessages) return olderMessages;
 
@@ -373,6 +384,7 @@ export default function MessageList({
 					};
 
 					// Fetch message with profile join and message_links with all entity joins
+					if (newMessage.conversation_id !== conversationId) return;
 					const { data: messageData, error: fetchError } =
 						await supabase
 							.from("messages")
@@ -414,9 +426,14 @@ export default function MessageList({
 						`
 							)
 							.eq("id", newMessage.id)
+							.eq("conversation_id", conversationId)
 							.single();
 
-					if (fetchError || !messageData) {
+					if (
+						fetchError || !messageData ||
+						messageData.id !== newMessage.id ||
+						messageData.conversation_id !== conversationId
+					) {
 						console.error(
 							"Failed to fetch message details:",
 							fetchError
@@ -432,7 +449,7 @@ export default function MessageList({
 
 					// Update React Query cache by appending the new message
 					queryClient.setQueryData<MessageWithMetadata[]>(
-						["messages", conversationId],
+						["messages", conversationId, profile.organization_id, user.id],
 						(cachedMessages) => {
 							// Check if message already exists (prevent duplicates)
 							if (
@@ -457,8 +474,11 @@ export default function MessageList({
 						}
 					);
 
-					// Mark that this is not the first load, so we use smooth scroll
-					isFirstLoadRef.current = false;
+					if (newMessage.sender_id !== user.id) {
+						void queryClient.invalidateQueries({
+							queryKey: ["incoming", profile.organization_id, user.id],
+						});
+					}
 				}
 			)
 			.subscribe((status) => {
@@ -476,53 +496,7 @@ export default function MessageList({
 		return () => {
 			supabase.removeChannel(channel);
 		};
-	}, [conversationId, queryClient]);
-
-	// Scroll to bottom only on initial load (not when loading older messages or real-time updates)
-	useEffect(() => {
-		// Don't scroll if we're currently loading older messages or just finished loading them
-		if (isLoadingMore || isLoadingOlderRef.current) return;
-
-		// Only scroll on first load (when isFirstLoadRef is true)
-		// Real-time updates handle their own scrolling in the subscription handler
-		if (messages && messages.length > 0 && isFirstLoadRef.current) {
-			// Use requestAnimationFrame to wait for browser's next paint cycle
-			// Double RAF ensures layout calculations are complete
-			requestAnimationFrame(() => {
-				requestAnimationFrame(() => {
-					if (
-						messagesEndRef.current &&
-						parentScrollableContainerRef?.current
-					) {
-						// Scroll the container to show the bottom (messages end ref)
-						// This ensures messages are visible but doesn't push input out of view
-						parentScrollableContainerRef.current.scrollTop =
-							parentScrollableContainerRef.current.scrollHeight;
-						// Mark that first load is complete and scroll has happened
-						isFirstLoadRef.current = false;
-						// Set flag to show messages after scroll is complete
-						// Use another RAF to ensure scroll has actually happened
-						requestAnimationFrame(() => {
-							setHasScrolledToBottom(true);
-						});
-					} else if (messagesEndRef.current) {
-						// Fallback if no parent container ref
-						messagesEndRef.current.scrollIntoView({
-							behavior: "auto",
-							block: "end",
-						});
-						isFirstLoadRef.current = false;
-						requestAnimationFrame(() => {
-							setHasScrolledToBottom(true);
-						});
-					}
-				});
-			});
-		} else if (messages && messages.length > 0 && !isFirstLoadRef.current) {
-			// If messages exist but it's not first load, we can show them immediately
-			setHasScrolledToBottom(true);
-		}
-	}, [messages, isLoadingMore, parentScrollableContainerRef]);
+	}, [conversationId, queryClient, profile.organization_id, user.id]);
 
 	if (isLoading) {
 		return (
@@ -587,16 +561,7 @@ export default function MessageList({
 	};
 
 	return (
-		<div
-			ref={messagesContainerRef}
-			className="px-4 py-3"
-			style={{
-				opacity: hasScrolledToBottom ? 1 : 0,
-				transition: hasScrolledToBottom
-					? "opacity 0.1s ease-in"
-					: "none",
-			}}
-		>
+		<div ref={messagesContainerRef} className="px-4 py-3">
 			{/* Load Older Messages button - only show when at top and there are more messages */}
 			{hasMoreMessages && isAtTop && (
 				<div className="flex justify-center py-2">
@@ -642,7 +607,7 @@ export default function MessageList({
 					/>
 				);
 			})}
-			<div ref={messagesEndRef} />
+			<div ref={messagesEndRef} className="h-px" />
 		</div>
 	);
 }

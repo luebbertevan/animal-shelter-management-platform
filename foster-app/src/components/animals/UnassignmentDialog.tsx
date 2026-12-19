@@ -9,6 +9,7 @@ import { animalStatusDropdownOptionsStandard } from "../../lib/animalStatusOptio
 
 interface UnassignmentDialogProps {
 	isOpen: boolean;
+	error?: string | null;
 	onClose: () => void;
 	onConfirm: (
 		newStatus: AnimalStatus,
@@ -16,7 +17,7 @@ interface UnassignmentDialogProps {
 		message: string,
 		includeTag: boolean,
 		notifyFoster: boolean
-	) => void;
+	) => void | Promise<void>;
 	fosterName: string;
 	animalOrGroupName: string;
 	isGroup?: boolean;
@@ -44,6 +45,7 @@ const VISIBILITY_OPTIONS: { value: FosterVisibility; label: string }[] = [
 
 export default function UnassignmentDialog({
 	isOpen,
+	error,
 	onClose,
 	onConfirm,
 	fosterName,
@@ -60,6 +62,7 @@ export default function UnassignmentDialog({
 	const [newStatus, setNewStatus] = useState<AnimalStatus>("in_shelter");
 	const [newVisibility, setNewVisibility] =
 		useState<FosterVisibility>("available_now");
+	const [saving, setSaving] = useState(false);
 	const [message, setMessage] = useState("");
 	const [includeTag, setIncludeTag] = useState(true);
 	const [notifyFoster, setNotifyFoster] = useState(true);
@@ -103,7 +106,6 @@ export default function UnassignmentDialog({
 	useEffect(() => {
 		if (!isOpen) {
 			// Reset form state when dialog closes so it’s fresh on next open (not on confirm, to avoid flashing notify section open)
-			// eslint-disable-next-line react-hooks/set-state-in-effect
 			setNewStatus("in_shelter");
 			setNewVisibility("available_now");
 			setMessage("");
@@ -112,17 +114,23 @@ export default function UnassignmentDialog({
 		}
 	}, [isOpen]);
 
-	const handleConfirm = () => {
+	const handleConfirm = async () => {
+		if (saving) return;
 		const userMessage = message.trim();
 		const status = hideStatusVisibility ? "in_shelter" : newStatus;
 		const visibility = hideStatusVisibility ? fixedVisibility : newVisibility;
 		// Pass only the user-entered message (or empty) so the shared utilities
 		// can apply their own default message logic for DRY behavior.
-		onConfirm(status, visibility, userMessage, includeTag, notifyFoster);
+		setSaving(true);
+		try {
+			await onConfirm(status, visibility, userMessage, includeTag, notifyFoster);
+		} finally {
+			setSaving(false);
+		}
 	};
 
 	const handleCancel = () => {
-		onClose();
+		if (!saving) onClose();
 	};
 
 	if (!isOpen) return null;
@@ -143,11 +151,13 @@ export default function UnassignmentDialog({
 			{/* Dialog */}
 			<div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
 				<div
-					className="bg-white rounded-lg shadow-xl w-full max-w-md pointer-events-auto"
+					role="dialog"
+					aria-label="Confirm unassignment"
+					className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col bg-white rounded-lg shadow-xl w-full max-w-md pointer-events-auto"
 					onClick={(e) => e.stopPropagation()}
 				>
 					{/* Header */}
-					<div className="p-6 border-b border-gray-200">
+					<div className="shrink-0 p-4 sm:p-6 border-b border-gray-200">
 						<h3 className="text-lg font-semibold text-gray-900">
 							{reassignMode
 								? "Unassign from current foster first"
@@ -156,7 +166,7 @@ export default function UnassignmentDialog({
 					</div>
 
 					{/* Content */}
-					<div className="p-6 space-y-4">
+					<div className="min-h-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere] p-4 sm:p-6 space-y-4">
 						{/* Assignment Details */}
 						<div className="space-y-2">
 							<div>
@@ -284,17 +294,24 @@ export default function UnassignmentDialog({
 						)}
 					</div>
 
+					{error && (
+						<p role="alert" className="px-6 py-2 text-sm text-red-800 bg-red-50">
+							{error}
+						</p>
+					)}
 					{/* Footer */}
-					<div className="p-6 border-t border-gray-200 flex justify-end gap-3">
+					<div className="shrink-0 p-4 sm:p-6 border-t border-gray-200 flex justify-end gap-3">
 						<Button
 							type="button"
 							variant="secondary"
+							disabled={saving}
+							className="min-h-11"
 							onClick={handleCancel}
 						>
 							Cancel
 						</Button>
-						<Button type="button" onClick={handleConfirm}>
-							Confirm
+						<Button type="button" className="min-h-11" disabled={saving} onClick={handleConfirm}>
+							{saving ? "Saving…" : "Confirm"}
 						</Button>
 					</div>
 				</div>

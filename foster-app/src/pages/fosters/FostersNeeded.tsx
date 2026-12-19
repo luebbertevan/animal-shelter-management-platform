@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { ArrowPathIcon } from "@heroicons/react/24/outline";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
-import type { FosterRequest } from "../../types";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import AnimalCard from "../../components/animals/AnimalCard";
 import GroupCard from "../../components/animals/GroupCard";
@@ -16,7 +15,8 @@ import { FilterChip } from "../../components/shared/Filters";
 import CancelRequestDialog from "../../components/fosters/CancelRequestDialog";
 import { fetchAnimals } from "../../lib/animalQueries";
 import { fetchGroups } from "../../lib/groupQueries";
-import { fetchPendingRequestsForItems } from "../../lib/fosterRequestQueries";
+import { useMyRequests } from "../../hooks/useMyRequests";
+import RequestStatus from "../../components/fosters/RequestStatus";
 import { cancelFosterRequest } from "../../lib/fosterRequestUtils";
 import { isOffline } from "../../lib/errorUtils";
 import {
@@ -64,6 +64,7 @@ export default function FostersNeeded() {
 		data: allAnimals = [],
 		isLoading: isLoadingAnimals,
 		isError: isErrorAnimals,
+		isPaused: pausedAnimals,
 		error: animalsError,
 		refetch: refetchAnimals,
 		isRefetching: isRefetchingAnimals,
@@ -100,6 +101,7 @@ export default function FostersNeeded() {
 		data: groupsData = [],
 		isLoading: isLoadingGroups,
 		isError: isErrorGroups,
+		isPaused: pausedGroups,
 		error: groupsError,
 		refetch: refetchGroups,
 		isRefetching: isRefetchingGroups,
@@ -128,35 +130,9 @@ export default function FostersNeeded() {
 		[allAnimals]
 	);
 
-	// Collect all animal IDs and group IDs for pending request check
-	const allItemIds = useMemo(() => {
-		const animalIds = animalsData.map((a) => a.id);
-		const groupIds = groupsData.map((g) => g.id);
-		return { animalIds, groupIds };
-	}, [animalsData, groupsData]);
-
-	// Fetch pending requests for all displayed items (for fosters only)
-	const { data: pendingRequestsMap, refetch: refetchPendingRequests } =
-		useQuery<Map<string, FosterRequest>>({
-			queryKey: [
-				"pending-requests-batch",
-				user.id,
-				profile.organization_id,
-				allItemIds,
-			],
-			queryFn: async () => {
-				if (isCoordinator) {
-					return new Map();
-				}
-				return fetchPendingRequestsForItems(
-					allItemIds.animalIds,
-					allItemIds.groupIds,
-					user.id,
-					profile.organization_id
-				);
-			},
-			enabled: !isCoordinator,
-		});
+	const requests = useMyRequests();
+	const pendingRequestsMap = requests.isSuccess && !requests.isFetching && !requests.isPaused
+		? requests.data : undefined;
 
 	const animalMapById = useMemo(
 		() => buildAnimalMapByGroupMembership(allAnimals),
@@ -185,16 +161,17 @@ export default function FostersNeeded() {
 		[animalsData, groupsWithVisibility, animalMapById, filters, searchTerm]
 	);
 
-	// Paginate the combined items
-	const paginatedItems = useMemo(() => {
-		const startIndex = (page - 1) * pageSize;
-		const endIndex = startIndex + pageSize;
-		return combinedItems.slice(startIndex, endIndex);
-	}, [combinedItems, page, pageSize]);
-
 	// Calculate total pages
 	const totalItems = combinedItems.length;
 	const totalPages = Math.ceil(totalItems / pageSize);
+
+	const currentPage = Math.max(1, Math.min(page, totalPages));
+	// Paginate the combined items
+	const paginatedItems = useMemo(() => {
+		const startIndex = (currentPage - 1) * pageSize;
+		const endIndex = startIndex + pageSize;
+		return combinedItems.slice(startIndex, endIndex);
+	}, [combinedItems, currentPage, pageSize]);
 
 	// Handle filter changes
 	const handleFiltersChange = (newFilters: FostersNeededFiltersType) => {
@@ -330,16 +307,16 @@ export default function FostersNeeded() {
 	const activeFilterCount = countActiveFostersNeededFilters(filters);
 
 	const isLoading = isLoadingAnimals || isLoadingGroups;
-	const isRefetching = isRefetchingAnimals || isRefetchingGroups;
-	const isError = isErrorAnimals || isErrorGroups;
-	const error = animalsError || groupsError;
+	const isRefetching = isRefetchingAnimals || isRefetchingGroups || requests.isFetching;
+	const isError = isErrorAnimals || isErrorGroups || pausedAnimals || pausedGroups;
+	const error = animalsError || groupsError || new Error("Reconnect to refresh availability.");
 
 	// Refetch all queries
 	const handleRefetch = async () => {
 		await Promise.all([
 			refetchAnimals(),
 			refetchGroups(),
-			refetchPendingRequests(),
+			!isCoordinator && requests.refetch(),
 		]);
 	};
 
@@ -358,6 +335,7 @@ export default function FostersNeeded() {
 
 		await cancelFosterRequest(
 			cancelTarget.requestId,
+			user.id,
 			profile.organization_id,
 			message
 		);
@@ -369,7 +347,7 @@ export default function FostersNeeded() {
 		await queryClient.invalidateQueries({
 			queryKey: ["fosters-needed-groups"],
 		});
-		await refetchPendingRequests();
+		await requests.refetch();
 	};
 
 	return (
@@ -384,7 +362,7 @@ export default function FostersNeeded() {
 							type="button"
 							onClick={handleRefetch}
 							disabled={isLoading || isRefetching}
-							className="inline-flex items-center justify-center gap-2 h-10 w-10 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
+							className="inline-flex items-center justify-center gap-2 h-11 w-11 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
 							aria-label="Refresh fosters needed"
 						>
 							<ArrowPathIcon
@@ -397,6 +375,10 @@ export default function FostersNeeded() {
 					</div>
 				</div>
 
+				{!isCoordinator && (
+					<RequestStatus busy={requests.isFetching} unavailable={requests.isError || requests.isPaused}
+						retry={() => void requests.refetch()} />
+				)}
 				{isLoading && (
 					<div className="bg-white rounded-lg shadow-sm p-6">
 						<LoadingSpinner message="Loading fosters needed..." />
@@ -470,6 +452,7 @@ export default function FostersNeeded() {
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search animals and groups"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}
@@ -501,9 +484,7 @@ export default function FostersNeeded() {
 									{paginatedItems.map((item) => {
 										if (item.type === "animal") {
 											const pendingRequest =
-												pendingRequestsMap?.get(
-													item.data.id
-												);
+												pendingRequestsMap?.get("animal:" + item.data.id);
 											return (
 												<AnimalCard
 													key={`animal-${item.data.id}`}
@@ -533,9 +514,7 @@ export default function FostersNeeded() {
 											);
 										} else {
 											const pendingRequest =
-												pendingRequestsMap?.get(
-													item.data.id
-												);
+												pendingRequestsMap?.get("group:" + item.data.id);
 											return (
 												<GroupCard
 													key={`group-${item.data.id}`}
@@ -568,7 +547,7 @@ export default function FostersNeeded() {
 									})}
 								</div>
 								<Pagination
-									currentPage={page}
+									currentPage={currentPage}
 									totalPages={totalPages}
 									onPageChange={handlePageChange}
 									totalItems={totalItems}

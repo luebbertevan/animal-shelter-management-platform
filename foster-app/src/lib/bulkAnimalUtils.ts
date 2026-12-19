@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+import { saveIntake } from "./animalIntake";
 import type { BulkAddAnimalRow } from "../hooks/useBulkAddRows";
 import type { GroupFormMessageState } from "./groupUtils";
 
@@ -7,11 +7,6 @@ export interface BulkCreateOptions {
 	createdBy: string;
 	groupStatus?: string;
 	groupFosterVisibility?: string;
-}
-
-export interface BulkCreateResult {
-	createdIds: string[];
-	failedCount: number;
 }
 
 /**
@@ -47,15 +42,9 @@ export function getBulkCreateGroupDefaults(
  * (falls back to per-row values, then to defaults).
  * For "standalone" mode: each row carries its own status/visibility.
  */
-export async function bulkCreateAnimals(
-	rows: BulkAddAnimalRow[],
-	options: BulkCreateOptions
-): Promise<BulkCreateResult> {
-	if (rows.length === 0) {
-		return { createdIds: [], failedCount: 0 };
-	}
-
-	const inserts = rows.map((row) => ({
+export function bulkInserts(rows: BulkAddAnimalRow[], options: BulkCreateOptions) {
+	return rows.map((row) => ({
+		id: row.id,
 		name: row.name.trim() || null,
 		species: "cat" as const,
 		sex_spay_neuter_status: row.sex || null,
@@ -69,18 +58,13 @@ export async function bulkCreateAnimals(
 		created_by: options.createdBy,
 	}));
 
-	const { data, error } = await supabase
-		.from("animals")
-		.insert(inserts)
-		.select("id");
+}
 
-	if (error) {
-		throw error;
-	}
-
-	const createdIds = (data || []).map((d) => d.id);
-	return {
-		createdIds,
-		failedCount: rows.length - createdIds.length,
-	};
+export async function bulkCreateAnimals(
+	rows: BulkAddAnimalRow[],
+	options: BulkCreateOptions,
+	signal?: AbortSignal
+) {
+	await saveIntake(bulkInserts(rows, options), signal);
+	return rows.map(row => row.id);
 }

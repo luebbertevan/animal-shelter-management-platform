@@ -1,3 +1,4 @@
+import { matchesContact } from "../../lib/fosterPhone";
 import { useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -76,15 +77,21 @@ export default function FosterDetail() {
 		data: foster,
 		isLoading: isLoadingFoster,
 		isError: isErrorFoster,
-		error: fosterError,
+		isPaused: contactPaused,
+		refetch: reloadContact,
 	} = useQuery({
 		queryKey: ["fosters", user.id, profile.organization_id, id],
 		queryFn: async () => {
 			if (!id) {
 				throw new Error("Foster ID is required");
 			}
-			return fetchFosterById(id, profile.organization_id);
+			const row = await fetchFosterById(id, profile.organization_id);
+			if (!matchesContact(row, profile.organization_id, id)) throw new Error("Contact unavailable.");
+			return row;
 		},
+		refetchInterval: 30_000,
+		gcTime: 0,
+		retry: false,
 		enabled: !!id && isCoordinator,
 	});
 
@@ -228,8 +235,7 @@ export default function FosterDetail() {
 	}, [allAnimalsData]);
 
 	const isLoading = isLoadingFoster || isLoadingAnimals || isLoadingGroups;
-	const isError = isErrorFoster;
-	const error = fosterError;
+	const isError = isErrorFoster || contactPaused;
 
 	// Group prioritization logic: Create a Set of assigned group IDs for quick lookup
 	const assignedGroupIds = useMemo(() => {
@@ -388,11 +394,12 @@ export default function FosterDetail() {
 				<div className="max-w-4xl mx-auto">
 					<div className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
 						<div className="text-red-700">
-							<p className="font-medium mb-4">
-								{error instanceof Error
-									? error.message
-									: "Unable to load foster details. Please try again."}
+							<p role="alert" className="font-medium mb-2">
+								{contactPaused ? "Reconnect to refresh this contact." : "Could not verify this contact."}
 							</p>
+							<button type="button" onClick={() => void reloadContact()} className="min-h-11 underline">
+								Retry contact
+							</button>
 						</div>
 					</div>
 				</div>
@@ -435,7 +442,7 @@ export default function FosterDetail() {
 				<div className="bg-white rounded-lg shadow-sm p-6 mb-6">
 					<div className={DETAIL_HEADER_BOTTOM}>
 						<div className="flex flex-wrap items-center gap-3 mb-2">
-							<h1 className="text-2xl font-bold text-gray-900">
+							<h1 className="min-w-0 break-words text-2xl font-bold text-gray-900">
 								{foster.full_name?.trim() ||
 									foster.email ||
 									"Unnamed Foster"}
@@ -463,7 +470,7 @@ export default function FosterDetail() {
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Email
 								</label>
-								<p className="text-lg font-medium">
+								<p className="text-lg font-medium break-words">
 									{foster.email}
 								</p>
 							</div>
@@ -474,7 +481,7 @@ export default function FosterDetail() {
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Phone Number
 								</label>
-								<p className="text-lg font-medium">
+								<p className="text-lg font-medium break-words">
 									{foster.phone_number}
 								</p>
 							</div>
@@ -485,7 +492,7 @@ export default function FosterDetail() {
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Address
 								</label>
-								<p className="text-lg font-medium">
+								<p className="text-lg font-medium break-words">
 									{foster.full_address}
 								</p>
 							</div>

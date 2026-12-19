@@ -1,550 +1,101 @@
 import { supabase } from "./supabase";
-import { getErrorMessage } from "./errorUtils";
-import { transformTagsToLinks } from "./messageLinkUtils";
-import type { MessageTag, FosterRequest } from "../types";
-import { TAG_TYPES } from "../types";
-import {
-	fetchPendingRequestForAnimal,
-	fetchPendingRequestForGroup,
-} from "./fosterRequestQueries";
+import { placementError } from "./placementError";
+import type { Animal, AnimalGroup, FosterRequest } from "../types";
 
-/**
- * Gets the foster's conversation ID for sending messages
- * Reused from assignmentUtils pattern
- */
-async function getFosterConversationId(
-	fosterId: string,
-	organizationId: string
-): Promise<string | null> {
-	const { data, error } = await supabase
-		.from("conversations")
-		.select("id")
-		.eq("type", "foster_chat")
-		.eq("foster_profile_id", fosterId)
-		.eq("organization_id", organizationId)
-		.maybeSingle();
-
-	if (error) {
-		console.error("Error fetching foster conversation:", error);
-		return null;
-	}
-
-	return data?.id || null;
-}
-
-/**
- * Sends a message to a foster's conversation with optional animal/group tag
- */
-async function sendRequestMessage(
-	fosterId: string,
-	organizationId: string,
-	message: string,
-	tag?: MessageTag
-): Promise<void> {
-	const conversationId = await getFosterConversationId(
-		fosterId,
-		organizationId
-	);
-
-	if (!conversationId) {
-		console.warn(
-			`No conversation found for foster ${fosterId}, skipping message`
-		);
-		return;
-	}
-
-	// Get current user ID for sender
-	const {
-		data: { user },
-	} = await supabase.auth.getUser();
-
-	if (!user) {
-		throw new Error("User not authenticated");
-	}
-
-	// Insert message
-	const { data: messageData, error: messageError } = await supabase
-		.from("messages")
-		.insert({
-			conversation_id: conversationId,
-			sender_id: user.id,
-			content: message.trim() || "",
-		})
-		.select("id")
-		.single();
-
-	if (messageError) {
-		console.error("Error sending request message:", messageError);
-		return;
-	}
-
-	// Insert message link (tag) if provided
-	if (messageData?.id && tag) {
-		const links = transformTagsToLinks(messageData.id, [tag]);
-		const { error: linkError } = await supabase
-			.from("message_links")
-			.insert(links);
-
-		if (linkError) {
-			console.error("Error adding message tag:", linkError);
-		}
-	}
-}
-
-/**
- * Creates a foster request for an animal
- */
-export async function createAnimalFosterRequest(
-	animalId: string,
-	fosterId: string,
-	organizationId: string,
-	customMessage?: string
-): Promise<FosterRequest> {
-	// Check for existing pending request
-	const existingRequest = await fetchPendingRequestForAnimal(
-		animalId,
-		fosterId,
-		organizationId
-	);
-
-	if (existingRequest) {
-		throw new Error("You already have a pending request for this animal.");
-	}
-
-	// Fetch animal for message/tag (RPC will handle visibility update under RLS)
-	const { data: animal, error: animalError } = await supabase
-		.from("animals")
-		.select("id, name, group_id")
-		.eq("id", animalId)
-		.eq("organization_id", organizationId)
-		.single();
-
-	if (animalError || !animal) {
-		throw new Error(
-			getErrorMessage(
-				animalError,
-				"Failed to fetch animal. Please try again."
-			)
-		);
-	}
-
-	// Create request via RPC (handles animal-in-group by upgrading to group request)
-	const { data: request, error: requestError } = await supabase.rpc(
-		"create_foster_request",
-		{
-			p_organization_id: organizationId,
-			p_animal_id: animalId,
-			p_group_id: null,
-			p_message: customMessage || null,
-		}
-	);
-
-	if (requestError || !request) {
-		throw new Error(
-			getErrorMessage(
-				requestError,
-				"Failed to create request. Please try again."
-			)
-		);
-	}
-
-	// Send message to foster's conversation
-	// If the request was upgraded to a group request, tag/message should reference the group.
-	let animalOrGroupName = animal.name || "Unnamed Animal";
-	let tag: MessageTag = {
-		type: TAG_TYPES.ANIMAL,
-		id: animalId,
-		name: animalOrGroupName,
+export function reviewRequestTarget(target: Animal | AnimalGroup, origin: string) {
+	const group = "animal_ids" in target;
+	return {
+		origin,
+		attempt: crypto.randomUUID(),
+		name: target.name?.trim() || (group ? "Unnamed Group" : "Unnamed Animal"),
+		groupId: group ? target.id : null,
+		animalId: group ? null : target.id,
+		version: target.updated_at,
+		members: group ? [...target.animal_ids] : [target.id],
 	};
-
-	if ((request as FosterRequest).group_id) {
-		const groupId = (request as FosterRequest).group_id!;
-		const { data: groupData } = await supabase
-			.from("animal_groups")
-			.select("id, name")
-			.eq("id", groupId)
-			.eq("organization_id", organizationId)
-			.single();
-
-		animalOrGroupName = groupData?.name || "Unnamed Group";
-		tag = {
-			type: TAG_TYPES.GROUP,
-			id: groupId,
-			name: animalOrGroupName,
-		};
-	}
-
-	const defaultMessage = `Hi, I'm interested in fostering ${animalOrGroupName}.`;
-	const finalMessage = customMessage?.trim() || defaultMessage;
-
-	await sendRequestMessage(fosterId, organizationId, finalMessage, tag);
-
-	return request as FosterRequest;
 }
 
-/**
- * Creates a foster request for a group
- */
-export async function createGroupFosterRequest(
-	groupId: string,
-	fosterId: string,
-	organizationId: string,
-	customMessage?: string
-): Promise<FosterRequest> {
-	// Check for existing pending request
-	const existingRequest = await fetchPendingRequestForGroup(
-		groupId,
-		fosterId,
-		organizationId
-	);
+export type RequestReview = ReturnType<typeof reviewRequestTarget>;
 
-	if (existingRequest) {
-		throw new Error("You already have a pending request for this group.");
+// Retry with the original submission ID and snapshot. The RPC either commits
+// the request with its linked chat message or leaves both untouched.
+export async function submitReviewedRequest(
+	review: RequestReview, fosterId: string, organizationId: string, message: string
+) {
+	if (!review.version || !review.members.length) {
+		throw new Error("Refresh and review the current placement before submitting.");
 	}
-
-	// Fetch group to get name for message/tag
-	const { data: group, error: groupError } = await supabase
-		.from("animal_groups")
-		.select("id, name, animal_ids")
-		.eq("id", groupId)
-		.eq("organization_id", organizationId)
-		.single();
-
-	if (groupError || !group) {
-		throw new Error(
-			getErrorMessage(
-				groupError,
-				"Failed to fetch group. Please try again."
-			)
-		);
+	const { data, error } = await supabase.rpc("submit_reviewed_request", {
+		p_organization_id: organizationId,
+		p_foster_id: fosterId,
+		p_animal_id: review.animalId,
+		p_group_id: review.groupId,
+		p_version: review.version,
+		p_members: review.members,
+		p_attempt: review.attempt,
+		p_message: message.trim() || null,
+	});
+	if (error?.code === "PGRST202") throw new Error("This database needs the reviewed request update.");
+	if (error?.code === "P0001") throw placementError(error);
+	if (error || data !== review.attempt) {
+		throw new Error("Could not confirm the request. Retry this draft unchanged or check your requests and chat.");
 	}
-
-	const groupName = group.name || "Unnamed Group";
-
-	// Create request via RPC (handles visibility update under RLS)
-	const { data: request, error: requestError } = await supabase.rpc(
-		"create_foster_request",
-		{
-			p_organization_id: organizationId,
-			p_animal_id: null,
-			p_group_id: groupId,
-			p_message: customMessage || null,
-		}
-	);
-
-	if (requestError || !request) {
-		throw new Error(
-			getErrorMessage(
-				requestError,
-				"Failed to create request. Please try again."
-			)
-		);
-	}
-
-	// Send message to foster's conversation
-	const defaultMessage = `Hi, I'm interested in fostering ${groupName}.`;
-	const finalMessage = customMessage?.trim() || defaultMessage;
-
-	const groupTag: MessageTag = {
-		type: TAG_TYPES.GROUP,
-		id: groupId,
-		name: groupName,
-	};
-
-	await sendRequestMessage(fosterId, organizationId, finalMessage, groupTag);
-
-	return request as FosterRequest;
 }
 
-/**
- * Cancels a foster request
- */
 export async function cancelFosterRequest(
-	requestId: string,
-	organizationId: string,
-	customCancelMessage?: string
-): Promise<void> {
-	// Fetch request first so we can message/tag after cancellation
-	const { data: request, error: fetchError } = await supabase
-		.from("foster_requests")
-		.select("id, animal_id, group_id, foster_profile_id, status")
-		.eq("id", requestId)
-		.eq("organization_id", organizationId)
-		.single();
-
-	if (fetchError || !request) {
-		throw new Error(
-			getErrorMessage(
-				fetchError,
-				"Failed to fetch request. Please try again."
-			)
-		);
-	}
-
-	// Cancel via RPC (handles reverting foster_visibility under RLS)
+	requestId: string, fosterId: string, organizationId: string, message?: string
+) {
 	const { error } = await supabase.rpc("cancel_foster_request", {
 		p_organization_id: organizationId,
 		p_request_id: requestId,
+		p_message: message?.trim() || null,
 	});
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(error, "Failed to cancel request. Please try again.")
-		);
-	}
-
-	// Auto-message: notify coordinators in the foster chat that the request was cancelled
-	// (message is authored by the foster, visible to coordinators)
-	const {
-		data: { user },
-	} = await supabase.auth.getUser();
-
-	// If we can't identify the current user, skip messaging gracefully
-	if (!user) return;
-
-	let name = "this animal";
-	let tag: MessageTag | undefined;
-
-	if (request.group_id) {
-		const { data: group } = await supabase
-			.from("animal_groups")
-			.select("id, name")
-			.eq("id", request.group_id)
-			.eq("organization_id", organizationId)
-			.single();
-
-		name = group?.name || "Unnamed Group";
-		tag = {
-			type: TAG_TYPES.GROUP,
-			id: request.group_id,
-			name,
-		};
-	} else if (request.animal_id) {
-		const { data: animal } = await supabase
-			.from("animals")
-			.select("id, name")
-			.eq("id", request.animal_id)
-			.eq("organization_id", organizationId)
-			.single();
-
-		name = animal?.name || "Unnamed Animal";
-		tag = {
-			type: TAG_TYPES.ANIMAL,
-			id: request.animal_id,
-			name,
-		};
-	}
-
-	const defaultCancelMessage = `I have cancelled my request to foster ${name}.`;
-	const finalCancelMessage = customCancelMessage?.trim() || defaultCancelMessage;
-	await sendRequestMessage(user.id, organizationId, finalCancelMessage, tag);
+	if (!error) return;
+	// A lost response can follow a committed cancellation. Never replay the
+	// notice or infer success from a missing row (approval also removes it).
+	const { data, error: readError } = await supabase.from("foster_requests")
+		.select("id, status").eq("id", requestId).eq("organization_id", organizationId)
+		.eq("foster_profile_id", fosterId).maybeSingle();
+	if (!readError && data?.id === requestId && data.status === "cancelled") return;
+	throw placementError(error);
 }
 
-/**
- * Check if an animal is in a group
- */
-export async function checkAnimalInGroup(
-	animalId: string,
-	organizationId: string
-): Promise<{ inGroup: boolean; groupId?: string; groupName?: string }> {
-	const { data: animal, error } = await supabase
-		.from("animals")
-		.select("group_id")
-		.eq("id", animalId)
-		.eq("organization_id", organizationId)
-		.single();
-
-	if (error || !animal || !animal.group_id) {
-		return { inGroup: false };
-	}
-
-	// Fetch group name
-	const { data: group } = await supabase
-		.from("animal_groups")
-		.select("name")
-		.eq("id", animal.group_id)
-		.single();
-
-	return {
-		inGroup: true,
-		groupId: animal.group_id,
-		groupName: group?.name || "Unnamed Group",
-	};
-}
-
-// Types for RPC responses
-interface ApproveRequestResult {
-	request: FosterRequest;
-	foster: { id: string; name: string };
-	animal: { id: string; name: string } | null;
-	group: { id: string; name: string; animal_count: number } | null;
-	auto_denied_request_ids: string[];
-}
-
-interface DenyRequestResult {
-	request: FosterRequest;
-	foster: { id: string; name: string };
-	animal: { id: string; name: string } | null;
-	group: { id: string; name: string } | null;
-}
-
-/**
- * Approves a foster request (coordinator only)
- * Assigns the animal/group to the foster and auto-denies other pending requests
- */
-export async function approveFosterRequest(
-	requestId: string,
-	organizationId: string,
-	coordinatorId: string,
-	customMessage?: string
-): Promise<ApproveRequestResult> {
-	// Call RPC to approve request
-	const { data, error } = await supabase.rpc("approve_foster_request", {
+// Only the exact decision can confirm a lost response. A missing pending
+// row could also mean cancellation or a competing coordinator's decision.
+export async function reviewRequest(
+	approve: boolean, request: FosterRequest, organizationId: string,
+	coordinatorId: string, message: string
+) {
+	const note = message.trim() || null;
+	const { data, error } = await supabase.rpc("review_placement_request", {
 		p_organization_id: organizationId,
-		p_request_id: requestId,
+		p_request_id: request.id,
 		p_coordinator_id: coordinatorId,
-		p_message: customMessage || null,
+		p_approve: approve,
+		p_message: note,
 	});
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(error, "Failed to approve request. Please try again.")
-		);
+	type Receipt = Pick<FosterRequest, "id" | "organization_id" | "foster_profile_id" | "animal_id" |
+		"group_id" | "status" | "resolved_by" | "coordinator_message">;
+	const matches = (row?: Receipt | null) =>
+		row?.id === request.id && row.organization_id === organizationId &&
+		row.foster_profile_id === request.foster_profile_id &&
+		(row.animal_id ?? null) === (request.animal_id ?? null) &&
+		(row.group_id ?? null) === (request.group_id ?? null) &&
+		row.resolved_by === coordinatorId && row.status === (approve ? "approved" : "denied") &&
+		row.coordinator_message === note;
+	if (!error && matches(data?.request)) return;
+	if (error?.code === "PGRST202") throw placementError(error);
+	const { data: saved, error: readError } = await supabase.from("foster_requests")
+		.select("id, organization_id, animal_id, group_id, foster_profile_id, status, resolved_by, coordinator_message")
+		.eq("id", request.id).eq("organization_id", organizationId)
+		.eq("foster_profile_id", request.foster_profile_id).maybeSingle();
+	if (!readError && matches(saved)) return;
+	if (!readError && saved?.status === "cancelled") {
+		throw new Error("The foster cancelled this request. No decision was sent.");
 	}
-
-	const result = data as ApproveRequestResult;
-
-	// Send assignment message to foster
-	const entityName = result.animal?.name || result.group?.name || "animal";
-	const defaultMessage = `Hi ${result.foster.name}, ${entityName} has been assigned to you.`;
-	const finalMessage = customMessage?.trim() || defaultMessage;
-
-	let tag: MessageTag;
-	if (result.animal) {
-		tag = {
-			type: TAG_TYPES.ANIMAL,
-			id: result.animal.id,
-			name: result.animal.name,
-		};
-	} else if (result.group) {
-		tag = {
-			type: TAG_TYPES.GROUP,
-			id: result.group.id,
-			name: result.group.name,
-		};
-	} else {
-		throw new Error("Invalid request: no animal or group");
+	if (!readError && saved && saved.status !== "pending") {
+		throw new Error("A different decision was saved. Check the placement and chat.");
 	}
-
-	await sendRequestMessage(result.foster.id, organizationId, finalMessage, tag);
-
-	// Send auto-denial messages to other fosters who had pending requests
-	if (result.auto_denied_request_ids && result.auto_denied_request_ids.length > 0) {
-		await sendAutoDenialMessages(
-			result.auto_denied_request_ids,
-			organizationId,
-			entityName,
-			tag
-		);
-	}
-
-	return result;
+	if (error) throw placementError(error);
+	throw new Error("Could not verify this decision. Check the placement and chat.");
 }
-
-/**
- * Denies a foster request (coordinator only)
- * Reverts visibility and sends denial message
- */
-export async function denyFosterRequest(
-	requestId: string,
-	organizationId: string,
-	coordinatorId: string,
-	customMessage?: string
-): Promise<DenyRequestResult> {
-	// Call RPC to deny request
-	const { data, error } = await supabase.rpc("deny_foster_request", {
-		p_organization_id: organizationId,
-		p_request_id: requestId,
-		p_coordinator_id: coordinatorId,
-		p_message: customMessage || null,
-	});
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(error, "Failed to deny request. Please try again.")
-		);
-	}
-
-	const result = data as DenyRequestResult;
-
-	// Send denial message to foster
-	const entityName = result.animal?.name || result.group?.name || "animal";
-	const defaultMessage = `Thank you for your interest in fostering ${entityName}. Unfortunately, we're unable to assign them to you at this time.`;
-	const finalMessage = customMessage?.trim()
-		? `${defaultMessage} ${customMessage.trim()}`
-		: defaultMessage;
-
-	let tag: MessageTag;
-	if (result.animal) {
-		tag = {
-			type: TAG_TYPES.ANIMAL,
-			id: result.animal.id,
-			name: result.animal.name,
-		};
-	} else if (result.group) {
-		tag = {
-			type: TAG_TYPES.GROUP,
-			id: result.group.id,
-			name: result.group.name,
-		};
-	} else {
-		throw new Error("Invalid request: no animal or group");
-	}
-
-	await sendRequestMessage(result.foster.id, organizationId, finalMessage, tag);
-
-	return result;
-}
-
-/**
- * Sends auto-denial messages to fosters whose requests were auto-denied
- */
-async function sendAutoDenialMessages(
-	requestIds: string[],
-	organizationId: string,
-	entityName: string,
-	tag: MessageTag
-): Promise<void> {
-	// Fetch the denied requests to get foster IDs
-	const { data: requests, error } = await supabase
-		.from("foster_requests")
-		.select("id, foster_profile_id")
-		.in("id", requestIds)
-		.eq("organization_id", organizationId);
-
-	if (error || !requests) {
-		console.error("Error fetching auto-denied requests:", error);
-		return;
-	}
-
-	const autoDenialMessage = `Your request for ${entityName} has not been approved.`;
-
-	// Send message to each affected foster
-	for (const request of requests) {
-		try {
-			await sendRequestMessage(
-				request.foster_profile_id,
-				organizationId,
-				autoDenialMessage,
-				tag
-			);
-		} catch (err) {
-			// Log but don't fail the entire operation
-			console.error(
-				`Error sending auto-denial message to foster ${request.foster_profile_id}:`,
-				err
-			);
-		}
-	}
-}
-

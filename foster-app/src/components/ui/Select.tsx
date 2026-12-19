@@ -1,4 +1,4 @@
-import type { SelectHTMLAttributes } from "react";
+import { useId, type SelectHTMLAttributes } from "react";
 import { ChevronDownIcon } from "@heroicons/react/24/outline";
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
@@ -17,7 +17,8 @@ export default function Select({
 	compact = false,
 	...props
 }: SelectProps) {
-	const selectId = id || `select-${(label || "filter").toLowerCase().replace(/\s+/g, "-")}`;
+	const generatedId = useId();
+	const selectId = id || (label ? `select-${label.toLowerCase().replace(/\s+/g, "-")}` : generatedId);
 
 	if (compact) {
 		return (

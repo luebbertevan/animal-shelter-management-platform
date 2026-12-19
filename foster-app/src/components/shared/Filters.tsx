@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useId, useState, useEffect, useRef } from "react";
 import {
 	ChevronDownIcon,
 	ChevronUpIcon,
@@ -22,24 +22,9 @@ export function PriorityFilter({
 	disabled = false,
 	compact = false,
 }: PriorityFilterProps) {
-	if (compact) {
-		return (
-			<div className="flex items-center justify-between gap-4 w-full">
-				<label className="text-sm font-medium text-gray-700 whitespace-nowrap">
-					High Priority:
-				</label>
-				<Toggle
-					label=""
-					checked={value}
-					onChange={onChange}
-					disabled={disabled}
-				/>
-			</div>
-		);
-	}
 	return (
 		<Toggle
-			label="High Priority"
+			label={compact ? "High Priority:" : "High Priority"}
 			checked={value}
 			onChange={onChange}
 			disabled={disabled}
@@ -73,6 +58,7 @@ export function SelectFilter({
 	return (
 		<Select
 			label={label}
+			aria-label={label || placeholder}
 			value={value}
 			onChange={(e) => onChange(e.target.value)}
 			options={allOptions}
@@ -98,24 +84,9 @@ export function ToggleFilter({
 	disabled = false,
 	compact = false,
 }: ToggleFilterProps) {
-	if (compact) {
-		return (
-			<div className="flex items-center justify-between gap-4 w-full">
-				<label className="text-sm font-medium text-gray-700 whitespace-nowrap">
-					{label}:
-				</label>
-				<Toggle
-					label=""
-					checked={value}
-					onChange={onChange}
-					disabled={disabled}
-				/>
-			</div>
-		);
-	}
 	return (
 		<Toggle
-			label={label}
+			label={compact ? label + ":" : label}
 			checked={value}
 			onChange={onChange}
 			disabled={disabled}
@@ -144,6 +115,7 @@ export function SortFilter({
 	return (
 		<Select
 			label={label}
+			aria-label={label || "Sort order"}
 			value={value}
 			onChange={(e) => onChange(e.target.value)}
 			options={options}
@@ -166,7 +138,7 @@ export function FilterChip({ label, onRemove }: FilterChipProps) {
 			<button
 				type="button"
 				onClick={onRemove}
-				className="ml-0.5 inline-flex items-center justify-center w-4 h-4 rounded-full hover:bg-pink-200 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 transition-colors"
+				className="ml-0.5 inline-flex items-center justify-center w-7 h-7 rounded-full hover:bg-pink-200 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 transition-colors"
 				aria-label={`Remove ${label} filter`}
 			>
 				<XMarkIcon className="h-3 w-3" />
@@ -204,6 +176,8 @@ export function FilterButton({
 	};
 
 	const [isOpen, setIsOpen] = useState(getInitialState);
+	const panelId = useId();
+	const trigger = useRef<HTMLButtonElement>(null);
 	const dropdownRef = useRef<HTMLDivElement>(null);
 
 	// Save state to localStorage when it changes
@@ -238,12 +212,22 @@ export function FilterButton({
 	};
 
 	return (
-		<div className={`relative ${className}`} ref={dropdownRef}>
+		<div className={`relative ${className}`} ref={dropdownRef}
+			onKeyDown={event => {
+				if (event.key === "Escape" && isOpen) {
+					event.preventDefault();
+					event.stopPropagation();
+					setIsOpen(false);
+					trigger.current?.focus();
+				}
+			}}>
 			{/* Small button */}
 			<button
 				type="button"
+				ref={trigger}
+				aria-controls={isOpen ? panelId : undefined}
 				onClick={toggleOpen}
-				className={`flex items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base font-medium border border-pink-300 rounded-[36px] bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 transition-colors ${
+				className={`flex min-h-11 items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base font-medium border border-pink-300 rounded-[36px] bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 transition-colors ${
 					activeCount > 0
 						? "text-pink-700 bg-pink-50"
 						: "text-gray-700"
@@ -266,7 +250,7 @@ export function FilterButton({
 
 			{/* Dropdown content */}
 			{isOpen && (
-				<div className="absolute top-full right-0 mt-3 w-fit max-w-[90vw] border border-pink-300 rounded-[36px] bg-white shadow-lg z-50">
+				<div id={panelId} className="absolute top-full right-0 mt-2 w-fit max-w-[calc(100vw-2rem)] max-h-[60dvh] overflow-y-auto border border-pink-300 rounded-[36px] bg-white shadow-lg z-50">
 					<div className="px-5 py-4 sm:px-6 sm:py-5">{children}</div>
 				</div>
 			)}

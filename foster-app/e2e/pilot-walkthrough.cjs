@@ -1,0 +1,692 @@
+// Production browser bundle, simulated Auth/REST transport, real disposable
+// database. No project URL or service key. Realtime is deliberately absent.
+const { chromium } = require("playwright");
+const { Client } = require("pg");
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { fixture, withCluster } = require("../../supabase/tests/local-cluster.cjs");
+
+const origin = "https://app.invalid";
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const setup = fixture(path.join(__dirname, "../../supabase/tests/pilot_fixture.sql")) + `
+	alter table messages add column created_at timestamptz default clock_timestamp(), add column photo_urls text[];
+	alter table message_links add column id uuid primary key default gen_random_uuid(),
+		add column foster_profile_id uuid, add check (num_nonnulls(group_id,animal_id,foster_profile_id)=1);
+	-- Stand-ins for the legacy chat policies omitted from the minimal fixture.
+	alter table conversations enable row level security;
+	create policy test_threads on conversations for select using (
+		foster_profile_id = auth.uid() or exists (select from profiles p where p.id=auth.uid()
+			and p.role='coordinator' and p.organization_id=conversations.organization_id));
+	alter table messages enable row level security;
+	alter table message_links enable row level security;
+	create policy test_link_read on message_links for select using (
+		exists (select from messages m where m.id=message_id));
+	create policy test_link_post on message_links for insert with check (
+		exists (select from messages m where m.id=message_id and m.sender_id=auth.uid()));
+	create policy test_post on messages for insert with check (sender_id=auth.uid()
+		and exists (select from conversations c where c.id=conversation_id));
+	create policy test_history on messages for select using (
+		exists (select from conversations c where c.id=conversation_id));
+`;
+
+// Only fixed statements reach PostgreSQL. Preserve microsecond versions
+// via JSON so changes to the reviewed membership cannot be rounded away.
+const reads = {
+	profiles: "select to_jsonb(p) as item from profiles p",
+	animals: "select to_jsonb(a) as item from animals a where created_by=md5('lead')::uuid",
+	animal_groups: "select to_jsonb(g) as item from animal_groups g where created_by=md5('lead')::uuid",
+	appointments: "select to_jsonb(a) as item from appointments a order by starts_at,id",
+	foster_requests: `select to_jsonb(r) || jsonb_build_object('profiles',p,'animal_groups',g) as item
+		from foster_requests r join profiles p on p.id=r.foster_profile_id
+		join animal_groups g on g.id=r.group_id`,
+	conversations: `select to_jsonb(c) || jsonb_build_object('messages',array(
+		select jsonb_build_object('id',m.id) from messages m where m.conversation_id=c.id
+		and sender_id<>auth.uid() order by created_at desc,id desc limit 1)) as item from conversations c`,
+	message_links: "select to_jsonb(l) as item from message_links l",
+	messages: `select to_jsonb(m) || jsonb_build_object('profiles',p,'message_links',array(
+		select to_jsonb(l) || jsonb_build_object('animal_groups',g,'animals',a)
+		from message_links l left join animal_groups g on g.id=l.group_id
+		left join animals a on a.id=l.animal_id where l.message_id=m.id))
+		as item from messages m join profiles p on p.id=m.sender_id order by created_at desc`,
+};
+const calls = {
+	save_foster_phone: ["id","org","previous","phone"],
+	save_group_membership: ["organization_id","group_id","save_id","draft"],
+	archive_animal_group: ["org","id","version","versions","return"],
+	restore_archived_record: ["org","kind","id","archived_at"],
+	list_record_archive: ["org","kind"],
+	schedule_appointment: ["foster_id","kind","starts_at","location","animal_id","id","revision"],
+	save_foster_materials: ["id","org","version","bio","remove","add"],
+	change_group_placement: ["organization_id","group_id","expected_foster","group_version",
+		"member_versions","foster_id","status","visibility","notify","message","include_tag"],
+	submit_reviewed_request: ["organization_id","foster_id","animal_id","group_id","version","members","attempt","message"],
+	review_placement_request: ["organization_id","request_id","coordinator_id","approve","message"],
+	book_appointment: ["id","organization_id","coordinator_id","foster_id","kind","starts_at","location","animal_id"],
+	respond_to_appointment: ["id","revision","status"],
+};
+
+async function serve(route, sessions, admin) {
+	const req = route.request();
+	const url = new URL(req.url());
+	if (url.origin === origin) {
+		const file = req.isNavigationRequest() ? "index.html" : url.pathname.slice(1);
+		return route.fulfill({ path: path.join(__dirname, "../dist", file) }).catch(() => route.abort());
+	}
+	if (url.origin !== "https://pilot.invalid") return route.abort();
+	const reply = (json, status = 200) => route.fulfill({ json, status });
+	if (url.pathname === "/auth/v1/signup") {
+		const { email, data } = req.postDataJSON();
+		assert.equal(email, "pilot@example.invalid");
+		await admin.query("insert into auth.users(id,email,raw_user_meta_data) values ($1,$2,$3)",
+			[sessions.pilot.id, email, data]);
+		return reply({ id: sessions.pilot.id, email, identities: [{}] });
+	}
+	if (url.pathname === "/auth/v1/token") {
+		const { email } = req.postDataJSON();
+		const who = email.split("@")[0];
+		return reply({ access_token: "fixture-" + who, token_type: "bearer", refresh_token: "fixture",
+			expires_in: 3600, user: { id: sessions[who].id, email } });
+	}
+	const publicPhoto = "/storage/v1/object/public/photos/";
+	if (url.pathname.startsWith(publicPhoto)) {
+		const body = sessions.pilot.objects.get(url.pathname.slice(publicPhoto.length));
+		return body ? route.fulfill({ body, contentType: "image/png" }) : route.fulfill({ status: 404 });
+	}
+	const session = sessions[req.headers().authorization.replace(/^Bearer fixture-/, "")];
+	if (session.offline) return route.abort("internetdisconnected");
+	// Concurrent browser reads share one authenticated connection per actor.
+	const query = (...args) => {
+		const result = session.ready.then(() => session.db.query(...args));
+		session.ready = result.catch(() => {});
+		return result;
+	};
+	const bucket = "/storage/v1/object/photos/";
+	if (url.pathname.startsWith(bucket)) {
+		assert.equal(req.method(), "POST");
+		assert.equal(session, sessions.pilot);
+		const name = url.pathname.slice(bucket.length);
+		session.uploads.push(name);
+		if (session.uploads.length === 2) return reply({ message: "Interrupted" }, 400);
+		const form = await new Response(req.postDataBuffer(), { headers: req.headers() }).formData();
+		const file = [...form.values()].find(value => value instanceof File);
+		assert.ok(file);
+		assert.ok(!session.objects.has(name));
+		session.objects.set(name, Buffer.from(await file.arrayBuffer()));
+		await admin.query("insert into storage.objects values ('photos',$1,$2)", [name, session.id]);
+		return reply({ Key: "photos/" + name });
+	}
+	const target = url.pathname.split("/").pop();
+	if (req.method() === "POST") {
+		if (target === "messages") {
+			const row = req.postDataJSON();
+			session.posts.push(row);
+			try {
+				await query("insert into messages(id,conversation_id,sender_id,content,photo_urls) values($1,$2,$3,$4,$5)",
+					[row.id, row.conversation_id, row.sender_id, row.content, row.photo_urls]);
+			} catch (error) {
+				if (error.code === "23505") return reply({ code: error.code }, 409);
+				throw error;
+			}
+			if (session === sessions.pilot && session.posts.length === 1) return route.abort("failed");
+			return reply(null, 201);
+		}
+		if (target === "message_links") {
+			assert.equal(session, sessions.lead);
+			const links = req.postDataJSON();
+			session.links.push(links);
+			if (session.links.length === 1) return reply({ message: "Interrupted" }, 400);
+			await query("insert into message_links select * from jsonb_populate_recordset(null::message_links,$1)",
+				[JSON.stringify(links)]);
+			// The second attempt committed, but the sender has to verify by reading.
+			return route.abort("failed");
+		}
+		assert.ok(Object.hasOwn(calls, target));
+		const body = req.postDataJSON();
+		const keys = calls[target].map(k => "p_" + k);
+		assert.deepEqual(Object.keys(body).sort(), [...keys].sort());
+		const params = keys.map((k,i) => k + " => $" + (i+1)).join(",");
+		if (target === "list_record_archive") {
+			const result = await query("select to_jsonb(r) as item from list_record_archive($1,$2) r", [body.p_org, body.p_kind]);
+			return reply(result.rows.map(row => row.item));
+		}
+		if (target === "save_group_membership") session.groups.push(body);
+		if (target === "save_foster_phone") session.phoneWrites++;
+		const edit = target === "save_foster_materials";
+		if (edit) session.edits++;
+		try {
+			const result = await query(`select to_jsonb(${target}(${params})) as item`, keys.map(k => body[k]));
+			if (target === "save_group_membership" && session.groups.length === 1) return route.abort("failed");
+			if (target === "save_foster_phone" && session.phoneWrites === 1) return route.abort("failed");
+			if (edit && session.edits === 1) return route.abort("failed");
+			return reply(result.rows[0].item);
+		} catch (error) {
+			if (target === "respond_to_appointment" && error.code === "P0001" &&
+				error.message.startsWith("Response unavailable")) {
+				session.rejectedResponses++;
+				return reply({ code: error.code, message: error.message }, 400);
+			}
+			if (edit && error.code === "P0001" && error.message.startsWith("Animal or placement changed")) {
+				return reply({ code: error.code, message: error.message }, 400);
+			}
+			throw error;
+		}
+	}
+	if (!Object.hasOwn(reads, target)) return reply([]);
+	const q = url.searchParams;
+	let rows = (await query(reads[target])).rows.map(r => r.item);
+	for (const [key, value] of q) {
+		if (key === "or" && target === "appointments") {
+			assert.equal(value, "(status.eq.change_requested,placement_review.eq.true)");
+			rows = rows.filter(r => r.status === "change_requested" || r.placement_review);
+		}
+		if (key.includes(".")) continue;
+		if (value.startsWith("neq.")) rows = rows.filter(r => String(r[key]) !== value.slice(4));
+		if (value.startsWith("gt.") && key === "starts_at") rows = rows.filter(r => Date.parse(r.starts_at) > Date.parse(value.slice(3)));
+		if (value === "is.null") rows = rows.filter(r => r[key] === null);
+		if (value.startsWith("eq.")) rows = rows.filter(r => String(r[key]) === value.slice(3));
+		if (value.startsWith("in.(")) rows = rows.filter(r => value.slice(4,-1).split(",").includes(r[key]));
+	}
+	if (req.method() === "HEAD") return route.fulfill({ status: 200, headers: {
+		"access-control-expose-headers": "Content-Range", "content-range": "*/" + rows.length,
+	} });
+	if (req.headers().accept?.includes("vnd.pgrst.object")) {
+		return rows.length === 1 ? reply(rows[0]) : reply({ code: "PGRST116" }, 406);
+	}
+	return reply(rows);
+}
+
+async function login(page, actor) {
+	await page.goto(origin + "/login");
+	await page.getByLabel("Email").fill(actor + "@example.invalid");
+	await page.getByLabel("Password").fill("fixture-only");
+	await button(page, "Log in").click();
+	await page.waitForURL("**/dashboard");
+}
+
+async function contactWalkthrough(home, lead, other, sessions) {
+	const phone = "(303) 555-0100";
+	const toggle = button(home, "My phone number");
+	const field = home.getByLabel("Phone number (optional)");
+	await toggle.click();
+	await field.fill("555");
+	await field.press("Enter");
+	await home.getByText(/Use 7 to 15 digits/).waitFor();
+	assert.equal(sessions.pilot.phoneWrites, 0);
+	await field.fill(phone);
+	await field.press("Enter");
+	// The first reply was lost after commit. Verify by reading, never replay.
+	await home.getByText("Phone number saved.").waitFor();
+	assert.equal(sessions.pilot.phoneWrites, 1);
+
+	const detail = origin + "/fosters/" + sessions.pilot.id;
+	const directory = await lead.context().newPage();
+	await directory.clock.install();
+	await directory.goto(origin + "/fosters");
+	await lead.goto(detail);
+	for (const page of [directory, lead]) {
+		await page.getByText(phone, { exact: true }).waitFor();
+		assert.equal(await page.locator('input[type="tel"]').count(), 0);
+	}
+	// Check the profile policy without URL filters, then the deep link in
+	// a separate coordinator session from the other organization.
+	for (const actor of [sessions.other, sessions.neighbor]) {
+		const result = await actor.db.query("select phone_number from profiles where id=$1", [sessions.pilot.id]);
+		assert.equal(result.rowCount, 0);
+	}
+	await login(other, "other");
+	await other.goto(detail);
+	await other.getByText("Could not verify this contact.").waitFor();
+	assert.doesNotMatch(await other.locator("body").innerText(), /555-0100|Pilot Home|pilot@example/);
+	await other.context().close();
+
+	await toggle.click();
+	await field.waitFor();
+	assert.equal(await field.inputValue(), phone);
+	await field.fill("");
+	await field.press("Enter");
+	await home.getByText("Phone number removed.").waitFor();
+	assert.equal(sessions.pilot.phoneWrites, 2);
+	for (const page of [directory, lead]) {
+		await page.clock.fastForward(31_000);
+		await page.getByText(phone, { exact: true }).waitFor({ state: "detached" });
+		await page.getByText("Pilot Home", { exact: true }).first().waitFor();
+	}
+	await directory.close();
+}
+
+async function groupIntake(lead, sessions, admin) {
+	await lead.goto(origin + "/groups/new");
+	await lead.getByLabel("Group Name").fill("Bean and Pea");
+	const count = lead.getByLabel("Number of animals");
+	const create = button(lead, "Create Group");
+	await count.fill("2.5");
+	await create.click();
+	await lead.getByText(/Enter a whole number/).waitFor();
+	assert.equal(sessions.lead.groups.length, 0);
+	await count.fill("2");
+	await count.press("Enter");
+	const name = index => lead.getByRole("textbox", { name: "Name for animal " + index, exact: true });
+	await name(1).fill("Bean");
+	await name(2).fill("Pea");
+	await count.fill("1");
+	await count.press("Enter");
+	await lead.getByText(/would discard animal details/).waitFor();
+	await button(lead, "Keep current count (2)").click();
+	assert.equal(await name(2).inputValue(), "Pea");
+	await create.click();
+	await lead.getByText(/Could not confirm the group save/).waitFor();
+	await create.click();
+	const pair = sessions.lead.groups[0].p_group_id;
+	await lead.waitForURL("**/groups/" + pair);
+	assert.equal(sessions.lead.groups.length, 2);
+	assert.deepEqual(sessions.lead.groups[0], sessions.lead.groups[1]);
+	const groups = await admin.query("select id,animal_ids from animal_groups where created_by=$1", [sessions.lead.id]);
+	const animals = await admin.query("select id,name,group_id,status,foster_visibility from animals where created_by=$1 order by name", [sessions.lead.id]);
+	assert.deepEqual(animals.rows.map(row => row.name), ["Bean", "Pea"]);
+	assert.ok(animals.rows.every(row => row.group_id === pair && row.status === "in_shelter" &&
+		row.foster_visibility === "available_now"));
+	const [bean, pea] = animals.rows.map(row => row.id);
+	assert.deepEqual(groups.rows, [{ id: pair, animal_ids: [bean, pea] }]);
+	return { pair, bean, pea };
+}
+
+const visit = (page, kind) => page.locator("main li").filter({ has: page.getByRole("heading", { name: kind }) });
+const badge = (page, name) => page.getByRole("link", { name, exact: true });
+
+async function chatWalkthrough(home, lead, sessions, admin, pair, bean) {
+	const thread = home.url();
+	const unread = "Chat, 1 unread conversation";
+	const compose = page => page.getByRole("textbox", { name: "Message" });
+	const question = "Can Bean and Pea share a carrier?";
+	const answer = "Please bring two carriers.";
+	const staff = await lead.context().newPage();
+	await staff.clock.install();
+	await staff.setViewportSize({ width: 320, height: 640 });
+	await staff.goto(thread);
+	await staff.getByText(/Available for both/).waitFor();
+	await button(staff, "Chat").waitFor();
+	await button(staff, "Home").click();
+	await staff.waitForURL("**/dashboard");
+	assert.equal(await button(home, "Tag animal or group").count(), 0);
+	await compose(home).fill(question);
+	await button(home, "Send").click();
+	await button(home, "Retry").click();
+	await home.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value === "");
+	await home.getByText(question, { exact: true }).waitFor();
+	assert.equal(sessions.pilot.posts.length, 2);
+	assert.deepEqual(sessions.pilot.posts[0], sessions.pilot.posts[1]);
+	await staff.clock.fastForward(31_000);
+	await button(staff, unread).waitFor();
+	await staff.goto(thread);
+	await staff.getByText(question, { exact: true }).waitFor();
+	await button(staff, "Chat").waitFor();
+	await button(home, "Home").click();
+	await home.waitForURL("**/dashboard");
+
+	await compose(staff).fill(answer);
+	const tag = button(staff, "Tag animal or group");
+	await tag.click();
+	const picker = staff.getByRole("dialog", { name: "Tag Animal or Group" });
+	await button(picker, "Tag animal Bean").press("Enter");
+	await tag.click();
+	await picker.getByRole("tab", { name: "Groups" }).click();
+	await button(picker, "Tag group Bean and Pea").click();
+	await button(staff, "Send").click();
+	const retry = button(staff, "Retry tags only");
+	await retry.waitFor();
+	assert.equal(await compose(staff).inputValue(), "");
+	await compose(staff).fill("Next draft");
+	assert.ok(await tag.isDisabled());
+	assert.ok(await staff.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+	// Read the message before tags recover. A late tag must not create an alert.
+	await home.clock.fastForward(31_000);
+	await button(home, unread).click();
+	await home.getByText(answer, { exact: true }).waitFor();
+	await button(home, "Chat").waitFor();
+	const animal = home.locator('a[href^="/animals/' + bean + '"]');
+	assert.equal(await animal.count(), 0);
+	await retry.press("Enter");
+	await staff.getByText("Tags confirmed.").waitFor();
+	assert.equal(await compose(staff).inputValue(), "Next draft");
+	assert.equal(sessions.lead.posts.length, 1);
+	assert.equal(sessions.lead.links.length, 2);
+	assert.deepEqual(sessions.lead.links[0], sessions.lead.links[1]);
+	await home.clock.fastForward(31_000);
+	await animal.waitFor();
+	await button(home, "Chat").waitFor();
+	const result = await admin.query("select id,content from messages where content=any($1) order by created_at", [[question,answer]]);
+	assert.deepEqual(result.rows, [{ id: sessions.pilot.posts[0].id, content: question },
+		{ id: sessions.lead.posts[0].id, content: answer }]);
+	const id = result.rows[1].id;
+	const links = await admin.query("select animal_id,group_id from message_links where message_id=$1 order by animal_id", [id]);
+	assert.deepEqual(links.rows, [{ animal_id: bean, group_id: null }, { animal_id: null, group_id: pair }]);
+	for (const actor of [sessions.other, sessions.neighbor]) {
+		assert.equal((await actor.db.query("select from messages where id=$1", [id])).rowCount, 0);
+		assert.equal((await actor.db.query("select from message_links where message_id=$1", [id])).rowCount, 0);
+	}
+	await staff.close();
+}
+
+async function bookPairVisits(lead, foster, bean) {
+	await lead.goto(origin + "/schedule");
+	await button(lead, "New appointment").click();
+	await lead.getByRole("combobox", { name: "Foster" }).selectOption(foster);
+	await lead.getByRole("combobox", { name: "Animal" }).selectOption(bean);
+	await lead.getByLabel("Date and time (Mountain)").fill("2099-01-20T08:30");
+	await lead.getByLabel("Location", { exact: true }).fill("Pilot Clinic");
+	await button(lead, "Save appointment").click();
+	await lead.getByText("Surgery · Bean").waitFor();
+
+	await button(lead, "New appointment").click();
+	await lead.getByLabel("Appointment type").selectOption("supply_pickup");
+	await lead.getByRole("combobox", { name: "Foster" }).selectOption(foster);
+	assert.equal(await lead.getByRole("combobox", { name: "Animal" }).count(), 0);
+	await lead.getByLabel("Date and time (Mountain)").fill("2099-01-19T10:00");
+	await lead.getByLabel("Location", { exact: true }).fill("East desk");
+	await button(lead, "Save appointment").click();
+	await visit(lead, "Supply pickup").getByText("East desk").waitFor();
+}
+
+async function reviewVisits(lead, schedule, admin, sessions) {
+	await schedule.clock.install();
+	await schedule.goto(origin + "/schedule");
+	const surgery = visit(schedule, /Surgery/);
+	const pickup = visit(schedule, "Supply pickup");
+	await surgery.getByText("Pilot Clinic").waitFor();
+	await button(surgery, "Confirm").click();
+	await surgery.getByText("Confirmed", { exact: true }).waitFor();
+	await badge(schedule, "Schedule, 1 awaiting confirmation").waitFor();
+	await button(schedule, "To confirm").click();
+	assert.equal(await surgery.count(), 0);
+	await button(pickup, "Request change").click();
+	await schedule.getByText("No appointments need confirmation.").waitFor();
+	await schedule.getByRole("status").filter({ hasText: "Change requested · Supply pickup" }).waitFor();
+	await button(schedule, "Upcoming").click();
+	await pickup.getByText("Change requested", { exact: true }).waitFor();
+	await lead.clock.fastForward(31_000);
+	await badge(lead, "Schedule, 1 appointment to review").waitFor();
+	await button(lead, "Needs review").click();
+	const coordinatorPickup = visit(lead, "Supply pickup");
+	await coordinatorPickup.getByText("Change requested", { exact: true }).waitFor();
+	assert.equal(await visit(lead, /Surgery/).count(), 0);
+	await button(coordinatorPickup, "Reschedule").click();
+	await lead.getByLabel("Date and time (Mountain)").fill("2099-01-21T11:00");
+	await lead.getByLabel("Location", { exact: true }).fill("West desk");
+	await button(lead, "Save appointment").click();
+	await coordinatorPickup.getByText("West desk").waitFor();
+	await badge(lead, "Schedule").waitFor();
+
+	// The original tab still shows revision 2. Its reply must fail even
+	// though it is the correct household and the new slot is unconfirmed.
+	await pickup.getByText("East desk").waitFor();
+	await button(pickup, "Confirm").click();
+	await pickup.getByRole("alert").filter({ hasText: /Review the latest schedule/ }).waitFor();
+	await pickup.getByText("West desk").waitFor();
+	assert.equal(sessions.pilot.rejectedResponses, 1);
+	assert.equal((await admin.query("select status from appointments where kind='supply_pickup'")).rows[0].status, "scheduled");
+	for (const row of [pickup, coordinatorPickup]) {
+		assert.equal(Date.parse(await row.locator("time").getAttribute("datetime")), Date.parse("2099-01-21T18:00:00Z"));
+		assert.match(await row.locator("time").innerText(), /11:00 AM MST/);
+	}
+	await button(pickup, "Confirm").click();
+	await pickup.getByText("Confirmed", { exact: true }).waitFor();
+	await button(surgery, "Request change").click();
+	await surgery.getByText("Change requested", { exact: true }).waitFor();
+	await lead.clock.fastForward(31_000);
+	await badge(lead, "Schedule, 1 appointment to review").waitFor();
+	await coordinatorPickup.getByText("Confirmed", { exact: true }).waitFor();
+	await visit(lead, /Surgery/).getByText("Change requested", { exact: true }).waitFor();
+}
+
+async function checkTransfer(lead, schedule, admin, foster) {
+	const rows = async () => (await admin.query(`select kind,status,revision,placement_review,foster_id
+		from appointments order by kind`)).rows;
+	const supply = { kind: "supply_pickup", status: "confirmed", revision: 4, placement_review: false, foster_id: foster };
+	const hold = { kind: "surgery", status: "change_requested", revision: 4, placement_review: true, foster_id: foster };
+	assert.deepEqual(await rows(), [supply, hold]);
+	await lead.goto(origin + "/schedule");
+	await schedule.clock.fastForward(31_000);
+	await visit(schedule, /Surgery/).getByText(/visit is on hold/).waitFor();
+	assert.doesNotMatch(await schedule.locator("main").innerText(), /Pilot Clinic|Bean|neighbor/i);
+	await visit(schedule, "Supply pickup").getByText("West desk").waitFor();
+	await badge(lead, "Schedule, 1 appointment to review").waitFor();
+	await button(lead, "Needs review").click();
+	await lead.getByText("1 surgery needs placement review").waitFor();
+	assert.equal(await visit(lead, "Supply pickup").count(), 0);
+	await button(lead, "Cancel appointment").click();
+	await button(lead, "Confirm cancellation").click();
+	await lead.getByText("No appointments need review.").waitFor();
+	await lead.getByRole("status").filter({ hasText: "Cancelled · Surgery" }).waitFor();
+	await badge(lead, "Schedule").waitFor();
+	await button(lead, "Upcoming").click();
+	await schedule.clock.fastForward(31_000);
+	for (const page of [lead, schedule]) {
+		await visit(page, /Surgery/).getByText("Cancelled", { exact: true }).waitFor();
+		await visit(page, "Supply pickup").getByText("Confirmed", { exact: true }).waitFor();
+	}
+	assert.deepEqual(await rows(), [supply, { ...hold, status: "cancelled", revision: 5 }]);
+}
+
+async function archiveAndRestore(lead, admin, pair, bean, pea, foster) {
+	const members = async () => (await admin.query(`select id,bio,photos,current_foster_id,status,foster_visibility
+		from animals where id in ($1,$2) order by id`, [bean, pea])).rows;
+	const notices = async () => (await admin.query("select id from messages order by id")).rows;
+	const before = await members();
+	assert.equal(before.length, 2);
+	assert.ok(before.every(row => row.current_foster_id === foster));
+	assert.equal(before.find(row => row.id === bean).photos.length, 2);
+	const sent = await notices();
+	await lead.goto(origin + "/groups/" + pair + "/edit");
+	await button(lead, "Archive Group").click();
+	assert.equal(await lead.getByRole("checkbox", { name: /Return all animals/ }).isChecked(), false);
+	await button(lead, "Archive Group").click();
+	await lead.waitForURL("**/groups");
+	await button(lead, "Archived groups").click();
+	await button(lead, "Restore").waitFor();
+	assert.deepEqual(await members(), before);
+	await button(lead, "Restore").click();
+	await lead.getByText("Restored to the active list.").waitFor();
+	await lead.getByText("No archived groups.").waitFor();
+	assert.deepEqual(await members(), before);
+	assert.deepEqual(await notices(), sent);
+	assert.equal((await admin.query("select from animals where group_id=$1", [pair])).rowCount, 0);
+	assert.equal((await admin.query(`select from animal_groups where id=$1 and archived_at is null
+		and cardinality(animal_ids)=0 and current_foster_id is null`, [pair])).rowCount, 1);
+}
+
+async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
+	const editor = await home.context().newPage();
+	await editor.setViewportSize({ width: 320, height: 568 });
+	const url = origin + "/animals/" + bean;
+	await editor.goto(url);
+	const open = button(editor, "Update Adoption Photos & Bio");
+	await open.click();
+	const modal = editor.getByRole("dialog", { name: "Adoption details" });
+	const bio = modal.getByRole("textbox", { name: "Adoption Bio" });
+	const story = "Bean loves chasing ribbons";
+	await bio.fill(story);
+	const png = await editor.evaluate(() => {
+		const canvas = document.createElement("canvas");
+		canvas.width = canvas.height = 12;
+		const context = canvas.getContext("2d");
+		return ["red", "blue"].map(color => {
+			context.fillStyle = color;
+			context.fillRect(0, 0, 12, 12);
+			return canvas.toDataURL().split(",")[1];
+		});
+	});
+	const files = png.map((data, i) => ({ name: "bean " + i + ".png",
+		mimeType: "image/png", buffer: Buffer.from(data, "base64") }));
+	await modal.locator('input[type="file"]').setInputFiles(files);
+	await modal.getByAltText(files[1].name).waitFor();
+	await button(modal, "Save").click();
+	await modal.getByText(/Photo upload failed/).waitFor();
+	assert.equal(await bio.inputValue(), story);
+	assert.equal(sessions.pilot.uploads.length, 2);
+	const snapshot = async () => (await admin.query("select bio,photos,current_foster_id from animals where id=$1", [bean])).rows[0];
+	const partial = await snapshot();
+	assert.equal(partial.bio, null);
+	assert.equal(partial.photos?.length ?? 0, 0);
+	assert.equal(sessions.pilot.edits, 0);
+	assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth));
+	const retry = await button(modal, "Save").boundingBox();
+	assert.ok(retry.height >= 44 && retry.y + retry.height <= 568);
+	// Simulate a commit whose HTTP reply never arrives.
+	await button(modal, "Save").click();
+	await modal.waitFor({ state: "hidden" });
+	await editor.getByText(story, { exact: true }).waitFor();
+	assert.equal(sessions.pilot.edits, 1);
+	const { uploads, objects } = sessions.pilot;
+	assert.equal(uploads.length, 3);
+	const saved = await snapshot();
+	assert.equal(saved.bio, story);
+	assert.deepEqual(saved.photos.map(p => p.url), [uploads[0], uploads[2]]);
+	assert.equal(objects.size, 2);
+	await lead.goto(url);
+	await lead.getByText(story, { exact: true }).waitFor();
+	for (const [index, photo] of saved.photos.entries()) {
+		assert.equal(photo.uploaded_by, sessions.pilot.id);
+		assert.deepEqual(objects.get(photo.url), files[index].buffer);
+		const image = lead.getByAltText("Photo " + (index + 1), { exact: true });
+		await image.scrollIntoViewIfNeeded();
+		await image.evaluate(img => img.decode());
+		assert.ok((await image.getAttribute("src")).endsWith(photo.url));
+	}
+
+	// Keep the original editor open while the coordinator moves the pair.
+	await open.click();
+	await bio.fill("Former household draft");
+	await lead.goto(origin + "/groups/" + pair);
+	await lead.getByRole("link", { name: "Pilot Home" }).waitFor();
+	await button(lead, "Unassign").click();
+	await button(lead, "Confirm").click();
+	await button(lead, "Assign Foster").click();
+	await lead.getByRole("button", { name: /neighbor/i }).click();
+	await button(lead, "Confirm").click();
+	await lead.getByRole("link", { name: /neighbor/i }).waitFor();
+	await button(modal, "Save").click();
+	await modal.getByText(/Animal or placement changed/).waitFor();
+	assert.equal(await bio.inputValue(), "Former household draft");
+	assert.equal(await button(modal, "Save").count(), 0);
+	assert.equal(sessions.pilot.edits, 2);
+	assert.deepEqual(await snapshot(), { ...saved, current_foster_id: sessions.neighbor.id });
+	assert.equal((await admin.query("select from animals where group_id=$1 and current_foster_id=$2",
+		[pair, sessions.neighbor.id])).rowCount, 2);
+	await button(modal, "Close editor").click();
+	await open.waitFor({ state: "detached" });
+	await editor.close();
+}
+
+test("onboarding, scoped contact, group intake, placement, two-way chat, scheduling, adoption, transfer, archive and account switch", () =>
+	withCluster(setup, async (leadDB, homeDB, config) => {
+		const admin = new Client(config);
+		const neighbor = new Client(config);
+		const other = new Client(config);
+		const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, channel: process.env.BROWSER_CHANNEL });
+		try {
+			await Promise.all([admin.connect(), neighbor.connect(), other.connect()]);
+			await other.query("set role authenticated; select set_config('test.uid',md5('other'),false)");
+			await neighbor.query("set role authenticated; select set_config('test.uid',md5('neighbor'),false)");
+			await homeDB.query("select set_config('test.uid',md5('pilot'),false)");
+			const sessions = {};
+			for (const [name, db] of Object.entries({ lead: leadDB, pilot: homeDB, neighbor, other })) {
+				sessions[name] = { db, posts: [], links: [], ready: Promise.resolve(), id: (await db.query("select auth.uid()")).rows[0].uid };
+			}
+			sessions.lead.groups = [];
+			sessions.pilot.phoneWrites = 0;
+			Object.assign(sessions.pilot, { rejectedResponses: 0, uploads: [], objects: new Map(), edits: 0 });
+			const errors = [];
+			async function mobile() {
+				const ctx = await browser.newContext({ serviceWorkers: "block", viewport: { width: 360, height: 720 } });
+				ctx.setDefaultTimeout(8000);
+				ctx.on("page", page => page.on("pageerror", e => errors.push(e.message)));
+				await ctx.routeWebSocket(/.*/, () => {});
+				await ctx.route("**/*", route => serve(route, sessions, admin).catch(error => {
+					errors.push(error.message);
+					console.error(error.message);
+					return route.abort();
+				}));
+				const page = await ctx.newPage();
+				await page.clock.install();
+				return page;
+			}
+			const home = await mobile();
+			const lead = await mobile();
+			await home.goto(origin + "/signup");
+			await home.getByLabel("Name").fill("Pilot Home");
+			await home.getByLabel("Email").fill("pilot@example.invalid");
+			await home.getByLabel("Password", { exact: true }).fill("fixture-only");
+			await home.getByLabel("Confirm Password").fill("fixture-only");
+			await home.keyboard.press("Enter");
+			await home.getByRole("heading", { name: "Check your email" }).waitFor();
+			assert.equal((await homeDB.query("select from profiles where id=auth.uid()")).rowCount, 0);
+			await admin.query("update auth.users set email_confirmed_at=now() where email='pilot@example.invalid'");
+			await Promise.all([login(home, "pilot"), login(lead, "lead")]);
+
+			await contactWalkthrough(home, lead, await mobile(), sessions);
+			const { pair, bean, pea } = await groupIntake(lead, sessions, admin);
+			await home.goto(origin + "/groups/" + pair);
+			await button(home, "Request to Foster").click();
+			const request = home.getByRole("dialog");
+			await request.getByRole("textbox").fill("Available for both");
+			await button(request, "Submit Request").click();
+			await request.waitFor({ state: "hidden" });
+			await home.goto(origin + "/dashboard");
+			const pending = home.getByRole("heading", { name: "Pending Requests" }).locator("..");
+			await pending.getByText("Bean and Pea").waitFor();
+			await button(home, "Chat").waitFor();
+			sessions.pilot.offline = true;
+			await home.context().setOffline(true);
+			await home.waitForFunction(() => !navigator.onLine);
+			await lead.goto(origin + "/groups/" + pair);
+			await lead.getByText("Available for both").waitFor();
+			await button(lead, "Accept").click();
+			const review = lead.getByRole("dialog");
+			await review.getByRole("textbox").fill("Pair approved");
+			await button(review, "Approve Request").click();
+			await lead.getByText(/Request approved/).waitFor();
+			assert.equal((await admin.query("select from animals where group_id=$1 and current_foster_id=$2", [pair,sessions.pilot.id])).rowCount, 2);
+
+			await bookPairVisits(lead, sessions.pilot.id, bean);
+			await home.clock.fastForward(31_000);
+			assert.equal(await button(home, "Chat, 1 unread conversation").count(), 0);
+			assert.ok(await pending.getByText("Bean and Pea").isVisible());
+			sessions.pilot.offline = false;
+			await home.context().setOffline(false);
+			await home.waitForFunction(() => navigator.onLine);
+			await home.clock.fastForward(31_000);
+			await home.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Bean and Pea").waitFor();
+			await pending.waitFor({ state: "detached" });
+			await badge(home, "Schedule, 2 awaiting confirmation").waitFor();
+			await button(home, "Chat, 1 unread conversation").click();
+			await home.getByText(/Pair approved/).waitFor();
+			await button(home, "Chat").waitFor();
+			await chatWalkthrough(home, lead, sessions, admin, pair, bean);
+			const input = home.getByRole("textbox", { name: "Message" });
+			await input.fill("Private household draft");
+			const schedule = await home.context().newPage();
+			await reviewVisits(lead, schedule, admin, sessions);
+			await adoptionHandoff(home, lead, sessions, admin, pair, bean);
+			await checkTransfer(lead, schedule, admin, sessions.pilot.id);
+			await archiveAndRestore(lead, admin, pair, bean, pea, sessions.neighbor.id);
+			await login(await home.context().newPage(), "neighbor");
+			await schedule.getByText("No upcoming appointments.").waitFor();
+			await home.getByRole("link", { name: "Open my chat" }).waitFor();
+			assert.equal(await input.count(), 0);
+			for (const tab of [home, schedule]) {
+				assert.doesNotMatch(await tab.locator("body").innerText(), /Pair approved|Pilot Clinic|Surgery · Bean|West desk|Supply pickup/);
+			}
+			await home.getByRole("link", { name: "Open my chat" }).click();
+			await input.waitFor();
+			assert.equal(await input.inputValue(), "");
+			const own = (await admin.query("select md5('otherchat')::uuid id")).rows[0].id;
+			assert.equal(home.url(), origin + "/chat/" + own);
+			assert.equal(await home.getByText(/Pair approved/).count(), 0);
+			assert.deepEqual(errors, []);
+		} finally {
+			await browser.close();
+			await Promise.allSettled([admin.end(), neighbor.end(), other.end()]);
+		}
+	}));

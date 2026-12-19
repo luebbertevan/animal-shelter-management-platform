@@ -1,3 +1,4 @@
+import { matchesContact } from "../../lib/fosterPhone";
 import { useMemo } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -105,14 +106,14 @@ function FosterCard({
 		: null;
 
 	return (
-		<div className="bg-white rounded-lg shadow-sm p-5 border border-pink-100 hover:shadow-md transition-shadow relative">
-			<div className="flex items-start justify-between mb-3">
-				<Link to={`/fosters/${foster.id}`} className="flex-1">
+		<div className="min-w-0 bg-white rounded-lg shadow-sm p-5 border border-pink-100 hover:shadow-md transition-shadow relative">
+			<div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+				<Link to={`/fosters/${foster.id}`} className="min-w-0 flex-1 basis-32 break-words">
 					<h2 className="text-lg font-semibold text-gray-900">
 						{foster.full_name?.trim() || "Unnamed Foster"}
 					</h2>
 				</Link>
-				<div className="flex items-center gap-2 ml-2">
+				<div className="flex flex-wrap items-center gap-2 empty:hidden">
 					{assignmentBadgeText && (
 						<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
 							{assignmentBadgeText}
@@ -147,7 +148,7 @@ function FosterCard({
 			</div>
 
 			<Link to={`/fosters/${foster.id}`} className="block">
-				<div className="space-y-2 text-sm">
+				<div className="space-y-2 break-words text-sm">
 					{foster.email && (
 						<p>
 							<span className="text-gray-500">Email:</span>{" "}
@@ -205,6 +206,7 @@ export default function FostersList() {
 		data: allFosters = [],
 		isLoading: isLoadingFosters,
 		isError: isErrorFosters,
+		isPaused: directoryPaused,
 		error: fostersError,
 		refetch: refetchFosters,
 		isRefetching: isRefetchingFosters,
@@ -218,51 +220,25 @@ export default function FostersList() {
 			needsAllFosters ? "all" : page,
 			needsAllFosters ? "all" : pageSize,
 		],
-		queryFn: () => {
-			// When "currently fostering" filter is active, fetch all fosters for client-side filtering
-			// Otherwise, use server-side pagination
-			if (needsAllFosters) {
-				return fetchFosters(profile.organization_id, {
-					fields: [
-						"id",
-						"email",
-						"full_name",
-						"phone_number",
-						"availability",
-						"role",
-						"created_at",
-					],
-					orderBy: "full_name",
-					orderDirection: "asc",
-					checkOffline: true,
-					includeCoordinators: true,
-					// Don't pass limit/offset to fetch all fosters
-					searchTerm,
-					filters,
-				});
-			} else {
-				// Server-side pagination when "currently fostering" filter is not active
-				return fetchFosters(profile.organization_id, {
-					fields: [
-						"id",
-						"email",
-						"full_name",
-						"phone_number",
-						"availability",
-						"role",
-						"created_at",
-					],
-					orderBy: "full_name",
-					orderDirection: "asc",
-					checkOffline: true,
-					includeCoordinators: true,
-					limit: pageSize,
-					offset,
-					searchTerm,
-					filters,
-				});
+		queryFn: async () => {
+			const rows = await fetchFosters(profile.organization_id, {
+				fields: ["id", "organization_id", "email", "full_name", "phone_number", "availability", "role", "created_at"],
+				orderBy: "full_name",
+				orderDirection: "asc",
+				checkOffline: true,
+				includeCoordinators: true,
+				...(needsAllFosters ? {} : { limit: pageSize, offset }),
+				searchTerm,
+				filters,
+			});
+			if (rows.some(row => !matchesContact(row, profile.organization_id))) {
+				throw new Error("Could not verify the directory. Refresh and try again.");
 			}
+			return rows;
 		},
+		refetchInterval: 30_000,
+		gcTime: 0,
+		retry: false,
 		enabled: isCoordinator,
 	});
 
@@ -542,7 +518,7 @@ export default function FostersList() {
 
 	const isLoading = isLoadingFosters;
 	const isRefetching = isRefetchingFosters;
-	const isError = isErrorFosters;
+	const isError = isErrorFosters || directoryPaused;
 	const error = fostersError;
 
 	// Refetch function
@@ -593,9 +569,8 @@ export default function FostersList() {
 								Unable to load fosters right now.
 							</p>
 							<p className="text-sm mb-4">
-								{error instanceof Error
-									? error.message
-									: "Unknown error"}
+								{directoryPaused ? "Reconnect to refresh the directory." :
+									error instanceof Error ? error.message : "Please try again."}
 							</p>
 							<button
 								type="button"
@@ -651,6 +626,7 @@ export default function FostersList() {
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search fosters"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}

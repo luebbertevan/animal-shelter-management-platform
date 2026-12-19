@@ -282,6 +282,7 @@ export default function AnimalSelector({
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search animals"
 									value={searchTerm}
 									onSearch={handleSearch}
 									placeholder="Search by name..."

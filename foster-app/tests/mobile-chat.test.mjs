@@ -1,0 +1,474 @@
+// From foster-app after a production build with dependencies installed and Playwright + Chromium available:
+// node --test tests/mobile-chat.test.mjs (optional CHROMIUM_PATH for system Chromium).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { createServer } from "vite";
+const { chromium } = createRequire(import.meta.url)("playwright");
+
+let server, browser, origin;
+before(async () => {
+	server = await createServer({
+		configFile: false,
+		envFile: false,
+		define: {
+			"import.meta.env.VITE_SUPABASE_URL": JSON.stringify("https://fixture.invalid"),
+			"import.meta.env.VITE_SUPABASE_ANON_KEY": JSON.stringify("fixture"),
+		},
+		server: { host: "127.0.0.1", port: 0, hmr: false },
+		optimizeDeps: { entries: ["tests/chat-fixture.jsx"], include: ["react/jsx-dev-runtime"] },
+	});
+	await server.listen();
+	origin = server.resolvedUrls.local[0];
+	browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+});
+after(async () => {
+	await browser?.close();
+	await server?.close();
+});
+
+const longName = "Foster".repeat(40);
+const chats = ["a", "b"].map(id => ({
+	id, type: "foster_chat", foster_profile_id: id, organization_id: "rescue",
+	profiles: { full_name: id === "a" ? longName : "Foster B" },
+}));
+
+async function openChat(t, width, mode = "") {
+	const page = await browser.newPage({
+		viewport: { width, height: 640 }, hasTouch: width < 1024,
+	});
+	t.after(() => page.close());
+	page.setDefaultTimeout(8000);
+	page.on("pageerror", err => t.diagnostic(err.stack));
+	const posts = [], uploads = [], checks = [], inbox = [];
+	const incoming = new Map();
+	if (mode.includes("unread")) incoming.set("b", "initial");
+	if (mode.includes("foster")) incoming.set("a", "initial");
+	await page.routeWebSocket(/.*/, () => {});
+	await page.route("**/*", async route => {
+		const req = route.request();
+		const url = new URL(req.url());
+		if (url.href.startsWith(origin)) {
+			if (req.isNavigationRequest()) return route.fulfill({
+				contentType: "text/html",
+				body: '<div id="root"></div><script type="module" src="/tests/chat-fixture.jsx"></script>',
+			});
+			return route.continue();
+		}
+		if (url.host !== "fixture.invalid") return route.abort();
+		const reply = (json, status = 200) => route.fulfill({ json, status });
+		const id = url.searchParams.get("id")?.slice(3);
+		if (url.pathname.endsWith("/conversations")) {
+			if (url.searchParams.has("messages.limit")) {
+				inbox.push(url.searchParams);
+				if (mode === "offline") return reply({ message: "unavailable" }, 403);
+				return reply(chats.map(({ id }) => ({
+					id, messages: incoming.has(id) ? [{ id: incoming.get(id) }] : [],
+				})));
+			}
+			if (url.searchParams.get("select") === "id") return reply([{ id: "a" }]);
+			if (mode.includes("foster")) {
+				const actor = url.searchParams.get("foster_profile_id")?.slice(3);
+				return reply({ ...chats[0], foster_profile_id: actor });
+			}
+			return reply(id ? chats.find(c => c.id === id) : chats);
+		}
+		if (url.pathname.startsWith("/storage/")) {
+			uploads.push(url.pathname);
+			if (uploads.length === 2) return reply({ message: "fixture failure" }, 400);
+			return reply({ Key: url.pathname });
+		}
+		if (!url.pathname.endsWith("/messages")) return reply([]);
+		if (req.method() === "POST") {
+			posts.push(req.postDataJSON());
+			if (mode === "conflict") return reply({ code: "23505" }, 409);
+			if (mode === "lost") {
+				if (posts.length === 1) return route.abort();
+				return reply({ code: "23505", message: "duplicate" }, 409);
+			}
+			if (mode === "reject" && posts.length === 1) return reply({ message: "denied" }, 403);
+			return reply(null, 201);
+		}
+		if (id) {
+			checks.push(url.searchParams);
+			return reply(mode === "conflict" ? { ...posts[0], content: "different" } : posts[0]);
+		}
+		return reply([{
+			conversation_id: url.searchParams.get("conversation_id")?.slice(3),
+			id: "initial", sender_id: "other", profiles: { full_name: longName },
+			content: "hello\n" + "x".repeat(500), created_at: "2026-01-01T12:00:00Z",
+			message_links: [],
+		}]);
+	});
+	if (mode === "switch") await page.clock.install();
+	await page.goto(origin + "?" + mode);
+	const input = page.getByRole("textbox", { name: "Message" });
+	await input.waitFor();
+	return { page, input, posts, uploads, checks, inbox, incoming };
+}
+
+for (const width of [320, 390, 768, 1280]) {
+	test(`chat fits at ${width}px with long names and unbroken text`, async t => {
+		const { page, input, posts } = await openChat(t, width, width === 390 ? "foster" : "");
+		await page.getByText(/^hello/).waitFor();
+		await input.fill("check");
+		await input.press(width < 1024 ? "Enter" : "Shift+Enter");
+		assert.equal(await input.inputValue(), "check\n");
+		assert.equal(posts.length, 0);
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+		assert.ok(await page.getByText(/^hello/).evaluate(el => el.scrollWidth <= el.clientWidth));
+		const send = page.getByRole("button", { name: "Send", exact: true });
+		const box = await send.boundingBox();
+		assert.ok(box.height >= 44 && box.x + box.width <= width && box.y + box.height <= 640);
+		if (width < 1024) await send.click();
+		else await input.press("Enter");
+		await page.waitForFunction(() => document.querySelector("textarea").value === "");
+		assert.equal(posts.length, 1);
+	});
+}
+
+test("lost response retries with one id and scoped confirmation", async t => {
+	const { page, input, posts, checks } = await openChat(t, 320, "lost");
+	await input.fill("Synthetic update");
+	await page.getByRole("button", { name: "Send" }).click();
+	await page.getByRole("alert").waitFor();
+	assert.equal(await input.inputValue(), "Synthetic update");
+	await page.getByRole("button", { name: "Retry" }).click();
+	await page.waitForFunction(() => document.querySelector("textarea").value === "");
+	assert.equal(posts.length, 2);
+	assert.ok(posts[0].id);
+	assert.deepEqual(posts[0], posts[1]);
+	assert.equal(checks[0].get("sender_id"), "eq.tester");
+	assert.equal(checks[0].get("conversation_id"), "eq.a");
+	assert.equal(checks[0].get("id"), "eq." + posts[0].id);
+});
+
+test("editing a rejected draft starts a new send", async t => {
+	const { page, input, posts } = await openChat(t, 390, "reject");
+	await input.fill("first");
+	await page.getByRole("button", { name: "Send" }).click();
+	await page.getByRole("alert").waitFor();
+	await input.fill("revised");
+	await page.getByRole("button", { name: "Send" }).click();
+	await page.waitForFunction(() => document.querySelector("textarea").value === "");
+	assert.notEqual(posts[0].id, posts[1].id);
+	assert.equal(posts[1].content, "revised");
+});
+
+test("partial photo failure holds the message and reuses completed uploads", async t => {
+	const { page, input, posts, uploads } = await openChat(t, 320);
+	await input.fill("photos");
+	await page.locator('input[type="file"]').setInputFiles(["a.png", "b.png"].map(name => ({
+		name, mimeType: "image/png", buffer: Buffer.from("synthetic"),
+	})));
+	await page.getByRole("button", { name: "Send" }).click();
+	await page.getByText(/Photo upload failed/).waitFor();
+	assert.equal(posts.length, 0);
+	assert.equal(await page.getByRole("button", { name: /^Remove/ }).count(), 2);
+	await page.getByRole("button", { name: "Retry" }).click();
+	await page.waitForFunction(() => document.querySelector("textarea").value === "");
+	assert.equal(uploads.length, 3);
+	assert.equal(posts.length, 1);
+	assert.match(posts[0].photo_urls[0], /_a.png$/);
+	assert.match(posts[0].photo_urls[1], /_b.png$/);
+});
+
+test("switching to a cached conversation never carries over a draft", async t => {
+	const { page, input } = await openChat(t, 1280, "sidebar");
+	await page.getByRole("button", { name: "Foster B" }).click();
+	await page.getByRole("heading", { name: "Foster B" }).waitFor();
+	await input.fill("B only");
+	await page.getByRole("button", { name: longName }).click();
+	await page.getByRole("heading", { name: longName }).waitFor();
+	assert.equal(await input.inputValue(), "");
+});
+
+test("a conflicting id alone is not proof of delivery", async t => {
+	const { page, input, checks } = await openChat(t, 320, "conflict");
+	await input.fill("keep me");
+	await page.getByRole("button", { name: "Send" }).click();
+	await page.getByRole("alert").waitFor();
+	assert.equal(checks.length, 1);
+	assert.equal(await input.inputValue(), "keep me");
+	assert.ok(await page.getByRole("button", { name: "Retry" }).isEnabled());
+});
+
+test("IME confirmation does not send and back-to-back submissions insert once", async t => {
+	const { input, posts, page } = await openChat(t, 1280);
+	await input.fill("draft");
+	const composing = await input.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown", {
+		key: "Enter", isComposing: true, bubbles: true, cancelable: true,
+	})));
+	assert.equal(composing, true);
+	await input.evaluate(el => {
+		el.form.requestSubmit();
+		el.form.requestSubmit();
+	});
+	await page.waitForFunction(() => document.querySelector("textarea").value === "");
+	assert.equal(posts.length, 1);
+});
+
+test("inbox shows unread chats, survives reload and isolates accounts", async t => {
+	const { page, inbox, incoming } = await openChat(t, 1280, "sidebar-unread");
+	const badge = page.getByRole("button", { name: "Chat, 1 unread conversation", exact: true });
+	const clear = page.getByRole("button", { name: "Chat", exact: true });
+	await badge.waitFor();
+	assert.equal(inbox[0].get("messages.sender_id"), "neq.tester");
+	assert.equal(inbox[0].get("organization_id"), "eq.rescue");
+	assert.equal(inbox[0].get("messages.limit"), "1");
+	assert.equal(inbox[0].get("messages.order"), "created_at.desc,id.desc");
+	assert.equal(inbox[0].get("select"), "id,messages(id)");
+	await page.getByRole("button", { name: "Foster B Unread" }).click();
+	await clear.waitFor();
+	await page.reload();
+	await page.getByRole("button", { name: "Foster B", exact: true }).waitFor();
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:b") === "initial");
+	await page.goto(origin + "?sidebar-unread-second");
+	await badge.waitFor();
+	assert.equal(inbox.at(-1).get("messages.sender_id"), "neq.second");
+	incoming.set("b", "newer");
+	await page.goto(origin + "?sidebar-unread");
+	await badge.waitFor();
+	await page.getByRole("button", { name: "Foster B Unread" }).click();
+	await page.getByRole("heading", { name: "Foster B" }).waitFor();
+	await page.getByText(/^hello/).waitFor();
+	// The inbox is ahead of the message list. Opening a stale thread cannot clear it.
+	assert.ok(await badge.isVisible());
+	assert.equal(await page.evaluate(() => localStorage.getItem("fosty:read:rescue:tester:b")), "initial");
+});
+
+test("mobile foster reads only their own thread and only in a visible tab", async t => {
+	const { page, inbox } = await openChat(t, 320, "foster");
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "initial");
+	assert.equal(inbox[0].get("type"), "eq.foster_chat");
+	assert.equal(inbox[0].get("foster_profile_id"), "eq.tester");
+	await page.addInitScript(() => {
+		Object.defineProperty(document, "hidden", { value: true, configurable: true });
+	});
+	await page.goto(origin + "?foster-second");
+	await page.getByRole("button", { name: /1 unread/ }).waitFor();
+	await page.getByText(/^hello/).waitFor();
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+	await page.evaluate(() => {
+		delete document.hidden;
+		document.dispatchEvent(new Event("visibilitychange"));
+	});
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:second:a") === "initial");
+});
+
+test("alert lookup failure keeps chat usable and exposes unknown status", async t => {
+	const { page, input } = await openChat(t, 390, "offline");
+	await page.getByRole("button", { name: "Chat, unread status unavailable" }).waitFor();
+	await input.fill("still usable");
+	assert.equal(await input.inputValue(), "still usable");
+});
+
+test("polling finds a missed insert and a live account switch isolates cached chat and drafts", async t => {
+	const { page, input, incoming } = await openChat(t, 390, "switch");
+	await page.getByText(/^hello/).waitFor();
+	await input.fill("first account only");
+	incoming.set("a", "initial");
+	await page.clock.fastForward(31_000);
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "initial");
+	// Hold the next account's lookup. Neither the previous data nor draft may appear.
+	let release;
+	const blocked = new Promise(resolve => { release = resolve; });
+	await page.route("**/rest/v1/conversations?*", async route => {
+		if (new URL(route.request().url()).searchParams.get("id")) await blocked;
+		return route.fallback();
+	});
+	await page.evaluate(() => window.dispatchEvent(new Event("switch-account")));
+	await page.getByRole("button", { name: /1 unread/ }).waitFor();
+	assert.equal(await page.getByText(/^hello/).count(), 0);
+	assert.equal(await input.count(), 0);
+	release();
+	await input.waitFor();
+	assert.equal(await input.inputValue(), "");
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:second:a") === "initial");
+});
+
+test("the production service worker keeps private REST responses out of the offline cache", async t => {
+	const { preview } = await import("vite");
+	const app = await preview({
+		configFile: false, envFile: false,
+		preview: { host: "127.0.0.1", port: 0 },
+	});
+	t.after(() => app.close());
+	const page = await browser.newPage();
+	t.after(() => page.close());
+	const local = app.resolvedUrls.local[0];
+	const api = "https://pilot-fixture.supabase.co/rest/v1/messages";
+	let online = true;
+	await page.context().route("**/*", route => {
+		const url = route.request().url();
+		if (url.startsWith(local)) return route.continue();
+		if (url !== api || !online) return route.abort();
+		return route.fulfill({
+			json: [{ id: "synthetic" }],
+			headers: { "access-control-allow-origin": "*" },
+		});
+	});
+	// Start with a blank same-origin document and install the built worker.
+	await page.goto(local + "manifest.json");
+	await page.evaluate(async () => {
+		await navigator.serviceWorker.register("/sw.js");
+		await navigator.serviceWorker.ready;
+	});
+	await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 8000 });
+	const fetchInbox = () => page.evaluate(async url => {
+		try { return await (await fetch(url)).json(); }
+		catch { return null; }
+	}, api);
+	assert.deepEqual(await fetchInbox(), [{ id: "synthetic" }]);
+	assert.equal(await page.evaluate(async url => !!(await caches.match(url)), api), false);
+	await page.evaluate(async url => {
+		const legacy = await caches.open("supabase-data");
+		await legacy.put(url, Response.json([{ id: "previous-user" }]));
+	}, api);
+	online = false;
+	assert.equal(await fetchInbox(), null);
+	assert.ok(await page.evaluate(async () => !!(await caches.match("/index.html", { ignoreSearch: true }))));
+});
+
+test("a stale household or staff chat response never mounts the reader or composer", async t => {
+	const { page, input } = await openChat(t, 390, "foster");
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "initial");
+	let reads = 0;
+	await page.route("**/messages?*", route => {
+		reads++;
+		return route.fulfill({ json: [] });
+	});
+	let stale;
+	await page.route("**/conversations?*", route => {
+		const q = new URL(route.request().url()).searchParams;
+		if (!q.has("id")) return route.fallback();
+		assert.equal(q.get("foster_profile_id"), "eq.tester");
+		assert.equal(q.get("type"), "eq.foster_chat");
+		return route.fulfill({ json: { ...chats[0], foster_profile_id: "tester", ...stale } });
+	});
+	for (stale of [{ foster_profile_id: "previous" }, { type: "coordinator_group" },
+		{ organization_id: "different" }, { id: "b" }]) {
+		await page.reload();
+		await page.getByText("Could not open this chat for your account.").waitFor();
+		assert.equal(await input.count(), 0);
+		assert.equal(reads, 0);
+	}
+	stale = {};
+	await page.getByRole("button", { name: "Retry" }).click();
+	await input.waitFor();
+});
+
+test("a mixed message page never displays another thread's text", async t => {
+	const { page } = await openChat(t, 390, "foster");
+	await page.route("**/messages?*", route => route.fulfill({
+		json: [{ id: "wrong", conversation_id: "b", content: "Previous household" }],
+	}));
+	await page.reload();
+	await page.getByText(/Could not verify the messages/).waitFor();
+	assert.equal(await page.getByText("Previous household").count(), 0);
+});
+
+async function interruptedTags(t, width) {
+	const { page, input, posts } = await openChat(t, width);
+	const animal = { id: "bean", organization_id: "rescue", name: "Bean", status: "in_foster" };
+	const batches = [];
+	const state = { animal, receipt: "wrong", batches };
+	await page.route("**/rest/v1/animals?*", route => {
+		const single = new URL(route.request().url()).searchParams.has("id");
+		return route.fulfill({ json: single ? state.animal : [animal] });
+	});
+	await page.route("**/rest/v1/message_links*", route => {
+		const req = route.request();
+		if (req.method() === "POST") {
+			batches.push(req.postDataJSON());
+			return route.fulfill({ status: 409, json: { code: "23505" } });
+		}
+		const [link] = batches[0];
+		const q = new URL(req.url()).searchParams;
+		assert.equal(q.get("message_id"), "eq." + posts[0].id);
+		assert.equal(q.get("id"), "in.(" + link.id + ")");
+		return route.fulfill({ json: state.receipt === "wrong" ? [{ ...link, animal_id: "pea" }] : [link] });
+	});
+	const button = name => page.getByRole("button", { name, exact: true });
+	await button("Tag animal or group").click();
+	const dialog = page.getByRole("dialog");
+	await dialog.waitFor();
+	await page.keyboard.press("Escape");
+	await dialog.waitFor({ state: "detached" });
+	await button("Tag animal or group").click();
+	await button("Tag animal Bean").press("Space");
+	await input.fill("Bean is settling in.");
+	await button("Send").click();
+	const retry = button("Retry tags only");
+	await retry.waitFor();
+	return { state, page, input, posts, retry, button };
+}
+
+test("a wrong tag receipt stays pending and a changed target blocks retry without replaying text", async t => {
+	const { state, page, input, posts, retry, button } = await interruptedTags(t, 320);
+	await input.fill("Next check-in");
+	state.animal.organization_id = "elsewhere";
+	await retry.click();
+	await page.getByText(/Still unconfirmed/).waitFor();
+	assert.equal(state.batches.length, 1);
+	state.animal.organization_id = "rescue";
+	state.receipt = "saved";
+	await retry.click();
+	await page.getByText("Tags confirmed.").waitFor();
+	assert.equal(state.batches.length, 2);
+	assert.deepEqual(state.batches[1], state.batches[0]);
+	assert.equal(posts.length, 1);
+	assert.equal(await input.inputValue(), "Next check-in");
+	assert.ok(await button("Tag animal or group").isEnabled());
+});
+
+test("an unrelated send preserves the pending tag, switching accounts clears it", async t => {
+	const { state, page, input, posts, retry, button } = await interruptedTags(t, 390);
+	await input.fill("No photos yet.");
+	await button("Send").click();
+	await page.waitForFunction(() => document.querySelector("textarea").value === "");
+	assert.equal(posts.length, 2);
+	assert.ok(await retry.isVisible());
+	await page.evaluate(() => window.dispatchEvent(new Event("switch-account")));
+	await retry.waitFor({ state: "detached" });
+	await input.waitFor();
+	assert.equal(state.batches.length, 1);
+	assert.ok(await button("Tag animal or group").isEnabled());
+	assert.doesNotMatch(await page.locator("body").innerText(), /Bean/);
+});
+
+test("a refreshed chat follows the bottom but leaves an earlier reader and their alert in place", async t => {
+	const { page, incoming } = await openChat(t, 320, "switch");
+	const seen = id => page.waitForFunction(expected =>
+		localStorage.getItem("fosty:read:rescue:tester:a") === expected, id);
+	incoming.set("a", "initial");
+	await page.clock.fastForward(31_000);
+	await seen("initial");
+	const start = page.getByText(/^hello/);
+	const scroller = start.locator('xpath=ancestor::div[contains(@class,"overflow-y-auto")][1]');
+	assert.ok(await scroller.evaluate(el => el.scrollHeight > el.clientHeight));
+	const row = (id, content) => ({
+		conversation_id: "a", id, sender_id: "other", profiles: { full_name: longName },
+		content, created_at: "2026-01-01T12:00:00Z", message_links: [],
+	});
+	const rows = [row("initial", "hello\n" + "x".repeat(500))];
+	await page.route("**/rest/v1/messages?*", route => route.fulfill({ json: rows }));
+	const append = async id => {
+		rows.unshift(row(id, id + " update ".repeat(32)));
+		incoming.set("a", id);
+		await page.clock.fastForward(31_000);
+		await page.getByText(new RegExp("^" + id)).waitFor();
+	};
+	await append("second");
+	await seen("second");
+	await scroller.evaluate(el => {
+		el.scrollTop = 0;
+		el.dispatchEvent(new Event("scroll"));
+	});
+	await append("third");
+	await page.getByRole("button", { name: /1 unread/ }).waitFor();
+	assert.equal(await scroller.evaluate(el => el.scrollTop), 0);
+	assert.equal(await page.evaluate(() => localStorage.getItem("fosty:read:rescue:tester:a")), "second");
+	await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+	await seen("third");
+});

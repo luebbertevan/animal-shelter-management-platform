@@ -1,3 +1,4 @@
+import RequestCard from "../fosters/RequestCard";
 import { Link, useNavigate } from "react-router-dom";
 import type {
 	Animal,
@@ -159,19 +160,12 @@ export default function AnimalCard({
 		}
 	};
 
-	// Handle requested-by badge click (avoid nested <a> tags)
-	const handleRequestedByClick = (e: React.MouseEvent) => {
-		e.preventDefault();
-		e.stopPropagation();
-		if (requestedByFosterId) {
-			navigate(`/fosters/${requestedByFosterId}`);
-		}
-	};
 
-	return (
+	const onBoard = Boolean(foster_visibility || hasPendingRequest || requestedByLabel);
+	const card = (
 		<Link
 			to={`/animals/${animal.id}/${slug}`}
-			className="paw-hover-overlay bg-white rounded-lg shadow-sm border border-pink-100 hover:shadow-md transition-shadow cursor-pointer block overflow-hidden relative"
+			className="paw-hover-overlay min-w-0 self-start bg-white rounded-lg shadow-sm border border-pink-100 hover:shadow-md transition-shadow cursor-pointer block overflow-hidden relative"
 		>
 			{/* Photo - takes up most of the card */}
 			<div className="relative z-0 w-full aspect-[4/5] bg-gray-100 flex items-center justify-center">
@@ -205,49 +199,25 @@ export default function AnimalCard({
 							High Priority
 						</span>
 					)}
-					{!hasPendingRequest && requestedByLabel && (
-						<button
-							type="button"
-							onClick={handleRequestedByClick}
-							disabled={!requestedByFosterId}
-							className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 hover:bg-purple-200 transition-colors disabled:opacity-100 disabled:cursor-default max-w-[11rem] sm:max-w-[13rem] truncate"
-							title={requestedByLabel}
-						>
-							{requestedByLabel}
-						</button>
-					)}
 					{hasPendingRequest ? (
-						<button
-							type="button"
-							onClick={(e) => {
-								e.preventDefault();
-								e.stopPropagation();
-								onCancelRequest?.();
-							}}
-							className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 hover:bg-purple-200 transition-colors cursor-pointer"
-						>
-							Requested
-						</button>
-					) : (
-						visibilityBadge && (
-							<span
-								className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${visibilityBadge.className}`}
-							>
-								{visibilityBadge.text}
-							</span>
-						)
+						<span className="rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-900">Requested</span>
+					) : visibilityBadge && (
+						<span className={`rounded-full px-2 py-0.5 text-xs font-medium ${visibilityBadge.className}`}>
+							{visibilityBadge.text}
+						</span>
 					)}
 				</div>
 			</div>
 
 			{/* Bottom banner with name, age, and sex */}
-			<div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 via-black/50 to-transparent pt-8 pb-3 px-3">
-				<div className="text-white">
-					<h2 className="text-lg font-semibold mb-1 truncate">
+			<div className={onBoard ? "px-3 py-2 text-gray-900" :
+				"absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 via-black/50 to-transparent pt-8 pb-3 px-3 text-white"}>
+				<div>
+					<h2 className="text-lg font-semibold mb-1 line-clamp-2 [overflow-wrap:anywhere]">
 						{animal.name?.trim() || "Unnamed Animal"}
 					</h2>
 					{compactInfo && (
-						<p className="text-base text-white/90">{compactInfo}</p>
+						<p className={onBoard ? "text-sm text-gray-600" : "text-base text-white/90"}>{compactInfo}</p>
 					)}
 					{/* Group indicator */}
 					{animal.group_id && !hideGroupIndicator && (
@@ -265,5 +235,11 @@ export default function AnimalCard({
 				</div>
 			</div>
 		</Link>
+	);
+	return (
+		<RequestCard name={animal.name?.trim() || "Unnamed Animal"} pending={hasPendingRequest}
+			onCancel={onCancelRequest} requester={requestedByLabel} fosterId={requestedByFosterId}>
+			{card}
+		</RequestCard>
 	);
 }
