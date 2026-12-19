@@ -58,7 +58,7 @@ async function fixture(t, width = 390) {
 		}
 		state.reads.push(url);
 		if (url.pathname === "/rest/v1/profiles") {
-			if (state.failRead && url.searchParams.get("select") === "phone_number") return reply({}, 400);
+			if (state.failRead && url.searchParams.get("select") === "id,organization_id,role,phone_number") return reply({}, 400);
 			if (req.method() === "HEAD") return route.fulfill({ status: 200, headers: { "content-range": "0-0/1" } });
 			if (!url.searchParams.has("id")) return reply([state.profiles.home]);
 		}
@@ -188,7 +188,7 @@ test("optional phone works by keyboard, stays scoped and clears with a blank sav
 	const { page, state, input, toggle, save } = await contact(t);
 	await toggle.press("Enter");
 	await input.waitFor();
-	const read = state.reads.find(url => url.searchParams.get("select") === "phone_number");
+	const read = state.reads.find(url => url.searchParams.get("select") === "id,organization_id,role,phone_number");
 	assert.equal(read.searchParams.get("id"), "eq.home");
 	assert.equal(read.searchParams.get("organization_id"), "eq.two");
 	assert.equal(read.searchParams.get("role"), "eq.foster");
@@ -216,7 +216,7 @@ test("optional phone works by keyboard, stays scoped and clears with a blank sav
 	assert.equal(state.profiles.home.phone_number, null);
 });
 
-test("read failure, rejected save and lost reply keep contact changes recoverable", async t => {
+test("phone read and save failures preserve drafts and a lost reply needs no replay", async t => {
 	const { page, input, state, button, toggle, save } = await contact(t, "3035550101");
 	state.failRead = true;
 	await toggle.click();
@@ -233,12 +233,9 @@ test("read failure, rejected save and lost reply keep contact changes recoverabl
 	state.failSave = false;
 	state.loseSave = true;
 	await save.click();
-	await page.getByText(/Could not confirm the save/).waitFor();
-	assert.equal(state.profiles.home.phone_number, "3035550102");
-	state.loseSave = false;
-	await save.click();
 	await page.getByText("Phone number saved.").waitFor();
-	assert.deepEqual(state.saves, Array(3).fill(state.saves[0]));
+	assert.equal(state.profiles.home.phone_number, "3035550102");
+	assert.deepEqual(state.saves, Array(2).fill(state.saves[0]));
 });
 
 test("a stale draft waits for explicit reload, and cancel never writes", async t => {
@@ -311,7 +308,8 @@ test("foster search supports touch, clear, IME and keyboard across pilot widths"
 });
 
 test("coordinator search and intake controls have accessible names at 320px", async t => {
-	const { page } = await fixture(t, 320);
+	const { page, state } = await fixture(t, 320);
+	Object.assign(state.profiles.home, { id: "home", organization_id: "one", full_name: "Demo Home" });
 	await login(page, "lead");
 	for (const [route, name] of [["animals", "Search animals"], ["groups", "Search groups"],
 		["fosters", "Search fosters"], ["foster-requests", "Search requests"], ["groups/new", "Search animals"]]) {
@@ -329,5 +327,56 @@ test("coordinator search and intake controls have accessible names at 320px", as
 	await page.getByRole("combobox", { name: "Age unit" }).waitFor();
 	for (const field of ["Primary Breed", "Physical Characteristics"]) {
 		await page.getByRole("button", { name: "Show " + field + " suggestions" }).waitFor();
+	}
+});
+
+test("an uncertain phone removal retries just the read, even when the saved value is null", async t => {
+	const { page, state, toggle, input, button, save } = await contact(t, "3035550108");
+	await toggle.click();
+	await input.fill("");
+	state.loseSave = state.failRead = true;
+	await save.click();
+	await page.getByText(/Could not verify your number/).waitFor();
+	assert.equal(await input.isEditable(), false);
+	assert.equal(state.profiles.home.phone_number, null);
+	state.failRead = false;
+	await button("Check save").press("Enter");
+	await page.getByText("Phone number removed.").waitFor();
+	assert.equal(state.saves.length, 1);
+});
+
+test("the phone editor rejects a different household's reply and recovers without a write", async t => {
+	const { page, state, toggle, input, button } = await contact(t, "3035550108");
+	state.profiles.home.id = "another";
+	await toggle.click();
+	await page.getByText(/Could not load your number/).waitFor();
+	assert.equal(await input.count(), 0);
+	state.profiles.home.id = "home";
+	await button("Try again").click();
+	assert.equal(await input.inputValue(), "3035550108");
+	assert.equal(state.saves.length, 0);
+});
+
+test("a mismatched directory or detail refresh removes cached contact data until verified", async t => {
+	const { page, state } = await fixture(t, 390);
+	await page.clock.install();
+	Object.assign(state.profiles.home, { id: "home", organization_id: "one",
+		full_name: "Pilot Home", phone_number: "3035550108" });
+	await login(page, "lead");
+	const phone = page.getByText("3035550108", { exact: true });
+	for (const [path, field, retry] of [["/fosters", "organization_id", "Try Again"],
+		["/fosters/home", "id", "Retry contact"]]) {
+		await page.goto(origin + path);
+		await phone.waitFor();
+		const expected = state.profiles.home[field];
+		state.profiles.home[field] = "different";
+		await page.clock.fastForward(31_000);
+		const recover = page.getByRole("button", { name: retry });
+		await recover.waitFor();
+		assert.equal(await phone.count(), 0);
+		assert.doesNotMatch(await page.locator("body").innerText(), /Pilot Home/);
+		state.profiles.home[field] = expected;
+		await recover.click();
+		await phone.waitFor();
 	}
 });

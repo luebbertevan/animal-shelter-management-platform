@@ -275,3 +275,29 @@ test("canceling after a return decision sends nothing until final assignment con
 	assert.deepEqual(releases[0].ids, ["b"]);
 	assert.deepEqual(state.inserts, []);
 });
+
+test("invalid intake counts block submission and never truncate entered littermates", async t => {
+	const { page, state, submit } = await intake(t, "partial", true);
+	const count = page.getByLabel("Number of animals");
+	await count.fill("2");
+	await count.press("Enter");
+	const second = page.getByRole("textbox", { name: "Name for animal 2" });
+	await second.fill("Pea");
+	for (const value of ["31", "-2", "2.5", "1"]) {
+		await count.fill(value);
+		await submit.click();
+		assert.equal(await count.getAttribute("aria-invalid"), "true");
+		assert.equal(await count.evaluate(input => input.validity.valid), false);
+		assert.equal(await second.inputValue(), "Pea");
+		assert.equal(state.checks.length, 0);
+		assert.equal(state.inserts.length, 0);
+	}
+	await page.getByRole("button", { name: "Keep current count (2)" }).click();
+	await page.getByRole("button", { name: "Decrease count" }).click();
+	await page.getByText(/would discard animal details/).waitFor();
+	await fits(page);
+	await count.press("Escape");
+	assert.equal(await count.inputValue(), "2");
+	assert.equal(await second.inputValue(), "Pea");
+	assert.ok(await count.evaluate(input => input.validity.valid));
+});

@@ -1,3 +1,4 @@
+import { matchesContact } from "../../lib/fosterPhone";
 import { useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -76,15 +77,21 @@ export default function FosterDetail() {
 		data: foster,
 		isLoading: isLoadingFoster,
 		isError: isErrorFoster,
-		error: fosterError,
+		isPaused: contactPaused,
+		refetch: reloadContact,
 	} = useQuery({
 		queryKey: ["fosters", user.id, profile.organization_id, id],
 		queryFn: async () => {
 			if (!id) {
 				throw new Error("Foster ID is required");
 			}
-			return fetchFosterById(id, profile.organization_id);
+			const row = await fetchFosterById(id, profile.organization_id);
+			if (!matchesContact(row, profile.organization_id, id)) throw new Error("Contact unavailable.");
+			return row;
 		},
+		refetchInterval: 30_000,
+		gcTime: 0,
+		retry: false,
 		enabled: !!id && isCoordinator,
 	});
 
@@ -228,8 +235,7 @@ export default function FosterDetail() {
 	}, [allAnimalsData]);
 
 	const isLoading = isLoadingFoster || isLoadingAnimals || isLoadingGroups;
-	const isError = isErrorFoster;
-	const error = fosterError;
+	const isError = isErrorFoster || contactPaused;
 
 	// Group prioritization logic: Create a Set of assigned group IDs for quick lookup
 	const assignedGroupIds = useMemo(() => {
@@ -388,11 +394,12 @@ export default function FosterDetail() {
 				<div className="max-w-4xl mx-auto">
 					<div className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
 						<div className="text-red-700">
-							<p className="font-medium mb-4">
-								{error instanceof Error
-									? error.message
-									: "Unable to load foster details. Please try again."}
+							<p role="alert" className="font-medium mb-2">
+								{contactPaused ? "Reconnect to refresh this contact." : "Could not verify this contact."}
 							</p>
+							<button type="button" onClick={() => void reloadContact()} className="min-h-11 underline">
+								Retry contact
+							</button>
 						</div>
 					</div>
 				</div>

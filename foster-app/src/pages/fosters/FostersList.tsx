@@ -1,3 +1,4 @@
+import { matchesContact } from "../../lib/fosterPhone";
 import { useMemo } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -205,6 +206,7 @@ export default function FostersList() {
 		data: allFosters = [],
 		isLoading: isLoadingFosters,
 		isError: isErrorFosters,
+		isPaused: directoryPaused,
 		error: fostersError,
 		refetch: refetchFosters,
 		isRefetching: isRefetchingFosters,
@@ -218,51 +220,25 @@ export default function FostersList() {
 			needsAllFosters ? "all" : page,
 			needsAllFosters ? "all" : pageSize,
 		],
-		queryFn: () => {
-			// When "currently fostering" filter is active, fetch all fosters for client-side filtering
-			// Otherwise, use server-side pagination
-			if (needsAllFosters) {
-				return fetchFosters(profile.organization_id, {
-					fields: [
-						"id",
-						"email",
-						"full_name",
-						"phone_number",
-						"availability",
-						"role",
-						"created_at",
-					],
-					orderBy: "full_name",
-					orderDirection: "asc",
-					checkOffline: true,
-					includeCoordinators: true,
-					// Don't pass limit/offset to fetch all fosters
-					searchTerm,
-					filters,
-				});
-			} else {
-				// Server-side pagination when "currently fostering" filter is not active
-				return fetchFosters(profile.organization_id, {
-					fields: [
-						"id",
-						"email",
-						"full_name",
-						"phone_number",
-						"availability",
-						"role",
-						"created_at",
-					],
-					orderBy: "full_name",
-					orderDirection: "asc",
-					checkOffline: true,
-					includeCoordinators: true,
-					limit: pageSize,
-					offset,
-					searchTerm,
-					filters,
-				});
+		queryFn: async () => {
+			const rows = await fetchFosters(profile.organization_id, {
+				fields: ["id", "organization_id", "email", "full_name", "phone_number", "availability", "role", "created_at"],
+				orderBy: "full_name",
+				orderDirection: "asc",
+				checkOffline: true,
+				includeCoordinators: true,
+				...(needsAllFosters ? {} : { limit: pageSize, offset }),
+				searchTerm,
+				filters,
+			});
+			if (rows.some(row => !matchesContact(row, profile.organization_id))) {
+				throw new Error("Could not verify the directory. Refresh and try again.");
 			}
+			return rows;
 		},
+		refetchInterval: 30_000,
+		gcTime: 0,
+		retry: false,
 		enabled: isCoordinator,
 	});
 
@@ -542,7 +518,7 @@ export default function FostersList() {
 
 	const isLoading = isLoadingFosters;
 	const isRefetching = isRefetchingFosters;
-	const isError = isErrorFosters;
+	const isError = isErrorFosters || directoryPaused;
 	const error = fostersError;
 
 	// Refetch function
@@ -593,9 +569,8 @@ export default function FostersList() {
 								Unable to load fosters right now.
 							</p>
 							<p className="text-sm mb-4">
-								{error instanceof Error
-									? error.message
-									: "Unknown error"}
+								{directoryPaused ? "Reconnect to refresh the directory." :
+									error instanceof Error ? error.message : "Please try again."}
 							</p>
 							<button
 								type="button"

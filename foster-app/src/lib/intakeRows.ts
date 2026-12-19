@@ -23,3 +23,26 @@ export function missingIntakeRows(rows: IntakeRow[], saved: Record<string, unkno
 	}
 	return [...pending.values()];
 }
+
+type CountRow = {
+	name: string;
+	sex: string;
+	lifeStage: string;
+	status: string;
+	fosterVisibility: string;
+};
+
+// Never turn a paste such as "2.5" into 25, or truncate filled rows
+// when a coordinator is correcting the count on a small screen.
+export function reviewIntakeCount(input: string, rows: CountRow[], limit: number) {
+	const value = input.trim();
+	const count = Number(value);
+	if (!/^\d+$/.test(value) || !Number.isSafeInteger(count) || count > limit) {
+		return { error: `Enter a whole number from 0 to ${limit}.` } as const;
+	}
+	if (rows.slice(count).some(row => row.name.trim() || row.sex || row.lifeStage ||
+		row.status !== "in_shelter" || row.fosterVisibility !== "available_now")) {
+		return { error: "This would discard animal details. Remove those animals individually or keep the current count." } as const;
+	}
+	return { count } as const;
+}

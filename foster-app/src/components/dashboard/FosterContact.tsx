@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { supabase } from "../../lib/supabase";
-import { fosterPhone } from "../../lib/fosterPhone";
+import { fosterPhone, matchesContact } from "../../lib/fosterPhone";
 import Button from "../ui/Button";
 
 type Contact = { previous: string | null; draft: string };
@@ -13,14 +13,32 @@ export default function FosterContact({ id, org }: { id: string; org: string }) 
 	const [error, setError] = useState("");
 	const [status, setStatus] = useState("");
 	const [stale, setStale] = useState(false);
+	const [checking, setChecking] = useState(false);
 
 	function close(message = "") {
 		setOpen(false);
+		setChecking(false);
 		setContact(null);
 		setError("");
 		setStatus(message);
 		setStale(false);
 		toggle.current?.focus();
+	}
+
+	async function loadNumber(): Promise<string | null> {
+		const { data, error } = await supabase.from("profiles")
+			.select("id,organization_id,role,phone_number").eq("id", id).eq("organization_id", org)
+			.eq("role", "foster").single();
+		if (error || !matchesContact(data, org, id) || data.role !== "foster" || data.phone_number === undefined) {
+			throw new Error("Could not verify the contact.");
+		}
+		return data.phone_number;
+	}
+
+	function markStale() {
+		setChecking(false);
+		setStale(true);
+		setError("Your number changed elsewhere. Reloading replaces this draft with the latest number.");
 	}
 
 	// Fetch on demand. A background profile refresh must not replace a draft.
@@ -30,13 +48,8 @@ export default function FosterContact({ id, org }: { id: string; org: string }) 
 		setError("");
 		setStatus("");
 		try {
-			const { data, error } = await supabase.from("profiles")
-				.select("phone_number").eq("id", id).eq("organization_id", org)
-				.eq("role", "foster").single();
-			if (error || !data || (data.phone_number !== null && typeof data.phone_number !== "string")) {
-				throw new Error();
-			}
-			setContact({ previous: data.phone_number, draft: data.phone_number ?? "" });
+			const previous = await loadNumber();
+			setContact({ previous, draft: previous ?? "" });
 			setStale(false);
 		} catch {
 			setError("Could not load your number. Check your connection and try again.");
@@ -57,21 +70,29 @@ export default function FosterContact({ id, org }: { id: string; org: string }) 
 			return;
 		}
 		if (phone === contact.previous) return close("No changes to save.");
-		if (!navigator.onLine) return setError("You’re offline. Reconnect and save again.");
+		if (!navigator.onLine) {
+			return setError(checking ? "Reconnect to check the save." : "You’re offline. Reconnect and save again.");
+		}
 		setBusy(true);
 		try {
-			const { data, error } = await supabase.rpc("save_foster_phone", {
-				p_id: id, p_org: org, p_previous: contact.previous, p_phone: phone,
-			});
-			if (error?.code === "PT409") {
-				setStale(true);
-				setError("Your number changed elsewhere. Reloading replaces this draft with the latest number.");
-				return;
+			if (!checking) {
+				const { data, error } = await supabase.rpc("save_foster_phone", {
+					p_id: id, p_org: org, p_previous: contact.previous, p_phone: phone,
+				});
+				if (error?.code === "PT409") return markStale();
+				if (!error && data === id) return close(phone ? "Phone number saved." : "Phone number removed.");
 			}
-			if (error || data !== id) throw new Error();
-			close(phone ? "Phone number saved." : "Phone number removed.");
+
+			// A lost reply can follow a commit. If verification is also offline,
+			// lock the draft and let the next attempt repeat only the read.
+			const saved = await loadNumber();
+			if (saved === phone) return close(phone ? "Phone number saved." : "Phone number removed.");
+			if (saved !== contact.previous) return markStale();
+			setChecking(false);
+			setError("Could not confirm the save. The previous number is unchanged. Review your draft and retry.");
 		} catch {
-			setError("Could not confirm the save. Check your connection and retry.");
+			setChecking(true);
+			setError("Could not verify your number. Check the save when connected. This will not resend your changes.");
 		} finally {
 			setBusy(false);
 		}
@@ -103,7 +124,7 @@ export default function FosterContact({ id, org }: { id: string; org: string }) 
 						<label className="block text-sm font-medium" htmlFor="foster-phone">Phone number (optional)</label>
 						<input id="foster-phone" type="tel" autoComplete="tel" aria-describedby="phone-help"
 							className="min-h-11 w-full rounded-lg border border-gray-400 px-3 text-base"
-							value={contact.draft} readOnly={busy || stale}
+							value={contact.draft} readOnly={busy || stale || checking}
 							onChange={event => {
 								setContact({ ...contact, draft: event.target.value });
 								setError("");
@@ -113,7 +134,7 @@ export default function FosterContact({ id, org }: { id: string; org: string }) 
 								<Button type="button" className="min-h-11" disabled={busy} onClick={read}>Reload number</Button>
 							) : (
 								<Button type="submit" className="min-h-11" disabled={busy}>
-									{busy ? "Saving…" : "Save number"}
+									{checking ? (busy ? "Checking…" : "Check save") : busy ? "Saving…" : "Save number"}
 								</Button>
 							)}
 							<Button type="button" className="min-h-11" variant="outline" disabled={busy} onClick={() => close()}>

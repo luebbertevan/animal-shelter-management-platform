@@ -26,9 +26,9 @@ const setup = fixture(path.join(__dirname, "../../supabase/tests/pilot_fixture.s
 // Only fixed statements reach PostgreSQL. Preserve microsecond versions
 // via JSON so changes to the reviewed membership cannot be rounded away.
 const reads = {
-	profiles: "select to_jsonb(p) as item from profiles p where organization_id=md5('one')::uuid",
-	animals: "select to_jsonb(a) as item from animals a where id in (md5('bean')::uuid, md5('pea')::uuid)",
-	animal_groups: "select to_jsonb(g) as item from animal_groups g where id=md5('litter')::uuid",
+	profiles: "select to_jsonb(p) as item from profiles p",
+	animals: "select to_jsonb(a) as item from animals a where created_by=md5('lead')::uuid",
+	animal_groups: "select to_jsonb(g) as item from animal_groups g where created_by=md5('lead')::uuid",
 	appointments: "select to_jsonb(a) as item from appointments a order by starts_at,id",
 	foster_requests: `select to_jsonb(r) || jsonb_build_object('profiles',p,'animal_groups',g) as item
 		from foster_requests r join profiles p on p.id=r.foster_profile_id
@@ -42,6 +42,8 @@ const reads = {
 		as item from messages m join profiles p on p.id=m.sender_id order by created_at desc`,
 };
 const calls = {
+	save_foster_phone: ["id","org","previous","phone"],
+	save_group_membership: ["organization_id","group_id","save_id","draft"],
 	archive_animal_group: ["org","id","version","versions","return"],
 	restore_archived_record: ["org","kind","id","archived_at"],
 	list_record_archive: ["org","kind"],
@@ -116,10 +118,14 @@ async function serve(route, sessions, admin) {
 			const result = await query("select to_jsonb(r) as item from list_record_archive($1,$2) r", [body.p_org, body.p_kind]);
 			return reply(result.rows.map(row => row.item));
 		}
+		if (target === "save_group_membership") session.groups.push(body);
+		if (target === "save_foster_phone") session.phoneWrites++;
 		const edit = target === "save_foster_materials";
 		if (edit) session.edits++;
 		try {
 			const result = await query(`select to_jsonb(${target}(${params})) as item`, keys.map(k => body[k]));
+			if (target === "save_group_membership" && session.groups.length === 1) return route.abort("failed");
+			if (target === "save_foster_phone" && session.phoneWrites === 1) return route.abort("failed");
 			if (edit && session.edits === 1) return route.abort("failed");
 			return reply(result.rows[0].item);
 		} catch (error) {
@@ -164,6 +170,93 @@ async function login(page, actor) {
 	await page.getByLabel("Password").fill("fixture-only");
 	await button(page, "Log in").click();
 	await page.waitForURL("**/dashboard");
+}
+
+async function contactWalkthrough(home, lead, other, sessions) {
+	const phone = "(303) 555-0100";
+	const toggle = button(home, "My phone number");
+	const field = home.getByLabel("Phone number (optional)");
+	await toggle.click();
+	await field.fill("555");
+	await field.press("Enter");
+	await home.getByText(/Use 7 to 15 digits/).waitFor();
+	assert.equal(sessions.pilot.phoneWrites, 0);
+	await field.fill(phone);
+	await field.press("Enter");
+	// The first reply was lost after commit. Verify by reading, never replay.
+	await home.getByText("Phone number saved.").waitFor();
+	assert.equal(sessions.pilot.phoneWrites, 1);
+
+	const detail = origin + "/fosters/" + sessions.pilot.id;
+	const directory = await lead.context().newPage();
+	await directory.clock.install();
+	await directory.goto(origin + "/fosters");
+	await lead.goto(detail);
+	for (const page of [directory, lead]) {
+		await page.getByText(phone, { exact: true }).waitFor();
+		assert.equal(await page.locator('input[type="tel"]').count(), 0);
+	}
+	// Check the profile policy without URL filters, then the deep link in
+	// a separate coordinator session from the other organization.
+	for (const actor of [sessions.other, sessions.neighbor]) {
+		const result = await actor.db.query("select phone_number from profiles where id=$1", [sessions.pilot.id]);
+		assert.equal(result.rowCount, 0);
+	}
+	await login(other, "other");
+	await other.goto(detail);
+	await other.getByText("Could not verify this contact.").waitFor();
+	assert.doesNotMatch(await other.locator("body").innerText(), /555-0100|Pilot Home|pilot@example/);
+	await other.context().close();
+
+	await toggle.click();
+	await field.waitFor();
+	assert.equal(await field.inputValue(), phone);
+	await field.fill("");
+	await field.press("Enter");
+	await home.getByText("Phone number removed.").waitFor();
+	assert.equal(sessions.pilot.phoneWrites, 2);
+	for (const page of [directory, lead]) {
+		await page.clock.fastForward(31_000);
+		await page.getByText(phone, { exact: true }).waitFor({ state: "detached" });
+		await page.getByText("Pilot Home", { exact: true }).first().waitFor();
+	}
+	await directory.close();
+}
+
+async function groupIntake(lead, sessions, admin) {
+	await lead.goto(origin + "/groups/new");
+	await lead.getByLabel("Group Name").fill("Bean and Pea");
+	const count = lead.getByLabel("Number of animals");
+	const create = button(lead, "Create Group");
+	await count.fill("2.5");
+	await create.click();
+	await lead.getByText(/Enter a whole number/).waitFor();
+	assert.equal(sessions.lead.groups.length, 0);
+	await count.fill("2");
+	await count.press("Enter");
+	const name = index => lead.getByRole("textbox", { name: "Name for animal " + index, exact: true });
+	await name(1).fill("Bean");
+	await name(2).fill("Pea");
+	await count.fill("1");
+	await count.press("Enter");
+	await lead.getByText(/would discard animal details/).waitFor();
+	await button(lead, "Keep current count (2)").click();
+	assert.equal(await name(2).inputValue(), "Pea");
+	await create.click();
+	await lead.getByText(/Could not confirm the group save/).waitFor();
+	await create.click();
+	const pair = sessions.lead.groups[0].p_group_id;
+	await lead.waitForURL("**/groups/" + pair);
+	assert.equal(sessions.lead.groups.length, 2);
+	assert.deepEqual(sessions.lead.groups[0], sessions.lead.groups[1]);
+	const groups = await admin.query("select id,animal_ids from animal_groups where created_by=$1", [sessions.lead.id]);
+	const animals = await admin.query("select id,name,group_id,status,foster_visibility from animals where created_by=$1 order by name", [sessions.lead.id]);
+	assert.deepEqual(animals.rows.map(row => row.name), ["Bean", "Pea"]);
+	assert.ok(animals.rows.every(row => row.group_id === pair && row.status === "in_shelter" &&
+		row.foster_visibility === "available_now"));
+	const [bean, pea] = animals.rows.map(row => row.id);
+	assert.deepEqual(groups.rows, [{ id: pair, animal_ids: [bean, pea] }]);
+	return { pair, bean, pea };
 }
 
 const visit = (page, kind) => page.locator("main li").filter({ has: page.getByRole("heading", { name: kind }) });
@@ -379,27 +472,23 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 	await editor.close();
 }
 
-test("placement, mixed appointments, adoption photos, transfer, archive and account switch", () =>
+test("onboarding, scoped contact, group intake, placement, scheduling, adoption, transfer, archive and account switch", () =>
 	withCluster(setup, async (leadDB, homeDB, config) => {
 		const admin = new Client(config);
 		const neighbor = new Client(config);
+		const other = new Client(config);
 		const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, channel: process.env.BROWSER_CHANNEL });
 		try {
-			await Promise.all([admin.connect(), neighbor.connect()]);
+			await Promise.all([admin.connect(), neighbor.connect(), other.connect()]);
+			await other.query("set role authenticated; select set_config('test.uid',md5('other'),false)");
 			await neighbor.query("set role authenticated; select set_config('test.uid',md5('neighbor'),false)");
 			await homeDB.query("select set_config('test.uid',md5('pilot'),false)");
 			const sessions = {};
-			for (const [name, db] of Object.entries({ lead: leadDB, pilot: homeDB, neighbor })) {
+			for (const [name, db] of Object.entries({ lead: leadDB, pilot: homeDB, neighbor, other })) {
 				sessions[name] = { db, ready: Promise.resolve(), id: (await db.query("select auth.uid()")).rows[0].uid };
 			}
-			const { pair, bean, pea } = (await leadDB.query(`select md5('litter')::uuid pair,
-				md5('bean')::uuid bean, md5('pea')::uuid pea`)).rows[0];
-			await leadDB.query("select save_group_membership(md5('one')::uuid,$1,md5('intake')::uuid,$2)", [pair, {
-				animal_ids: [bean, pea], priority: false, versions: {}, name: "Bean and Pea", photos: [],
-				intake: [[bean,"Bean"],[pea,"Pea"]].map(([id,name]) =>
-					({ id, name, status: "in_shelter", foster_visibility: "available_now" })),
-			}]);
-
+			sessions.lead.groups = [];
+			sessions.pilot.phoneWrites = 0;
 			Object.assign(sessions.pilot, { rejectedResponses: 0, uploads: [], objects: new Map(), edits: 0 });
 			const errors = [];
 			async function mobile() {
@@ -429,6 +518,8 @@ test("placement, mixed appointments, adoption photos, transfer, archive and acco
 			await admin.query("update auth.users set email_confirmed_at=now() where email='pilot@example.invalid'");
 			await Promise.all([login(home, "pilot"), login(lead, "lead")]);
 
+			await contactWalkthrough(home, lead, await mobile(), sessions);
+			const { pair, bean, pea } = await groupIntake(lead, sessions, admin);
 			await home.goto(origin + "/groups/" + pair);
 			await button(home, "Request to Foster").click();
 			const request = home.getByRole("dialog");
@@ -488,6 +579,6 @@ test("placement, mixed appointments, adoption photos, transfer, archive and acco
 			assert.deepEqual(errors, []);
 		} finally {
 			await browser.close();
-			await Promise.allSettled([admin.end(), neighbor.end()]);
+			await Promise.allSettled([admin.end(), neighbor.end(), other.end()]);
 		}
 	}));

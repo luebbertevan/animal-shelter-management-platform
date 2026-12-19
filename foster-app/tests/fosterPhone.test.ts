@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fosterPhone } from "../src/lib/fosterPhone";
+import { fosterPhone, matchesContact } from "../src/lib/fosterPhone";
 
 test("an empty phone removes the optional contact", () => {
 	for (const input of ["", "  ", "\t"]) expect(fosterPhone(input)).toBeNull();
@@ -16,4 +16,15 @@ test("rejects malformed or overlong numbers without echoing contact data", () =>
 		"303" + "-".repeat(30) + "5550100", "++13035550100", "3035550100-"]) {
 		expect(() => fosterPhone(input)).toThrow(/Use 7 to 15 digits/);
 	}
+});
+
+test("a contact must match the active organization and any requested person", () => {
+	const row = { id: "home", role: "foster", organization_id: "one", phone_number: null };
+	expect(matchesContact(row, "one", "home")).toBe(true);
+	expect(matchesContact({ ...row, role: "coordinator" }, "one")).toBe(true);
+	expect(matchesContact(row, "two")).toBe(false);
+	expect(matchesContact(row, "one", "neighbor")).toBe(false);
+	expect(matchesContact({ ...row, role: "unknown" }, "one")).toBe(false);
+	expect(matchesContact({ ...row, phone_number: {} }, "one")).toBe(false);
+	expect(matchesContact(null, "one")).toBe(false);
 });

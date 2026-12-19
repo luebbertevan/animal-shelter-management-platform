@@ -10,3 +10,15 @@ export function fosterPhone(value: string): string | null {
 	}
 	return phone;
 }
+
+// The same directory can include coordinator cards. Check identity and scope
+// before rendering contact information from a list, deep link or editor.
+export function matchesContact(
+	row: { id?: string; organization_id?: string; role?: string; phone_number?: unknown } | null,
+	org: string, id?: string
+) {
+	return !!row?.id && !!org && row.organization_id === org &&
+		(id === undefined || row.id === id) &&
+		(row.role === "foster" || row.role === "coordinator") &&
+		(row.phone_number == null || typeof row.phone_number === "string");
+}

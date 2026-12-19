@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { reviewIntakeCount } from "../../lib/intakeRows";
+import { useId, useState, useMemo } from "react";
 import type { BulkAddAnimalRow } from "../../hooks/useBulkAddRows";
 import type { AnimalStatus } from "../../types";
 import { animalStatusDropdownOptionsStandard } from "../../lib/animalStatusOptions";
@@ -56,8 +57,9 @@ export default function BulkAddAnimalRows({
 	disabled = false,
 	showPerRowStatusVisibility = false,
 }: BulkAddAnimalRowsProps) {
-	const [inputValue, setInputValue] = useState(String(rows.length));
-	const [isEditing, setIsEditing] = useState(false);
+	const [countDraft, setCountDraft] = useState<string | null>(null);
+	const countErrorId = useId();
+	const countError = countDraft === null ? undefined : reviewIntakeCount(countDraft, rows, maxRows).error;
 
 	// Track which rows had visibility set manually; don't overwrite with status→visibility sync (precedent: group form)
 	const [visibilityManuallySetRowIds, setVisibilityManuallySetRowIds] =
@@ -76,30 +78,20 @@ export default function BulkAddAnimalRows({
 		return next;
 	}, [visibilityManuallySetRowIds, rowIdSet]);
 
-	// Derive display value when not editing so we don't need an effect to sync from rows.length
-	const displayValue = isEditing ? inputValue : String(rows.length);
-
-	const commitInputValue = () => {
-		setIsEditing(false);
-		const parsed = parseInt(inputValue, 10);
-		if (isNaN(parsed) || inputValue.trim() === "") {
-			setInputValue(String(rows.length));
-		} else {
-			onSetRowCount(parsed);
-			// Use parsed, not rows.length: parent hasn't re-rendered yet, so rows.length is stale.
-			// Prevents Enter-then-blur from committing the old count again.
-			setInputValue(String(parsed));
+	function commitCount(value: string) {
+		const result = reviewIntakeCount(value, rows, maxRows);
+		if (result.count === undefined) {
+			setCountDraft(value);
+			return;
 		}
-	};
+		setCountDraft(null);
+		if (result.count !== rows.length) onSetRowCount(result.count);
+	}
 
-	const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
-		setIsEditing(true);
-		setInputValue(String(rows.length));
-		// Skip select() on touch devices to avoid mobile Chrome showing the context menu on the selection
-		if (typeof window !== "undefined" && !("ontouchstart" in window)) {
-			e.target.select();
-		}
-	};
+	function removeRow(id: string) {
+		setCountDraft(null);
+		onRemoveRow(id);
+	}
 
 	// One-directional sync: changing status auto-updates visibility unless user set visibility manually (same as group form)
 	const handleStatusChange = (rowId: string, value: string) => {
@@ -133,7 +125,7 @@ export default function BulkAddAnimalRows({
 				<div className="inline-flex items-center border border-gray-300 rounded-md">
 					<button
 						type="button"
-						onClick={() => onSetRowCount(rows.length - 1)}
+						onClick={() => commitCount(String(rows.length - 1))}
 						disabled={disabled || rows.length === 0}
 						className="min-w-11 min-h-11 px-2 py-1 text-gray-500 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-l-md transition-colors"
 						aria-label="Decrease count"
@@ -144,30 +136,32 @@ export default function BulkAddAnimalRows({
 						type="text"
 						aria-label="Number of animals"
 						inputMode="numeric"
-						pattern="[0-9]*"
-						value={displayValue}
-						onChange={(e) => {
-							const raw = e.target.value.replace(/[^0-9]/g, "");
-							setInputValue(raw);
+						value={countDraft ?? String(rows.length)}
+						aria-invalid={!!countError}
+						aria-describedby={countError ? countErrorId : undefined}
+						ref={input => { input?.setCustomValidity(countError ?? ""); }}
+						onChange={event => setCountDraft(event.target.value)}
+						onBlur={() => {
+							if (countDraft !== null) commitCount(countDraft);
 						}}
-						onBlur={commitInputValue}
-						onKeyDown={(e) => {
-							if (e.key === "Enter") {
-								e.preventDefault();
-								commitInputValue();
-								// Blur so we leave "editing" mode; otherwise focus stays and
-								// displayValue stays rows.length, so keystrokes update inputValue
-								// but the input still shows the old count until next commit.
-								(e.target as HTMLInputElement).blur();
+						onKeyDown={event => {
+							if (event.key === "Enter") {
+								event.preventDefault();
+								if (!countError) event.currentTarget.blur();
+							} else if (event.key === "Escape") {
+								event.preventDefault();
+								setCountDraft(null);
 							}
 						}}
-						onFocus={handleFocus}
+						onFocus={event => {
+							if (!("ontouchstart" in window)) event.target.select();
+						}}
 						disabled={disabled}
-						className="w-12 text-center text-sm py-1 border-x border-gray-300 focus:outline-none focus:ring-1 focus:ring-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
+						className="w-14 min-h-11 text-center text-base py-1 border-x border-gray-300 focus:outline-none focus:ring-1 focus:ring-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
 					/>
 					<button
 						type="button"
-						onClick={() => onSetRowCount(rows.length + 1)}
+						onClick={() => commitCount(String(rows.length + 1))}
 						disabled={disabled || !canAddMore}
 						className="min-w-11 min-h-11 px-2 py-1 text-gray-500 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-r-md transition-colors"
 						aria-label="Increase count"
@@ -177,6 +171,14 @@ export default function BulkAddAnimalRows({
 				</div>
 			</div>
 
+			{countError && (
+				<div className="mb-3 text-sm text-red-800">
+					<p id={countErrorId} role="alert">{countError}</p>
+					<button type="button" className="min-h-11 underline" onClick={() => setCountDraft(null)}>
+						Keep current count ({rows.length})
+					</button>
+				</div>
+			)}
 			{rows.length > 0 && (
 				<div className="space-y-3 sm:space-y-0">
 					{/* Desktop table header */}
@@ -342,7 +344,7 @@ export default function BulkAddAnimalRows({
 									</div>
 									<button
 										type="button"
-										onClick={() => onRemoveRow(row.id)}
+										onClick={() => removeRow(row.id)}
 										disabled={disabled}
 										className="ml-2 p-1 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
 										aria-label={`Remove animal ${index + 1}`}
@@ -416,7 +418,7 @@ export default function BulkAddAnimalRows({
 									</select>
 									<button
 										type="button"
-										onClick={() => onRemoveRow(row.id)}
+										onClick={() => removeRow(row.id)}
 										disabled={disabled}
 										className="p-1.5 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
 										aria-label={`Remove animal ${index + 1}`}
@@ -529,7 +531,7 @@ export default function BulkAddAnimalRows({
 									</select>
 									<button
 										type="button"
-										onClick={() => onRemoveRow(row.id)}
+										onClick={() => removeRow(row.id)}
 										disabled={disabled}
 										className="p-1.5 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
 										aria-label={`Remove animal ${index + 1}`}
@@ -549,7 +551,7 @@ export default function BulkAddAnimalRows({
 					{canAddMore ? (
 						<button
 							type="button"
-							onClick={onAddRow}
+							onClick={() => { setCountDraft(null); onAddRow(); }}
 							disabled={disabled}
 							className="inline-flex items-center gap-1.5 text-sm font-medium text-pink-600 hover:text-pink-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 						>
