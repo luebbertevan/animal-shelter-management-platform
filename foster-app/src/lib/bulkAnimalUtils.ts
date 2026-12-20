@@ -1,3 +1,4 @@
+import { intakeStage } from "./intakeRows";
 import { saveIntake } from "./animalIntake";
 import type { BulkAddAnimalRow } from "../hooks/useBulkAddRows";
 import type { GroupFormMessageState } from "./groupUtils";
@@ -5,6 +6,7 @@ import type { GroupFormMessageState } from "./groupUtils";
 export interface BulkCreateOptions {
 	organizationId: string;
 	createdBy: string;
+	sharedStage?: string;
 	groupStatus?: string;
 	groupFosterVisibility?: string;
 }
@@ -48,7 +50,7 @@ export function bulkInserts(rows: BulkAddAnimalRow[], options: BulkCreateOptions
 		name: row.name.trim() || null,
 		species: "cat" as const,
 		sex_spay_neuter_status: row.sex || null,
-		life_stage: row.lifeStage || null,
+		life_stage: intakeStage(row.lifeStage, options.sharedStage),
 		status: options.groupStatus || row.status || "in_shelter",
 		foster_visibility:
 			options.groupFosterVisibility ||

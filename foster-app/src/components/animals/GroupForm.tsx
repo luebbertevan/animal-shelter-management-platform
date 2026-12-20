@@ -17,7 +17,7 @@ import ErrorMessage from "../ui/ErrorMessage";
 import InfoTooltip from "../ui/InfoTooltip";
 import LoadingSpinner from "../ui/LoadingSpinner";
 import AnimalCard from "./AnimalCard";
-import BulkAddAnimalRows from "./BulkAddAnimalRows";
+import BulkAddAnimalRows, { type SharedStage } from "./BulkAddAnimalRows";
 import PhotoUpload from "./PhotoUpload";
 import Pagination from "../shared/Pagination";
 import SearchInput from "../shared/SearchInput";
@@ -114,6 +114,7 @@ interface GroupFormProps {
 	onAnimalPageChange?: (page: number) => void;
 
 	// Bulk add animals
+	sharedStage?: SharedStage;
 	bulkAddRows?: BulkAddAnimalRow[];
 	onBulkAddRow?: () => void;
 	onBulkRemoveRow?: (id: string) => void;
@@ -181,6 +182,7 @@ export default function GroupForm({
 	animalItemsPerPage,
 	onAnimalPageChange,
 	// Bulk add props
+	sharedStage,
 	bulkAddRows = [],
 	onBulkAddRow,
 	onBulkRemoveRow,
@@ -330,178 +332,190 @@ export default function GroupForm({
 		hasFosterVisibilityConflictComputed && !stagedFosterVisibilityForAll;
 
 	return (
-		<form onSubmit={onSubmit} className="space-y-6">
-			<Input
-				label="Group Name"
-				type="text"
-				value={formState.name}
-				onChange={(e) => setName(e.target.value)}
-				placeholder="Enter group name (optional)"
-				disabled={loading}
-				autoComplete="off"
-				error={errors.name}
-			/>
+		<form onSubmit={onSubmit} className="space-y-4 text-[#183D47]">
+			<div className="space-y-3 rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-5">
+				{/* Bulk Add Animals Section */}
+				{onBulkAddRow && onBulkRemoveRow && onBulkUpdateRow && onBulkSetRowCount && (
+					<BulkAddAnimalRows
+						sharedStage={sharedStage}
+						rows={bulkAddRows}
+						onAddRow={onBulkAddRow}
+						onRemoveRow={onBulkRemoveRow}
+						onUpdateRow={onBulkUpdateRow}
+						onSetRowCount={onBulkSetRowCount}
+						canAddMore={bulkCanAddMore}
+						maxRows={bulkMaxRows}
+						disabled={loading}
+					/>
+				)}
 
-			<Textarea
-				label="Description"
-				value={formState.description}
-				onChange={(e) => setDescription(e.target.value)}
-				placeholder="Enter group description (optional)"
-				rows={4}
-				disabled={loading}
-				error={errors.description}
-			/>
+				{/* Photo Upload Section */}
+				<PhotoUpload
+					maxPhotos={10}
+					onPhotosChange={onPhotosChange}
+					existingPhotos={existingPhotos}
+					onRemovePhoto={onRemovePhoto}
+					disabled={loading}
+					error={photoError}
+				/>
 
-			<Toggle
-				label="High Priority"
-				checked={formState.priority}
-				onChange={setPriority}
-				disabled={loading}
-			/>
+				{sharedStage && <p className="text-sm text-slate-600">Use a group photo you can share with fosters. Leave names and ages blank if unknown.</p>}
+			</div>
 
-			{/* Photo Upload Section */}
-			<PhotoUpload
-				maxPhotos={10}
-				onPhotosChange={onPhotosChange}
-				existingPhotos={existingPhotos}
-				onRemovePhoto={onRemovePhoto}
-				disabled={loading}
-				error={photoError}
-			/>
+			<div className="grid items-start gap-3 sm:grid-cols-2">
+				<Input
+					className="min-h-11 bg-white border-[#93AEAE]! focus:ring-[#183D47]! placeholder:text-slate-500"
+					label="Group Name"
+					type="text"
+					value={formState.name}
+					onChange={(e) => setName(e.target.value)}
+					placeholder={sharedStage && hasAnyAnimalsStaged ? `Group of ${selectedAnimalIds.length + bulkAddRows.length}` : "Enter group name (optional)"}
+					disabled={loading}
+					autoComplete="off"
+					error={errors.name}
+				/>
 
-			{/* Bulk Add Animals Section */}
-			{onBulkAddRow && onBulkRemoveRow && onBulkUpdateRow && onBulkSetRowCount && (
-				<BulkAddAnimalRows
-					rows={bulkAddRows}
-					onAddRow={onBulkAddRow}
-					onRemoveRow={onBulkRemoveRow}
-					onUpdateRow={onBulkUpdateRow}
-					onSetRowCount={onBulkSetRowCount}
-					canAddMore={bulkCanAddMore}
-					maxRows={bulkMaxRows}
+				<Textarea
+					className="bg-white border-[#93AEAE]! focus:ring-[#183D47]! placeholder:text-slate-500"
+					label="Description"
+					value={formState.description}
+					onChange={(e) => setDescription(e.target.value)}
+					placeholder="Enter group description (optional)"
+					rows={sharedStage ? 2 : 4}
+					disabled={loading}
+					error={errors.description}
+				/>
+
+				<Toggle
+					label="High Priority"
+					checked={formState.priority}
+					onChange={setPriority}
 					disabled={loading}
 				/>
-			)}
 
-			{/* Set all animals status dropdown */}
-			{hasAnyAnimalsStaged && (
-				<div>
-					<div className="flex items-center gap-1.5 mb-1">
-						<label
-							htmlFor="group-form-set-all-status"
-							className="text-sm font-medium text-gray-700"
-						>
-							Set all animals status
-						</label>
-						<InfoTooltip
-							content="Animals in the same group are allowed to have different statuses"
-							ariaLabel="Status info"
-						/>
-					</div>
-					<Select
-						id="group-form-set-all-status"
-						label={undefined}
-						value={statusDropdownValue}
-						onChange={(e) =>
-							setStagedStatusForAll(
-								(e.target.value || "") as AnimalStatus | ""
-							)
-						}
-						options={[
-							{ value: "", label: "Select..." },
-							...animalStatusDropdownOptionsStandard(),
-						]}
-						disabled={loading}
-					/>
-					{hasMismatchFromCurrentStatus && (
-						<p className="mt-1 text-sm text-yellow-700">
-							{stagedStatusForAll
-								? "All animals in this group will be set to this status."
-								: "Grouped animals have different statuses."}
-						</p>
-					)}
-				</div>
-			)}
-
-			{/* Set all animals visibility on Fosters Needed page dropdown */}
-			{hasAnyAnimalsStaged && (
-				<div>
-					<div className="flex items-center gap-1.5 mb-1">
-						<label
-							htmlFor="group-form-set-all-visibility"
-							className="text-sm font-medium text-gray-700"
-						>
-							Set all animals visibility on Fosters Needed page
-						</label>
-						<InfoTooltip
-							content="Animals in a group must have the same visibility on Fosters Needed page."
-							ariaLabel="Visibility info"
-						/>
-					</div>
-					<Select
-						id="group-form-set-all-visibility"
-						label={undefined}
-						value={visibilityDropdownValue}
-						onChange={(e) => {
-							const value = (e.target.value ||
-								"") as FosterVisibility | "";
-							setStagedFosterVisibilityForAll(value);
-							setUserHasClearedVisibility(value === "");
-						}}
-						options={[
-							{ value: "", label: "Select..." },
-							{ value: "available_now", label: "Available Now" },
-							{
-								value: "available_future",
-								label: "Available Future",
-							},
-							{
-								value: "foster_pending",
-								label: "Foster Pending",
-							},
-							{ value: "not_visible", label: "Not Visible" },
-						]}
-						disabled={loading}
-						error={
-							hasFosterVisibilityConflictComputed &&
-							!stagedFosterVisibilityForAll
-								? errors.fosterVisibility
-								: undefined
-						}
-					/>
-					{hasFosterVisibilityConflictComputed &&
-					!stagedFosterVisibilityForAll ? (
-						<div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-md">
-							<p className="text-sm text-red-700">
-								Animals in a group must have the same
-								visibility on Fosters Needed page
-							</p>
+			</div>
+			<div className="grid items-start gap-3 sm:grid-cols-2">
+				{/* Status for all animals dropdown */}
+				{hasAnyAnimalsStaged && (
+					<div>
+						<div className="flex items-center gap-1.5 mb-1">
+							<label
+								htmlFor="group-form-set-all-status"
+								className="text-sm font-medium text-gray-700"
+							>
+								Status for all animals
+							</label>
+							<InfoTooltip
+								content="Animals in the same group are allowed to have different statuses"
+								ariaLabel="Status info"
+							/>
 						</div>
-					) : stagedFosterVisibilityForAll &&
-					  (hasConflictFromCurrentVisibility ||
-						sharedVisibilityFromCurrentOnly !==
-							stagedFosterVisibilityForAll) ? (
-						<p className="mt-2 text-sm text-yellow-700">
-							All animals in this group will be set to this
-							visibility.
-						</p>
-					) : stagedFosterVisibilityForAll &&
-					  sharedVisibilityFromCurrentOnly ===
-						stagedFosterVisibilityForAll &&
-					  selectedAnimalIds.length + (bulkAddRows?.length ?? 0) >
-						1 ? (
-						<p className="mt-2 text-sm text-green-700">
-							All grouped animals match this visibility.
-						</p>
-					) : null}
-				</div>
-			)}
+						<Select
+							className="min-h-11 border-[#93AEAE]! focus:ring-[#183D47]!"
+							id="group-form-set-all-status"
+							label={undefined}
+							value={statusDropdownValue}
+							onChange={(e) =>
+								setStagedStatusForAll(
+									(e.target.value || "") as AnimalStatus | ""
+								)
+							}
+							options={[
+								{ value: "", label: "Select..." },
+								...animalStatusDropdownOptionsStandard(),
+							]}
+							disabled={loading}
+						/>
+						{hasMismatchFromCurrentStatus && (
+							<p className="mt-1 text-sm text-yellow-700">
+								{stagedStatusForAll
+									? "All animals in this group will be set to this status."
+									: "Grouped animals have different statuses."}
+							</p>
+						)}
+					</div>
+				)}
 
-			{/* Animal Selection Section */}
-			<div>
-				<label className="block text-sm font-medium text-gray-700 mb-2">
-					Select Animals
-				</label>
+				{/* Visibility on Fosters Needed dropdown */}
+				{hasAnyAnimalsStaged && (
+					<div>
+						<div className="flex items-center gap-1.5 mb-1">
+							<label
+								htmlFor="group-form-set-all-visibility"
+								className="text-sm font-medium text-gray-700"
+							>
+								Visibility on Fosters Needed
+							</label>
+							<InfoTooltip
+								content="Animals in a group must have the same visibility on Fosters Needed page."
+								ariaLabel="Visibility info"
+							/>
+						</div>
+						<Select
+							className="min-h-11 border-[#93AEAE]! focus:ring-[#183D47]!"
+							id="group-form-set-all-visibility"
+							label={undefined}
+							value={visibilityDropdownValue}
+							onChange={(e) => {
+								const value = (e.target.value ||
+									"") as FosterVisibility | "";
+								setStagedFosterVisibilityForAll(value);
+								setUserHasClearedVisibility(value === "");
+							}}
+							options={[
+								{ value: "", label: onlyBulkAdd ? "Default (available now)" : "Select..." },
+								{ value: "available_now", label: "Available Now" },
+								{
+									value: "available_future",
+									label: "Available Future",
+								},
+								{
+									value: "foster_pending",
+									label: "Foster Pending",
+								},
+								{ value: "not_visible", label: "Not Visible" },
+							]}
+							disabled={loading}
+							error={
+								hasFosterVisibilityConflictComputed &&
+								!stagedFosterVisibilityForAll
+									? errors.fosterVisibility
+									: undefined
+							}
+						/>
+						{hasFosterVisibilityConflictComputed &&
+						!stagedFosterVisibilityForAll ? (
+							<div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-md">
+								<p className="text-sm text-red-700">
+									Animals in a group must have the same
+									visibility on Fosters Needed page
+								</p>
+							</div>
+						) : stagedFosterVisibilityForAll &&
+						  (hasConflictFromCurrentVisibility ||
+							sharedVisibilityFromCurrentOnly !==
+								stagedFosterVisibilityForAll) ? (
+							<p className="mt-2 text-sm text-yellow-700">
+								All animals in this group will be set to this
+								visibility.
+							</p>
+						) : stagedFosterVisibilityForAll &&
+						  sharedVisibilityFromCurrentOnly ===
+							stagedFosterVisibilityForAll &&
+						  selectedAnimalIds.length + (bulkAddRows?.length ?? 0) >
+							1 ? (
+							<p className="mt-2 text-sm text-green-700">
+								All grouped animals match this visibility.
+							</p>
+						) : null}
+					</div>
+				)}
+
+			</div>
+			<details open={!sharedStage} className="rounded-lg border border-[#CCDBD8] bg-white px-3">
+				<summary className="min-h-11 cursor-pointer py-3 font-semibold">
+					Existing animals{selectedAnimalIds.length > 0 && ` · ${selectedAnimalIds.length} selected`}
+				</summary>
 
 				{/* Search and Filters for Animal Selection */}
 				{!isLoadingAnimals && !isErrorAnimals && (
@@ -665,7 +679,7 @@ export default function GroupForm({
 						{errors.animals}
 					</p>
 				)}
-			</div>
+			</details>
 
 			{showVisibilityConflictError && (
 				<ErrorMessage>
@@ -733,8 +747,19 @@ export default function GroupForm({
 				</div>
 			)}
 
-			<div className="flex flex-col sm:flex-row gap-3">
+			<div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#C7D8D6] pt-3">
+				{sharedStage && <p role="status" className="text-sm">
+					<strong>{bulkRowCount} new · {selectedAnimalIds.length} existing</strong>
+					{onlyBulkAdd && <span className="block">{({
+						available_now: "Available now on Fosters Needed",
+						available_future: "Available later on Fosters Needed",
+						foster_pending: "Foster pending",
+						not_visible: "Hidden from Fosters Needed",
+					})[stagedFosterVisibilityForAll || "available_now"]}</span>}
+				</p>}
 				<Button
+					fullWidth={false}
+					className="min-h-11 grow rounded-lg! bg-[#183D47]! hover:bg-[#285965]! disabled:opacity-50 sm:grow-0"
 					type="submit"
 					disabled={loading || showVisibilityConflictError || deleting || showDeleteConfirm}
 				>

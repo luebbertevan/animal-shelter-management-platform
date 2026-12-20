@@ -253,6 +253,7 @@ test("keyboard move requires confirmation and stale rejection keeps the edited g
 test("canceling after a return decision sends nothing until final assignment confirmation", async t => {
 	const { page, state } = await intake(t, "assign");
 	await page.goto("https://app.invalid/groups/new");
+	await page.getByText("Existing animals", { exact: true }).click();
 	for (const name of ["Kitten a", "Kitten b"]) {
 		await page.getByRole("checkbox", { name }).press("Enter");
 	}
@@ -300,4 +301,46 @@ test("invalid intake counts block submission and never truncate entered litterma
 	assert.equal(await count.inputValue(), "2");
 	assert.equal(await second.inputValue(), "Pea");
 	assert.ok(await count.evaluate(input => input.validity.valid));
+});
+
+test("shared stage preserves individual exceptions, manual visibility and one group photo after retry", async t => {
+	const { page, state } = await intake(t, "group");
+	await page.goto("https://app.invalid/groups/new");
+	const count = page.getByLabel("Number of animals");
+	await count.fill("5");
+	await count.press("Enter");
+	const stage = name => page.getByRole("button", { name, exact: true });
+	await stage("Kitten").click();
+	await page.getByText("Individual details (5)").press("Enter");
+	await page.getByLabel("Life stage for animal 1").selectOption("adult");
+	await page.getByLabel("Life stage for animal 2").selectOption("unknown");
+	await page.getByLabel("Name for animal 1").fill("Fern");
+	await stage("Senior").click();
+	await stage("Increase count").click();
+	await stage("Kitten").click();
+	await fits(page);
+	await page.setViewportSize({ width: 320, height: 740 });
+	await page.getByText(/Individual details \(6\).*2 custom stages/).click();
+	const visibility = page.getByLabel("Visibility on Fosters Needed");
+	await visibility.selectOption("not_visible");
+	await page.getByLabel("Status for all animals").selectOption("medical_hold");
+	assert.equal(await visibility.inputValue(), "not_visible");
+	await page.getByText("Hidden from Fosters Needed").waitFor();
+	const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+	await page.locator('input[type="file"]').setInputFiles({
+		name: "synthetic-home.png", mimeType: "image/png", buffer: Buffer.from(png, "base64"),
+	});
+	await page.getByAltText("synthetic-home.png").waitFor();
+	await stage("Create Group").click();
+	await page.getByText(/Could not confirm the group save/).waitFor();
+	await stage("Create Group").click();
+	await page.waitForURL("**/groups/" + state.groupWrites[0].p_group_id);
+	assert.deepEqual(state.groupWrites[0], state.groupWrites[1]);
+	assert.equal(state.uploads.length, 1);
+	assert.doesNotMatch(state.uploads[0], /synthetic-home/);
+	const { intake: rows, photos } = state.groupWrites[0].p_draft;
+	assert.equal(photos.length, 1);
+	assert.deepEqual(rows.map(a => a.life_stage), ["adult", null, "kitten", "kitten", "kitten", "kitten"]);
+	assert.equal(rows[0].name, "Fern");
+	assert.ok(rows.every(a => a.foster_visibility === "not_visible" && a.status === "medical_hold"));
 });

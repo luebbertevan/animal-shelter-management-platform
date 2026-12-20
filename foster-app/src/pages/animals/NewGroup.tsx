@@ -69,6 +69,7 @@ export default function NewGroup() {
 		maxRows: bulkMaxRows,
 	} = useBulkAddRows();
 
+	const [sharedStage, setSharedStage] = useState("");
 	const [loading, setLoading] = useState(false);
 	const [submitError, setSubmitError] = useState<string | null>(null);
 	const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
@@ -538,7 +539,7 @@ export default function NewGroup() {
 				files: selectedPhotos, assignment,
 				status: stagedStatusForAll, visibility: stagedFosterVisibilityForAll,
 				intake: bulkInserts(bulkAddRows, {
-					organizationId: profile.organization_id, createdBy: user.id, ...defaults,
+					organizationId: profile.organization_id, createdBy: user.id, sharedStage, ...defaults,
 				}),
 			});
 		} catch (err) {
@@ -549,25 +550,14 @@ export default function NewGroup() {
 	};
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
-			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-md p-6">
-					<div className="flex flex-wrap items-center justify-between gap-2 mb-6">
-						<h1 className="text-2xl font-bold text-gray-900">
-							Create New Group
-						</h1>
-						<div className="flex items-center gap-2">
-							<Button
-								type="button"
-								variant="outline"
-								onClick={() => navigate("/groups")}
-								className="w-auto py-1 px-2 text-sm whitespace-nowrap"
-							>
-								Cancel
-							</Button>
-						</div>
+		<div className="min-h-screen bg-[#FCFAF6] p-3 text-[#183D47] sm:p-5">
+			<div className="mx-auto max-w-4xl">
+				<div>
+					<div className="mb-3 flex items-center justify-between">
+						<h1 className="border-l-4 border-[#EAA977] pl-3 text-2xl font-bold">New group</h1>
+						<button type="button" disabled={loading} onClick={() => navigate("/groups")}
+							className="min-h-11 px-2 font-semibold underline underline-offset-4">Cancel</button>
 					</div>
-
 					<GroupForm
 						formState={formState}
 						setName={setName}
@@ -616,6 +606,7 @@ export default function NewGroup() {
 						successMessage={null}
 						submitButtonText="Create Group"
 						// Bulk add props
+						sharedStage={{ value: sharedStage, change: setSharedStage }}
 						bulkAddRows={bulkAddRows}
 						onBulkAddRow={bulkAddRow}
 						onBulkRemoveRow={bulkRemoveRow}

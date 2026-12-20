@@ -191,18 +191,18 @@ export default function FostersNeeded() {
 	const activeFilterCount = countActiveFostersNeededFilters(filters);
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
+		<div className="min-h-screen p-4 bg-[#FCFAF6]">
 			<div className="max-w-5xl mx-auto">
 				<div className="mb-6">
 					<div className="flex items-center justify-between mb-2">
-						<h1 className="text-2xl font-bold text-gray-900">
+						<h1 className="border-l-4 border-[#EAA977] pl-3 text-2xl font-bold text-[#183D47]">
 							Fosters Needed
 						</h1>
 						<button
 							type="button"
 							onClick={handleRefetch}
 							disabled={isLoading || isRefetching}
-							className="inline-flex items-center justify-center gap-2 h-11 w-11 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
+							className="inline-flex items-center justify-center gap-2 h-11 w-11 px-0 py-0 sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-[#183D47] bg-white border border-[#93AEAE] rounded-xl hover:bg-[#EFF6F4] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
 							aria-label="Refresh fosters needed"
 						>
 							<ArrowPathIcon
@@ -241,7 +241,7 @@ export default function FostersNeeded() {
 								type="button"
 								onClick={handleRefetch}
 								disabled={isLoading || isRefetching}
-								className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+								className="px-4 py-2 bg-[#183D47] text-white rounded-md hover:bg-[#285965] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 							>
 								Try Again
 							</button>
@@ -272,6 +272,7 @@ export default function FostersNeeded() {
 							<div className="flex items-center gap-2">
 								<SearchInput
 									label="Search animals and groups"
+									placeholder="Search"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}
@@ -299,7 +300,7 @@ export default function FostersNeeded() {
 						{/* Results */}
 						{combinedItems.length > 0 && (
 							<>
-								<div className="grid gap-1.5 grid-cols-1 min-[375px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+								<div className="grid gap-3 grid-cols-1 min-[375px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
 									{paginatedItems.map((item) => {
 										if (item.type === "animal") {
 											const pendingRequest =

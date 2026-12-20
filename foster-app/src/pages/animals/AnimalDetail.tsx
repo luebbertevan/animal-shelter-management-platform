@@ -1,3 +1,4 @@
+import FosterPreview from "../../components/fosters/FosterPreview";
 import { fetchGroupById } from "../../lib/groupQueries";
 import RequestStatus from "../../components/fosters/RequestStatus";
 import { changeAnimalPlacement } from "../../lib/animalPlacement";
@@ -294,9 +295,9 @@ export default function AnimalDetail() {
 
 	if (isLoading) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
-					<div className="bg-white rounded-lg shadow-sm p-6">
+					<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 						<LoadingSpinner message="Loading animal details..." />
 					</div>
 				</div>
@@ -306,7 +307,7 @@ export default function AnimalDetail() {
 
 	if (isError) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
 					<div className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
 						<div className="text-red-700">
@@ -324,9 +325,9 @@ export default function AnimalDetail() {
 
 	if (!animal) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
-					<div className="bg-white rounded-lg shadow-sm p-6">
+					<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 						{isOffline() ? (
 							<div className="text-red-700">
 								<p className="font-medium mb-4">
@@ -553,21 +554,24 @@ export default function AnimalDetail() {
 	};
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
+		<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-sm p-6">
+				<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 					<div className={DETAIL_HEADER_BOTTOM}>
-						<div className="flex items-center justify-between mb-2">
-							<h1 className="min-w-0 [overflow-wrap:anywhere] text-2xl font-bold text-gray-900">
+						<div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+							<h1 className="min-w-0 [overflow-wrap:anywhere] text-2xl font-bold text-[#183D47]">
 								{animal.name?.trim() || "Unnamed Animal"}
 							</h1>
 							{isCoordinator && (
-								<Link
-									to={`/animals/${id}/edit`}
-									className="px-4 py-2 border-2 border-pink-500 text-pink-600 rounded-md hover:bg-pink-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
-								>
-									Edit
-								</Link>
+								<div className="flex flex-wrap items-center gap-2">
+									<FosterPreview kind="animal" id={animal.id} />
+									<Link
+										to={`/animals/${id}/edit`}
+										className="inline-flex min-h-11 items-center rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
+									>
+										Edit
+									</Link>
+								</div>
 							)}
 						</div>
 						<div className="flex flex-wrap items-center gap-2">

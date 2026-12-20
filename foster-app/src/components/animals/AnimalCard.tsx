@@ -1,5 +1,6 @@
+import CardFrame from "./CardFrame";
 import RequestCard from "../fosters/RequestCard";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import type {
 	Animal,
 	SexSpayNeuterStatus,
@@ -72,6 +73,7 @@ function formatAgeForDisplay(
 }
 
 interface AnimalCardProps {
+	preview?: boolean;
 	animal: (Partial<
 		Pick<
 			Animal,
@@ -82,6 +84,7 @@ interface AnimalCardProps {
 			| "priority"
 			| "photos"
 			| "date_of_birth"
+			| "life_stage"
 			| "group_id"
 		>
 	> & { id: string }) & {
@@ -111,6 +114,7 @@ interface AnimalCardProps {
  * Links to the animal detail page when clicked
  */
 export default function AnimalCard({
+	preview = false,
 	animal,
 	hideGroupIndicator = false,
 	foster_visibility,
@@ -145,6 +149,8 @@ export default function AnimalCard({
 	const infoParts: string[] = [];
 	if (ageDisplay) {
 		infoParts.push(ageDisplay);
+	} else if (animal.life_stage && animal.life_stage !== "unknown") {
+		infoParts.push(animal.life_stage);
 	}
 	if (sexDisplay) {
 		infoParts.push(sexDisplay.toLowerCase());
@@ -163,9 +169,8 @@ export default function AnimalCard({
 
 	const onBoard = Boolean(foster_visibility || hasPendingRequest || requestedByLabel);
 	const card = (
-		<Link
+		<CardFrame preview={preview}
 			to={`/animals/${animal.id}/${slug}`}
-			className="paw-hover-overlay min-w-0 self-start bg-white rounded-lg shadow-sm border border-pink-100 hover:shadow-md transition-shadow cursor-pointer block overflow-hidden relative"
 		>
 			{/* Photo - takes up most of the card */}
 			<div className="relative z-0 w-full aspect-[4/5] bg-gray-100 flex items-center justify-center">
@@ -192,25 +197,24 @@ export default function AnimalCard({
 						/>
 					</svg>
 				)}
-				{/* Badges overlay - priority, visibility, and request status */}
-				<div className="absolute top-2 right-2 flex flex-col gap-1 items-end">
-					{animal.priority && (
-						<span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-pink-100 text-pink-800">
-							High Priority
-						</span>
-					)}
-					{hasPendingRequest ? (
-						<span className="rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-900">Requested</span>
-					) : visibilityBadge && (
-						<span className={`rounded-full px-2 py-0.5 text-xs font-medium ${visibilityBadge.className}`}>
-							{visibilityBadge.text}
-						</span>
-					)}
-				</div>
+			</div>
+			<div className={onBoard ? "flex flex-wrap gap-1 px-3 pt-3" : "absolute top-2 right-2 flex flex-col gap-1 items-end"}>
+				{animal.priority && (
+					<span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[#FFE4C8] text-[#703606]">
+						High Priority
+					</span>
+				)}
+				{hasPendingRequest ? (
+					<span className="rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-900">Requested</span>
+				) : visibilityBadge && (
+					<span className={`rounded-full px-2 py-0.5 text-xs font-medium ${visibilityBadge.className}`}>
+						{visibilityBadge.text}
+					</span>
+				)}
 			</div>
 
 			{/* Bottom banner with name, age, and sex */}
-			<div className={onBoard ? "px-3 py-2 text-gray-900" :
+			<div className={onBoard ? "px-3 pb-3 pt-1 text-[#183D47]" :
 				"absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 via-black/50 to-transparent pt-8 pb-3 px-3 text-white"}>
 				<div>
 					<h2 className="text-lg font-semibold mb-1 line-clamp-2 [overflow-wrap:anywhere]">
@@ -234,7 +238,7 @@ export default function AnimalCard({
 					)}
 				</div>
 			</div>
-		</Link>
+		</CardFrame>
 	);
 	return (
 		<RequestCard name={animal.name?.trim() || "Unnamed Animal"} pending={hasPendingRequest}

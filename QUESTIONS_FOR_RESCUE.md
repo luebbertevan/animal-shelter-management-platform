@@ -12,6 +12,8 @@ Use separate demo sessions for a coordinator and two foster households. A facili
 
 **Coordinator** — “Six kittens are arriving tonight. You have one group photo, no names or exact ages, and they need to stay together. Find them a home. Check what volunteers will see.”
 
+**Facilitator** — Start on Home. Time the coordinator until the group is saved, then count the steps to check the listing. Watch whether they enter the life stage once, leave unknown facts blank and notice who can see the group. Compare the preview with a fresh foster session before anyone offers. Check the photo, kitten count and availability. If the group stays hidden, ask what they expected to see.
+
 **Foster** — “You can take a whole litter tonight. Find a fit and let the rescue know you can help.”
 
 **Facilitator** — Have the second household offer as well. Use a household whose last update said they were paused with no room. Make that update more than 30 days old. Leave the other profile blank. Check whether the coordinator notices the current offers and can still choose either home.

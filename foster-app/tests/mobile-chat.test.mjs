@@ -169,8 +169,10 @@ test("partial photo failure holds the message and reuses completed uploads", asy
 	await page.waitForFunction(() => document.querySelector("textarea").value === "");
 	assert.equal(uploads.length, 3);
 	assert.equal(posts.length, 1);
-	assert.match(posts[0].photo_urls[0], /_a.png$/);
-	assert.match(posts[0].photo_urls[1], /_b.png$/);
+	assert.equal(new Set(posts[0].photo_urls).size, 2);
+	assert.ok(posts[0].photo_urls[0].endsWith(uploads[0].split("/").pop()));
+	assert.ok(posts[0].photo_urls[1].endsWith(uploads[2].split("/").pop()));
+	for (const url of uploads) assert.match(url, /\/[0-9a-f-]{36}_photo\.(png|jpg)$/);
 });
 
 test("switching to a cached conversation never carries over a draft", async t => {

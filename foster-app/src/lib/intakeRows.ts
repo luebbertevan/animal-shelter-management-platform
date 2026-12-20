@@ -46,3 +46,8 @@ export function reviewIntakeCount(input: string, rows: CountRow[], limit: number
 	}
 	return { count } as const;
 }
+
+// An explicit unknown stays unknown even if the rest of the litter changes.
+export function intakeStage(individual: string, shared = "") {
+	return individual === "unknown" ? null : individual || shared || null;
+}

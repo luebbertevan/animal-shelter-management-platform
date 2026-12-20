@@ -94,7 +94,8 @@ async function serve(route, sessions, admin) {
 	}
 	const publicPhoto = "/storage/v1/object/public/photos/";
 	if (url.pathname.startsWith(publicPhoto)) {
-		const body = sessions.pilot.objects.get(url.pathname.slice(publicPhoto.length));
+		const key = url.pathname.slice(publicPhoto.length);
+		const body = sessions.pilot.objects.get(key) ?? sessions.lead.objects.get(key);
 		return body ? route.fulfill({ body, contentType: "image/png" }) : route.fulfill({ status: 404 });
 	}
 	const session = sessions[req.headers().authorization.replace(/^Bearer fixture-/, "")];
@@ -108,13 +109,15 @@ async function serve(route, sessions, admin) {
 	const bucket = "/storage/v1/object/photos/";
 	if (url.pathname.startsWith(bucket)) {
 		assert.equal(req.method(), "POST");
-		assert.equal(session, sessions.pilot);
 		const name = url.pathname.slice(bucket.length);
+		assert.equal(session, name.includes("/groups/") ? sessions.lead : sessions.pilot);
 		session.uploads.push(name);
 		if (session.uploads.length === 2) return reply({ message: "Interrupted" }, 400);
 		const form = await new Response(req.postDataBuffer(), { headers: req.headers() }).formData();
 		const file = [...form.values()].find(value => value instanceof File);
 		assert.ok(file);
+		assert.match(file.name, /^[0-9a-f-]{36}_photo\.(jpg|png|webp)$/);
+		assert.ok(name.endsWith(file.name));
 		assert.ok(!session.objects.has(name));
 		session.objects.set(name, Buffer.from(await file.arrayBuffer()));
 		await admin.query("insert into storage.objects values ('photos',$1,$2)", [name, session.id]);
@@ -316,6 +319,75 @@ async function contactWalkthrough(home, lead, other, sessions) {
 	await directory.close();
 }
 
+async function checkPreview(lead, card) {
+	const trigger = button(lead, "Foster preview");
+	const dialog = lead.getByRole("dialog", { name: "Foster preview" });
+	const original = lead.url();
+	await trigger.click();
+	if (card) {
+		const preview = dialog.getByRole("article");
+		await preview.waitFor();
+		const snapshot = locator => locator.evaluate(el => ({
+			text: el.innerText.replace(/\s+/g, " ").trim(),
+			photos: Array.from(el.querySelectorAll("img"), img => img.src),
+		}));
+		assert.deepEqual(await snapshot(preview), await snapshot(card));
+		assert.doesNotMatch(await dialog.innerText(), /Free tonight|Room for Bean|Pilot Home|neighbor|@|Current foster|Assign Foster/);
+		assert.equal(await dialog.locator("a, input, textarea").count(), 0);
+		assert.equal(await dialog.getByRole("button").count(), 1);
+	} else {
+		await dialog.getByText(/No separate listing/).waitFor();
+		assert.equal(await dialog.getByRole("article").count(), 0);
+	}
+	assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+	await lead.keyboard.press("Escape");
+	await dialog.waitFor({ state: "hidden" });
+	assert.ok(await trigger.evaluate(el => document.activeElement === el));
+	assert.equal(lead.url(), original);
+}
+
+async function litterIntake(lead, home, sessions, admin) {
+	await lead.setViewportSize({ width: 320, height: 740 });
+	await lead.goto(origin + "/dashboard");
+	await lead.getByRole("link", { name: "Add group", exact: true }).click();
+	const count = lead.getByLabel("Number of animals");
+	await count.fill("6");
+	await count.press("Enter");
+	await button(lead, "Kitten").click();
+	const png = await lead.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+	await lead.locator('input[type="file"]').setInputFiles({
+		name: "synthetic-household.png", mimeType: "image/png", buffer: Buffer.from(png, "base64"),
+	});
+	await lead.getByAltText("synthetic-household.png").waitFor();
+	await lead.getByText("Available now on Fosters Needed").waitFor();
+	const before = sessions.lead.groups.length;
+	await button(lead, "Create Group").click();
+	await lead.waitForURL(/groups\/[0-9a-f-]+$/);
+	assert.equal(sessions.lead.groups.length, before + 1);
+	const id = sessions.lead.groups[before].p_group_id;
+	const { rows: [group] } = await admin.query("select name, animal_ids, group_photos from animal_groups where id=$1", [id]);
+	assert.equal(group.name, "Group of 6");
+	assert.equal(new Set(group.animal_ids).size, 6);
+	assert.equal(group.group_photos.length, 1);
+	assert.equal(sessions.lead.uploads.length, 1);
+	const photo = group.group_photos[0].url;
+	assert.ok(photo.endsWith(sessions.lead.uploads[0]));
+	assert.doesNotMatch(photo, /synthetic-household/);
+	const rows = await admin.query("select id,name,date_of_birth,life_stage,foster_visibility from animals where group_id=$1", [id]);
+	assert.equal(rows.rowCount, 6);
+	assert.ok(rows.rows.every(a => group.animal_ids.includes(a.id) && a.name === null &&
+		a.date_of_birth === null && a.life_stage === "kitten" && a.foster_visibility === "available_now"));
+	await home.goto(origin + "/fosters-needed");
+	const card = home.locator('a[href="/groups/' + id + '"]');
+	await card.getByText("Group of 6", { exact: true }).waitFor();
+	await card.locator("img").first().waitFor();
+	await card.getByText("6 kittens", { exact: true }).waitFor();
+	await card.locator("img").first().scrollIntoViewIfNeeded();
+	await home.waitForFunction(id => document.querySelector('a[href="/groups/' + id + '"] img')?.naturalWidth > 0, id);
+	assert.equal(await button(home, "Foster preview").count(), 0);
+	await checkPreview(lead, card);
+}
+
 async function groupIntake(lead, sessions, admin) {
 	await lead.goto(origin + "/dashboard");
 	const menu = button(lead, "Menu");
@@ -334,6 +406,7 @@ async function groupIntake(lead, sessions, admin) {
 	assert.equal(sessions.lead.groups.length, 0);
 	await count.fill("2");
 	await count.press("Enter");
+	await lead.getByText("Individual details (2)").click();
 	const name = index => lead.getByRole("textbox", { name: "Name for animal " + index, exact: true });
 	await name(1).fill("Bean");
 	await name(2).fill("Pea");
@@ -714,6 +787,7 @@ async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea)
 	await board.getByText(/No animals or groups need foster placement/).waitFor();
 	await detail.getByText(/No animals or groups currently assigned/).waitFor();
 	await lead.goto(url);
+	await checkPreview(lead, null);
 	await release();
 	await neighbor.clock.fastForward(31_000);
 	await animal(section(neighbor)).waitFor({ state: "detached" });
@@ -729,6 +803,7 @@ async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea)
 	await lead.reload();
 	await lead.getByText("Free tonight").waitFor();
 	await lead.getByText("Room for Bean").waitFor();
+	await checkPreview(lead, animal(board));
 	const messages = await history();
 	assert.equal(messages.length, original.length + 2);
 	await assign(/Pilot Home/, sessions.pilot.id);
@@ -779,7 +854,7 @@ async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea)
 	await Promise.all([board.close(), dashboard.close(), detail.close(), staff.close(), neighbor.context().close()]);
 }
 
-test("onboarding, optional household capacity, scoped contact, group intake, availability board, placement, two-way chat, scheduling, adoption, transfer, archive, silent placement and account switch", () =>
+test("onboarding, optional household capacity, scoped contact, group intake, six-kitten photo and foster preview, availability board, placement, two-way chat, scheduling, adoption, transfer, archive, silent placement and account switch", () =>
 	withCluster(setup, async (leadDB, homeDB, config) => {
 		const admin = new Client(config);
 		const neighbor = new Client(config);
@@ -794,7 +869,7 @@ test("onboarding, optional household capacity, scoped contact, group intake, ava
 			for (const [name, db] of Object.entries({ lead: leadDB, pilot: homeDB, neighbor, other })) {
 				sessions[name] = { db, posts: [], links: [], ready: Promise.resolve(), id: (await db.query("select auth.uid()")).rows[0].uid };
 			}
-			sessions.lead.groups = [];
+			Object.assign(sessions.lead, { groups: [], objects: new Map(), uploads: [] });
 			sessions.pilot.phoneWrites = 0;
 			sessions.pilot.capacityWrites = 0;
 			Object.assign(sessions.pilot, { rejectedResponses: 0, uploads: [], objects: new Map(), edits: 0 });
@@ -943,6 +1018,7 @@ test("onboarding, optional household capacity, scoped contact, group intake, ava
 			const own = (await admin.query("select md5('otherchat')::uuid id")).rows[0].id;
 			assert.equal(home.url(), origin + "/chat/" + own);
 			assert.equal(await home.getByText(/Pair approved/).count(), 0);
+			await litterIntake(lead, home, sessions, admin);
 			assert.deepEqual(errors, []);
 		} finally {
 			await browser.close();

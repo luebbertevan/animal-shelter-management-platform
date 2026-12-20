@@ -1,3 +1,4 @@
+import FosterPreview from "../../components/fosters/FosterPreview";
 import RequestStatus from "../../components/fosters/RequestStatus";
 import { changeGroupPlacement, type PlacementReview } from "../../lib/groupPlacement";
 import { useState, useMemo } from "react";
@@ -482,9 +483,9 @@ export default function GroupDetail() {
 
 	if (isLoading) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
-					<div className="bg-white rounded-lg shadow-sm p-6">
+					<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 						<LoadingSpinner message="Loading group details..." />
 					</div>
 				</div>
@@ -494,7 +495,7 @@ export default function GroupDetail() {
 
 	if (isError) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
 					<div className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
 						<div className="text-red-700">
@@ -512,9 +513,9 @@ export default function GroupDetail() {
 
 	if (!group) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
-					<div className="bg-white rounded-lg shadow-sm p-6">
+					<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 						{isOffline() ? (
 							<div className="text-red-700">
 								<p className="font-medium mb-4">
@@ -554,26 +555,29 @@ export default function GroupDetail() {
 	}
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
+		<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-sm p-6">
+				<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 					{isCoordinator && location.state?.placementWarning && (
 						<p role="alert" className="mb-4 text-red-800">
 							Group created. Assignment could not be confirmed. Check the current foster and chat before retrying.
 						</p>
 					)}
 					<div className={DETAIL_HEADER_BOTTOM}>
-						<div className="flex items-center justify-between mb-2">
-							<h1 className="min-w-0 [overflow-wrap:anywhere] text-2xl font-bold text-gray-900">
+						<div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+							<h1 className="min-w-0 [overflow-wrap:anywhere] text-2xl font-bold text-[#183D47]">
 								{group.name?.trim() || "Unnamed Group"}
 							</h1>
 							{isCoordinator && (
-								<Link
-									to={`/groups/${id}/edit`}
-									className="px-4 py-2 border-2 border-pink-500 text-pink-600 rounded-md hover:bg-pink-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
-								>
-									Edit
-								</Link>
+								<div className="flex flex-wrap items-center gap-2">
+									<FosterPreview kind="group" id={group.id} />
+									<Link
+										to={`/groups/${id}/edit`}
+										className="inline-flex min-h-11 items-center rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
+									>
+										Edit
+									</Link>
+								</div>
 							)}
 						</div>
 						<div className="flex flex-wrap items-center gap-2">

@@ -365,7 +365,7 @@ export default function PhotoUpload({
 											handleRemoveExistingPhoto(photo.url)
 										}
 										disabled={disabled}
-										className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold hover:bg-red-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+										className="absolute -top-2 -right-2 bg-red-800 text-white rounded-full size-11 border-[9px] border-transparent bg-clip-padding flex items-center justify-center text-base font-bold hover:bg-red-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 										aria-label="Remove photo"
 									>
 										×
@@ -399,7 +399,7 @@ export default function PhotoUpload({
 								type="button"
 								onClick={() => handleRemovePhoto(photo.id)}
 								disabled={disabled}
-								className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold hover:bg-red-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+								className="absolute -top-2 -right-2 bg-red-800 text-white rounded-full size-11 border-[9px] border-transparent bg-clip-padding flex items-center justify-center text-base font-bold hover:bg-red-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 								aria-label="Remove photo"
 							>
 								×
@@ -415,7 +415,7 @@ export default function PhotoUpload({
 					type="button"
 					onClick={() => fileInputRef.current?.click()}
 					disabled={disabled || !canAddMore}
-					className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
+					className="min-h-11 px-4 py-2 text-sm font-semibold text-[#183D47] bg-white border border-[#93AEAE] rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:border-[#183D47] disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
 				>
 					{canAddMore
 						? "Upload"
@@ -431,7 +431,7 @@ export default function PhotoUpload({
 						onPaste={handlePasteZonePaste}
 						onKeyDown={handlePasteZoneKeyDown}
 						onInput={handlePasteZoneInput}
-						className="px-3 py-2 text-sm text-gray-500 bg-gray-50 border border-dashed border-gray-300 rounded-md cursor-pointer hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 text-center select-none"
+						className="inline-flex min-h-11 items-center px-3 py-2 text-sm text-slate-600 bg-gray-50 border border-dashed border-gray-300 rounded-md cursor-pointer hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:border-[#183D47] text-center select-none"
 						style={{ caretColor: "transparent" }}
 						aria-label="Click or right-click to paste photos"
 						title="Click or right-click to paste photos"

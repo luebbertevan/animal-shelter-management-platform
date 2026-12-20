@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { missingIntakeRows, reviewIntakeCount } from "../src/lib/intakeRows";
+import { intakeStage, missingIntakeRows, reviewIntakeCount } from "../src/lib/intakeRows";
 
 const kitten = { id: "one", name: null, created_by: "lead", organization_id: "rescue", priority: false };
 const second = { ...kitten, id: "two" };
@@ -43,4 +43,12 @@ test("reducing an intake protects edited rows, including unnamed animals", () =>
 		expect(reviewIntakeCount("1", [blank, edited], 30).error).toMatch(/discard/);
 		expect(reviewIntakeCount("1", [edited, blank], 30)).toEqual({ count: 1 });
 	}
+});
+
+test("shared stage fills only unedited littermates without inventing ages", () => {
+	expect(intakeStage("")).toBeNull();
+	expect(intakeStage("", "kitten")).toBe("kitten");
+	expect(intakeStage("adult", "kitten")).toBe("adult");
+	expect(intakeStage("unknown", "kitten")).toBeNull();
+	expect(intakeStage("kitten", "")).toBe("kitten");
 });

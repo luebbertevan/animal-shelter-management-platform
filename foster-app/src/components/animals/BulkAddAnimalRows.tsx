@@ -30,7 +30,10 @@ const VISIBILITY_OPTIONS = [
 	{ value: "not_visible", label: "Not Visible" },
 ];
 
+export type SharedStage = { value: string; change: (value: string) => void };
+
 interface BulkAddAnimalRowsProps {
+	sharedStage?: SharedStage;
 	rows: BulkAddAnimalRow[];
 	onAddRow: () => void;
 	onRemoveRow: (id: string) => void;
@@ -47,6 +50,7 @@ interface BulkAddAnimalRowsProps {
 }
 
 export default function BulkAddAnimalRows({
+	sharedStage,
 	rows,
 	onAddRow,
 	onRemoveRow,
@@ -113,15 +117,58 @@ export default function BulkAddAnimalRows({
 		onUpdateRow(rowId, "fosterVisibility", value);
 	};
 
-	return (
-		<div>
-			<label className="block text-sm font-medium text-gray-700 mb-2">
-				Bulk Add Animals
-			</label>
+	const field = "min-h-11 min-w-0 w-full rounded-lg border border-[#93AEAE] bg-white px-2 text-base text-[#183D47] focus:outline-2 focus:outline-[#183D47]";
+	const overrides = rows.filter(row => row.lifeStage).length;
+	const individualRows = (
+		<div className="divide-y divide-[#D5E2E0]">
+			{rows.map((row, i) => {
+				const n = i + 1;
+				const stageLabel = LIFE_STAGE_OPTIONS.find(o => o.value === sharedStage?.value)?.label;
+				return (
+					<div key={row.id} className="grid grid-cols-2 gap-2 py-2 sm:grid-cols-[minmax(0,1.3fr)_1fr_1fr_auto] sm:items-center">
+						<label className="col-span-2 flex min-w-0 items-center gap-2 sm:col-span-1">
+							<span className="w-5 shrink-0 text-center text-sm tabular-nums">{n}</span>
+							<input aria-label={`Name for animal ${n}`} value={row.name} className={field}
+								placeholder="Name (optional)" disabled={disabled}
+								onChange={e => onUpdateRow(row.id, "name", e.target.value)} />
+						</label>
+						<select aria-label={`Sex for animal ${n}`} value={row.sex} className={field}
+							disabled={disabled} onChange={e => onUpdateRow(row.id, "sex", e.target.value)}>
+							{SEX_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.value ? o.label : "Sex"}</option>)}
+						</select>
+						<select aria-label={`Life stage for animal ${n}`} value={row.lifeStage} className={field}
+							disabled={disabled} onChange={e => onUpdateRow(row.id, "lifeStage", e.target.value)}>
+							<option value="">{sharedStage?.value ? stageLabel + " (shared)" : "Life stage"}</option>
+							{sharedStage && <option value="unknown">Unknown</option>}
+							{LIFE_STAGE_OPTIONS.slice(1).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+						</select>
+						{showPerRowStatusVisibility && (
+							<div className="col-span-2 grid grid-cols-2 gap-2 sm:col-span-3 sm:col-start-1 sm:row-start-2">
+								<select aria-label={`Status for animal ${n}`} value={row.status} className={field}
+									disabled={disabled} onChange={e => handleStatusChange(row.id, e.target.value)}>
+									{STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+								</select>
+								<select aria-label={`Visibility for animal ${n}`} value={row.fosterVisibility} className={field}
+									disabled={disabled} onChange={e => handleVisibilityChange(row.id, e.target.value)}>
+									{VISIBILITY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+								</select>
+							</div>
+						)}
+						<button type="button" onClick={() => removeRow(row.id)} disabled={disabled}
+							className="col-span-2 flex min-h-11 min-w-11 items-center justify-end gap-1 text-sm text-red-800 sm:col-span-1 sm:justify-center"
+							aria-label={`Remove animal ${n}`}>
+							<XMarkIcon className="h-5 w-5" /><span className="sm:hidden">Remove</span>
+						</button>
+					</div>
+				);
+			})}
+		</div>
+	);
 
-			{/* Number stepper */}
-			<div className="mb-3 flex flex-wrap items-center gap-2">
-				<span className="text-sm text-gray-600">Animals:</span>
+	return (
+		<div className="text-[#183D47]">
+			<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+				<span className="font-semibold">{showPerRowStatusVisibility ? "Animals" : "New animals"}</span>
 				<div className="inline-flex items-center border border-gray-300 rounded-md">
 					<button
 						type="button"
@@ -157,7 +204,7 @@ export default function BulkAddAnimalRows({
 							if (!("ontouchstart" in window)) event.target.select();
 						}}
 						disabled={disabled}
-						className="w-14 min-h-11 text-center text-base py-1 border-x border-gray-300 focus:outline-none focus:ring-1 focus:ring-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
+						className="w-14 min-h-11 text-center text-base py-1 border-x border-gray-300 focus:outline-none focus:ring-1 focus:ring-[#183D47] disabled:bg-gray-100 disabled:cursor-not-allowed"
 					/>
 					<button
 						type="button"
@@ -179,381 +226,37 @@ export default function BulkAddAnimalRows({
 					</button>
 				</div>
 			)}
-			{rows.length > 0 && (
-				<div className="space-y-3 sm:space-y-0">
-					{/* Desktop table header */}
-					{!showPerRowStatusVisibility ? (
-						<div className="hidden sm:grid sm:grid-cols-[1fr_1fr_1fr_auto] sm:gap-2 sm:mb-2 sm:px-1">
-							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-								Name
-							</span>
-							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-								Sex
-							</span>
-							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-								Life Stage
-							</span>
-							<span className="w-8" />
-						</div>
-					) : (
-						<div className="hidden sm:grid sm:grid-cols-[repeat(5,minmax(0,1fr))_auto] sm:gap-2 sm:mb-2 sm:px-1">
-							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-								Name
-							</span>
-							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-								Sex
-							</span>
-							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-								Life Stage
-							</span>
-							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-								Status
-							</span>
-							<span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-								Visibility
-							</span>
-							<span className="w-8" />
-						</div>
-					)}
-
-					{rows.map((row, index) => (
-						<div key={row.id}>
-							{/* Mobile card layout */}
-							<div className="sm:hidden bg-gray-50 rounded-lg p-3 border border-gray-200">
-								<div className="flex items-start justify-between mb-2">
-									<div className="min-w-0 flex-1 space-y-2">
-										<input
-											type="text"
-											aria-label={`Name for animal ${index + 1}`}
-											value={row.name}
-											onChange={(e) =>
-												onUpdateRow(
-													row.id,
-													"name",
-													e.target.value
-												)
-											}
-											placeholder="Name (optional)"
-											disabled={disabled}
-											className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
-										/>
-										<div className="grid grid-cols-2 gap-2">
-											<select
-												aria-label={`Sex for animal ${index + 1}`}
-												value={row.sex}
-												onChange={(e) =>
-													onUpdateRow(
-														row.id,
-														"sex",
-														e.target.value
-													)
-												}
-												disabled={disabled}
-												className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-											>
-												{SEX_OPTIONS.map((opt) => (
-													<option
-														key={opt.value}
-														value={opt.value}
-													>
-														{opt.label}
-													</option>
-												))}
-											</select>
-											<select
-												aria-label={`Life stage for animal ${index + 1}`}
-												value={row.lifeStage}
-												onChange={(e) =>
-													onUpdateRow(
-														row.id,
-														"lifeStage",
-														e.target.value
-													)
-												}
-												disabled={disabled}
-												className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-											>
-												{LIFE_STAGE_OPTIONS.map(
-													(opt) => (
-														<option
-															key={opt.value}
-															value={opt.value}
-														>
-															{opt.label}
-														</option>
-													)
-												)}
-											</select>
-										</div>
-										{showPerRowStatusVisibility && (
-											<div className="grid grid-cols-2 gap-2">
-												<select
-													aria-label={`Status for animal ${index + 1}`}
-													value={row.status}
-													onChange={(e) =>
-														handleStatusChange(
-															row.id,
-															e.target.value
-														)
-													}
-													disabled={disabled}
-													className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-												>
-													{STATUS_OPTIONS.map(
-														(opt) => (
-															<option
-																key={opt.value}
-																value={
-																	opt.value
-																}
-															>
-																{opt.label}
-															</option>
-														)
-													)}
-												</select>
-												<select
-													aria-label={`Visibility for animal ${index + 1}`}
-													value={
-														row.fosterVisibility
-													}
-													onChange={(e) =>
-														handleVisibilityChange(
-															row.id,
-															e.target.value
-														)
-													}
-													disabled={disabled}
-													className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-												>
-													{VISIBILITY_OPTIONS.map(
-														(opt) => (
-															<option
-																key={opt.value}
-																value={
-																	opt.value
-																}
-															>
-																{opt.label}
-															</option>
-														)
-													)}
-												</select>
-											</div>
-										)}
-									</div>
-									<button
-										type="button"
-										onClick={() => removeRow(row.id)}
-										disabled={disabled}
-										className="ml-2 p-1 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
-										aria-label={`Remove animal ${index + 1}`}
-									>
-										<XMarkIcon className="h-5 w-5" />
-									</button>
-								</div>
-							</div>
-
-							{/* Desktop row layout */}
-							{!showPerRowStatusVisibility ? (
-								<div className="hidden sm:grid sm:grid-cols-[1fr_1fr_1fr_auto] sm:gap-2 sm:items-center">
-									<input
-										type="text"
-										aria-label={`Name for animal ${index + 1}`}
-										value={row.name}
-										onChange={(e) =>
-											onUpdateRow(
-												row.id,
-												"name",
-												e.target.value
-											)
-										}
-										placeholder="Name (optional)"
-										disabled={disabled}
-										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
-									/>
-									<select
-										aria-label={`Sex for animal ${index + 1}`}
-										value={row.sex}
-										onChange={(e) =>
-											onUpdateRow(
-												row.id,
-												"sex",
-												e.target.value
-											)
-										}
-										disabled={disabled}
-										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-									>
-										{SEX_OPTIONS.map((opt) => (
-											<option
-												key={opt.value}
-												value={opt.value}
-											>
-												{opt.label}
-											</option>
-										))}
-									</select>
-									<select
-										aria-label={`Life stage for animal ${index + 1}`}
-										value={row.lifeStage}
-										onChange={(e) =>
-											onUpdateRow(
-												row.id,
-												"lifeStage",
-												e.target.value
-											)
-										}
-										disabled={disabled}
-										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-									>
-										{LIFE_STAGE_OPTIONS.map((opt) => (
-											<option
-												key={opt.value}
-												value={opt.value}
-											>
-												{opt.label}
-											</option>
-										))}
-									</select>
-									<button
-										type="button"
-										onClick={() => removeRow(row.id)}
-										disabled={disabled}
-										className="p-1.5 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
-										aria-label={`Remove animal ${index + 1}`}
-									>
-										<XMarkIcon className="h-4 w-4" />
-									</button>
-								</div>
-							) : (
-								<div className="hidden sm:grid sm:grid-cols-[repeat(5,minmax(0,1fr))_auto] sm:gap-2 sm:items-center">
-									<input
-										type="text"
-										aria-label={`Name for animal ${index + 1}`}
-										value={row.name}
-										onChange={(e) =>
-											onUpdateRow(
-												row.id,
-												"name",
-												e.target.value
-											)
-										}
-										placeholder="Name (optional)"
-										disabled={disabled}
-										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
-									/>
-									<select
-										aria-label={`Sex for animal ${index + 1}`}
-										value={row.sex}
-										onChange={(e) =>
-											onUpdateRow(
-												row.id,
-												"sex",
-												e.target.value
-											)
-										}
-										disabled={disabled}
-										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-									>
-										{SEX_OPTIONS.map((opt) => (
-											<option
-												key={opt.value}
-												value={opt.value}
-											>
-												{opt.label}
-											</option>
-										))}
-									</select>
-									<select
-										aria-label={`Life stage for animal ${index + 1}`}
-										value={row.lifeStage}
-										onChange={(e) =>
-											onUpdateRow(
-												row.id,
-												"lifeStage",
-												e.target.value
-											)
-										}
-										disabled={disabled}
-										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-									>
-										{LIFE_STAGE_OPTIONS.map((opt) => (
-											<option
-												key={opt.value}
-												value={opt.value}
-											>
-												{opt.label}
-											</option>
-										))}
-									</select>
-									<select
-										aria-label={`Status for animal ${index + 1}`}
-										value={row.status}
-										onChange={(e) =>
-											handleStatusChange(
-												row.id,
-												e.target.value
-											)
-										}
-										disabled={disabled}
-										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-									>
-										{STATUS_OPTIONS.map((opt) => (
-											<option
-												key={opt.value}
-												value={opt.value}
-											>
-												{opt.label}
-											</option>
-										))}
-									</select>
-									<select
-										aria-label={`Visibility for animal ${index + 1}`}
-										value={row.fosterVisibility}
-										onChange={(e) =>
-											handleVisibilityChange(
-												row.id,
-												e.target.value
-											)
-										}
-										disabled={disabled}
-										className="min-w-0 w-full px-2.5 py-1.5 text-sm border border-pink-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-									>
-										{VISIBILITY_OPTIONS.map((opt) => (
-											<option
-												key={opt.value}
-												value={opt.value}
-											>
-												{opt.label}
-											</option>
-										))}
-									</select>
-									<button
-										type="button"
-										onClick={() => removeRow(row.id)}
-										disabled={disabled}
-										className="p-1.5 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
-										aria-label={`Remove animal ${index + 1}`}
-									>
-										<XMarkIcon className="h-4 w-4" />
-									</button>
-								</div>
-							)}
-						</div>
-					))}
-				</div>
+			{sharedStage && (
+				<fieldset disabled={disabled} className="min-w-0">
+					<legend className="mb-1 text-sm">Shared life stage</legend>
+					<div className="grid grid-cols-4 gap-1">
+						{LIFE_STAGE_OPTIONS.map(o => (
+							<button type="button" key={o.value} aria-pressed={sharedStage.value === o.value}
+								className="min-h-11 rounded-lg border border-[#93AEAE] text-sm font-semibold aria-pressed:border-[#183D47] aria-pressed:bg-[#183D47] aria-pressed:text-white"
+								onClick={() => sharedStage.change(o.value)}>{o.value ? o.label : "Unsure"}</button>
+						))}
+					</div>
+				</fieldset>
 			)}
+			{rows.length > 0 && (sharedStage ? (
+				<details className="mt-1">
+					<summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">
+						Individual details ({rows.length}){overrides > 0 && ` · ${overrides} custom ${overrides === 1 ? "stage" : "stages"}`}
+					</summary>
+					<p className="text-sm">A stage you choose here stays in place when the shared stage changes.</p>
+					{individualRows}
+				</details>
+			) : individualRows)}
 
 			{/* Add another (after all rows, only when at least one row exists) */}
-			{rows.length > 0 && (
+			{!sharedStage && rows.length > 0 && (
 				<div className="mt-3">
 					{canAddMore ? (
 						<button
 							type="button"
 							onClick={() => { setCountDraft(null); onAddRow(); }}
 							disabled={disabled}
-							className="inline-flex items-center gap-1.5 text-sm font-medium text-pink-600 hover:text-pink-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+							className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-[#183D47] hover:underline transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 						>
 							<PlusIcon className="h-4 w-4" />
 							Add another

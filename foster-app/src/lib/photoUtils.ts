@@ -345,25 +345,11 @@ function validateFile(file: File): void {
 	if (error) throw new Error(error);
 }
 
-/**
- * Generates a unique filename using UUID and original filename
- * @param originalFilename - The original filename from the file
- * @returns Unique filename in format: {uuid}_{originalFilename}
- */
-function generateUniqueFilename(originalFilename: string): string {
-	// Generate UUID (using crypto.randomUUID if available, fallback to timestamp)
-	const uuid =
-		crypto.randomUUID?.() ||
-		`${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-	// Preserve file extension
-	const extension = originalFilename.split(".").pop() || "";
-	const nameWithoutExt = originalFilename.replace(/\.[^/.]+$/, "");
-
-	// Clean filename (remove special characters that might cause issues)
-	const cleanName = nameWithoutExt.replace(/[^a-zA-Z0-9_-]/g, "_");
-
-	return `${uuid}_${cleanName}.${extension}`;
+// Keep camera and household filenames out of URLs and multipart uploads.
+// Call only after validating the compressed image type.
+function uploadFile(image: File) {
+	const extension = image.type === "image/png" ? "png" : image.type === "image/webp" ? "webp" : "jpg";
+	return new File([image], `${crypto.randomUUID()}_photo.${extension}`, { type: image.type });
 }
 
 /**
@@ -384,16 +370,16 @@ export async function uploadPhoto(
 	validateFile(compressedFile);
 
 	// Generate unique filename
-	const uniqueFilename = generateUniqueFilename(compressedFile.name);
+	const photo = uploadFile(compressedFile);
 
 	// Construct storage path: {organization_id}/messages/{conversation_id}/{uuid}_{filename}
-	const storagePath = `${organizationId}/messages/${conversationId}/${uniqueFilename}`;
+	const storagePath = `${organizationId}/messages/${conversationId}/${photo.name}`;
 
 	try {
 		// Upload compressed file to Supabase Storage
 		const { data, error } = await supabase.storage
 			.from("photos")
-			.upload(storagePath, compressedFile, {
+			.upload(storagePath, photo, {
 				cacheControl: CACHE_CONTROL_MAX_AGE, // Cache for 1 year (immutable)
 				upsert: false, // Don't overwrite existing files
 			});
@@ -488,8 +474,8 @@ export async function uploadAnimalPhoto(
 
 	// Generate unique filename with timestamp
 	const timestamp = Date.now();
-	const uniqueFilename = generateUniqueFilename(compressedFile.name);
-	const filenameWithTimestamp = `${timestamp}_${uniqueFilename}`;
+	const photo = uploadFile(compressedFile);
+	const filenameWithTimestamp = `${timestamp}_${photo.name}`;
 
 	// Construct storage path: {organization_id}/animals/{animal_id}/{timestamp}_{uuid}_{filename}
 	const storagePath = `${organizationId}/animals/${animalId}/${filenameWithTimestamp}`;
@@ -498,7 +484,7 @@ export async function uploadAnimalPhoto(
 		// Upload compressed file to Supabase Storage
 		const { data, error } = await supabase.storage
 			.from("photos")
-			.upload(storagePath, compressedFile, {
+			.upload(storagePath, photo, {
 				cacheControl: CACHE_CONTROL_MAX_AGE, // Cache for 1 year (immutable)
 				upsert: false, // Don't overwrite existing files
 			});
@@ -786,8 +772,8 @@ export async function uploadGroupPhoto(
 
 	// Generate unique filename with timestamp
 	const timestamp = Date.now();
-	const uniqueFilename = generateUniqueFilename(compressedFile.name);
-	const filenameWithTimestamp = `${timestamp}_${uniqueFilename}`;
+	const photo = uploadFile(compressedFile);
+	const filenameWithTimestamp = `${timestamp}_${photo.name}`;
 
 	// Construct storage path: {organization_id}/groups/{group_id}/{timestamp}_{uuid}_{filename}
 	const storagePath = `${organizationId}/groups/${groupId}/${filenameWithTimestamp}`;
@@ -796,7 +782,7 @@ export async function uploadGroupPhoto(
 		// Upload compressed file to Supabase Storage
 		const { data, error } = await supabase.storage
 			.from("photos")
-			.upload(storagePath, compressedFile, {
+			.upload(storagePath, photo, {
 				cacheControl: CACHE_CONTROL_MAX_AGE, // Cache for 1 year (immutable)
 				upsert: false, // Don't overwrite existing files
 			});
