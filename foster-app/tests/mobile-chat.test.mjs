@@ -472,3 +472,107 @@ test("a refreshed chat follows the bottom but leaves an earlier reader and their
 	await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
 	await seen("third");
 });
+
+test("long mobile chat keeps the same passage through paging, a late tag, replies and reconnect", async t => {
+	const { page, incoming } = await openChat(t, 320, "switch");
+	const row = n => ({
+		conversation_id: "a", id: String(n).padStart(4, "0"), sender_id: "other",
+		profiles: { full_name: "Pilot household" }, content: "Carrier update " + n,
+		// Two messages share each timestamp, including the first page boundary.
+		created_at: new Date(Date.UTC(2026, 0, 1, 12, Math.floor(n / 2))).toISOString(),
+		message_links: [],
+	});
+	const rows = Array.from({ length: 124 }, (_, i) => row(124 - i));
+	const requests = [];
+	await page.route("**/rest/v1/messages?*", route => {
+		const params = new URL(route.request().url()).searchParams;
+		requests.push(params);
+		const cursor = params.get("or")?.match(/id\.lt\.([\w-]+)/)?.[1];
+		const start = cursor ? rows.findIndex(r => r.id === cursor) + 1 : 0;
+		return route.fulfill({ json: rows.slice(start, start + Number(params.get("limit"))) });
+	});
+	const update = n => page.getByText("Carrier update " + n, { exact: true });
+	const seen = () => page.evaluate(() => localStorage.getItem("fosty:read:rescue:tester:a"));
+	const tick = () => page.clock.fastForward(31_000);
+	incoming.set("a", "0124");
+	await page.reload();
+	await update(124).waitFor();
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "0124");
+	const pane = update(124).locator('xpath=ancestor::div[contains(@class,"overflow-y-auto")][1]');
+	await pane.evaluate(el => { el.scrollTop = 0; });
+	const more = page.getByRole("button", { name: /load older messages/i });
+	await more.waitFor();
+	const top = async n => (await update(n).boundingBox()).y;
+	await page.getByRole("button", { name: "Jump to latest" }).waitFor();
+	const before = await top(25);
+
+	await more.press("Enter");
+	await update(1).waitFor();
+	assert.ok(Math.abs(await top(25) - before) <= 2);
+	assert.equal(await page.getByText(/^Carrier update/).count(), 124);
+	assert.ok(requests.every(p => p.get("order") === "created_at.desc,id.desc" && p.get("conversation_id") === "eq.a"));
+	const time = row(25).created_at;
+	assert.equal(requests.at(-1).get("or"), `(created_at.lt.${time},and(created_at.eq.${time},id.lt.0025))`);
+	rows.at(-2).message_links.push({ id: "link", foster_profile_id: "pilot", profiles: { full_name: "Pilot tag" } });
+	await tick();
+	await page.getByText("Pilot tag").waitFor();
+	assert.ok(Math.abs(await top(25) - before) <= 2);
+	rows.unshift(row(125));
+	incoming.set("a", "0125");
+	await tick();
+	await update(125).waitFor();
+	await page.getByRole("button", { name: /1 unread/ }).waitFor();
+	assert.equal(await seen(), "0124");
+	assert.ok(Math.abs(await top(25) - before) <= 2);
+	await page.context().setOffline(true);
+	await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+	rows.unshift(row(126));
+	incoming.set("a", "0126");
+	await page.context().setOffline(false);
+	await page.evaluate(() => window.dispatchEvent(new Event("online")));
+	await update(126).waitFor();
+	assert.equal(await page.getByText(/^Carrier update/).count(), 126);
+	assert.ok(Math.abs(await top(25) - before) <= 2);
+	assert.equal(await seen(), "0124");
+
+	await page.getByRole("button", { name: "Jump to latest" }).click();
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "0126");
+	rows.unshift(row(127));
+	incoming.set("a", "0127");
+	await tick();
+	await page.waitForFunction(() => localStorage.getItem("fosty:read:rescue:tester:a") === "0127");
+	assert.equal(await page.getByText(/^Carrier update/).count(), 127);
+	assert.ok(await pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 2));
+});
+
+test("an invalid older page never exposes a different household or repeats a page", async t => {
+	const { page } = await openChat(t, 390);
+	const rows = Array.from({ length: 101 }, (_, i) => ({
+		id: String(101 - i).padStart(3, "0"), conversation_id: "a", sender_id: "other",
+		profiles: { full_name: "Pilot household" }, content: "Delivery " + (101 - i),
+		created_at: "2026-01-01T12:00:00.123456+00:00", message_links: [],
+	}));
+	let mode = "mixed";
+	await page.route("**/rest/v1/messages?*", route => {
+		const params = new URL(route.request().url()).searchParams;
+		if (!params.has("or") || mode === "repeat") return route.fulfill({ json: rows });
+		return route.fulfill({ json: mode === "mixed"
+			? [{ ...rows.at(-1), conversation_id: "b", content: "Wrong household" }]
+			: rows.slice(100) });
+	});
+	await page.reload();
+	const more = page.getByRole("button", { name: /load older messages/i });
+	const retry = page.getByRole("button", { name: "Try Again" });
+	for (mode of ["mixed", "repeat"]) {
+		await more.click();
+		await retry.waitFor();
+		assert.equal(await page.getByText("Wrong household").count(), 0);
+		await retry.click();
+		await more.waitFor();
+	}
+	mode = "valid";
+	await more.click();
+	await page.getByText("Delivery 1", { exact: true }).waitFor();
+	assert.equal(await page.getByText(/^Delivery /).count(), 101);
+	assert.equal(await more.count(), 0);
+});

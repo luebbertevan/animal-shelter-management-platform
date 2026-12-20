@@ -61,6 +61,7 @@ export function useUnreadChats(poll = false) {
 			return (data ?? []) as Incoming[];
 		},
 		staleTime: 10_000,
+		refetchOnReconnect: "always",
 		refetchInterval: poll ? 30_000 : false,
 		retry: 1,
 	});

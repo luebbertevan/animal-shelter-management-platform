@@ -109,6 +109,7 @@ export default function MessageBubble({
 
 	return (
 		<div
+			data-chat-row={hasContent ? undefined : message.id}
 			className={`flex flex-col ${
 				isOwnMessage ? "items-end" : "items-start"
 			} ${isFirstInGroup ? "mt-3" : "mt-2"} w-full`}
@@ -131,7 +132,7 @@ export default function MessageBubble({
 				>
 					{/* Text content */}
 					{hasContent && (
-						<div className="whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed">
+						<div data-chat-row={message.id} className="whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed">
 							{message.content}
 						</div>
 					)}

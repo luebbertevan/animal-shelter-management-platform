@@ -742,6 +742,9 @@ test("onboarding, scoped contact, group intake, availability board, placement, t
 			assert.equal(await board.locator('a[href^="/animals/"]').count(), 0);
 			await home.getByRole("link", { name: "View more", exact: true }).click();
 			await home.waitForURL("**/fosters-needed");
+			// Wait for both board and request reads before focusing the card.
+			await home.locator('button[aria-label="Refresh fosters needed"]:enabled').waitFor();
+			await card(home).getByText("Available Now", { exact: true }).waitFor();
 			await card(home).press("Enter");
 			await home.waitForURL("**/groups/" + pair);
 			await button(home, "Request to Foster").click();
