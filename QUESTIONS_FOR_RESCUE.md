@@ -1,3 +1,70 @@
+# Fosty pilot walkthrough
+
+Internal facilitator guide for Colorado Kitty Coalition. Wait for a polished, internally verified v1 and the owner’s hands-on phone review before inviting the rescue. Use the [pilot tracker](https://github.com/luebbertevan/animal-shelter-management-platform/issues/86) for implementation status. These scenarios describe the intended experience.
+
+## First session · one placement, about 20 minutes
+
+Use two separate demo sessions, one coordinator and one foster. A facilitator can play the other role. Prepare a second interested household, an older availability update and a fallback listing in case setup fails. Use fictional details throughout. Let each person use their usual device. Give only the prompt for their role, one at a time. Keep the observation notes to yourself.
+
+> We’re trying out Fosty. If something feels confusing, that helps us improve it. Work as you usually would. Feel free to tell me what you’re looking for or where you’d normally call or text someone.
+
+### 1. Highest priority · Can both sides tell who is taking the kittens?
+
+**Coordinator** — “Six kittens are arriving tonight. You have one group photo, no names or exact ages, and they need to stay together. Find them a home. Check what volunteers will see.”
+
+**Foster** — “You can take a whole litter tonight. Find a fit and let the rescue know you can help.”
+
+**Facilitator** — Have the second household offer as well. One household has an old profile that conflicts with what they just told the coordinator.
+
+**Coordinator** — “Two households have offered. Take it from here as you normally would.”
+
+Watch for invented details, repetitive entry, accidental exposure of staff notes, a volunteer assuming the kittens are theirs, or a coordinator overlooking a current offer because of an old profile. Verify each household can tell where things stand without seeing the other’s identity.
+
+If unclear, ask each person separately, **“What do you think happens next, and who’s doing it?”** If practice differs, ask the coordinator how they handled the last time two homes volunteered. A real commitment made outside the app matters more than a vote on request limits.
+
+### 2. Next · Does a change reach the right person?
+
+**Coordinator** — “Arrange a supply pickup for the household taking the kittens tomorrow morning.”
+
+**Foster** — “You just learned you can only come after 3 pm. Work that out with the rescue.”
+
+Let both people finish. Ask each separately, **“When and where are you meeting?”** Watch whether they agree, whether a proposed change looks final, and whether either person needs a second system to know the change was received.
+
+### 3. Close · What might prevent real use?
+
+Ask **“Thinking of your last placement, what would you still have had to do outside Fosty?”** Follow one concrete example. End early if the important gaps are clear. Leave design choices to the product team.
+
+## Later sessions, in order
+
+Pick one scenario per follow-up, only if use has not already answered it.
+
+1. **Handoff safety.** A kitten moves homes before surgery. Have the coordinator and both households work out who will transport the kitten. Check what the former household can still see or change.
+2. **Finding a home without a post.** A regular foster agrees by phone despite an outdated profile. Watch the coordinator place the litter directly and see whether the foster can update availability without coaching. Check that nobody has to maintain a profile to participate.
+3. **Adoption materials.** A foster submits a bio and two photos with an interrupted upload. Watch how the coordinator finds the final version and determines which photos are intended for publication.
+
+Before real records enter the app, confirm who may approve placements, which details and photos can be shared, and how time-sensitive changes are handled when nobody has the app open. Resolve any uncertainty about those responsibilities with the rescue.
+
+## How to use the evidence
+
+- Observe first. If someone is stuck, ask what they expected. Then help them continue and mark that step as assisted.
+- Record role, device, task, outcome (independent, assisted or blocked), observed workaround and consequence. Keep personal details out of public reports.
+- Address conflicting commitments, privacy problems, data loss and missed care first. Then prioritize repeated delays or duplicate entry. Treat a single stylistic preference as a lead to investigate.
+- Update the ranked scenarios as evidence comes in. Retire answered questions. Track changes in [#86](https://github.com/luebbertevan/animal-shelter-management-platform/issues/86).
+
+## Product defaults for the pilot
+
+- **Offers.** Multiple households may volunteer for an animal or group. Each household gets one active offer per listing. An offer leaves the listing open. Withdrawing or declining one leaves the others intact. A coordinator can place directly or select one household. Commit only one placement, close competing offers and show a neutral outcome privately. Never treat the first response as a reservation.
+- **Profiles.** Availability, space for additional animals, care preferences and a pause until a date are optional. Show when the foster last confirmed these details. A lapsed pause or missing information means availability needs confirmation. A current offer carries more weight than old profile data. Keep profiles advisory and preserve access to listings, offers and direct placements.
+- **Intake and visibility.** Support unnamed litters and missing facts without fabricating values. Keep bulk entry and individual exceptions. Keep internal status separate from publication. Coordinators need a preview of the actual foster listing with the same photos and decision details, without impersonating a household.
+- **Navigation.** Optimize coordinator lists for scanning and returning to the same filtered place. Keep photo-led discovery for fosters. Preserve direct paths to requests, messaging, scheduling and a coordinator’s own foster animals as navigation changes.
+
+Research references include [moderated usability testing](https://www.gov.uk/service-manual/user-research/using-moderated-usability-testing), [adaptive navigation](https://developer.android.com/develop/adaptive-apps/guides/build-adaptive-navigation), [use of tabs](https://design-system.service.gov.uk/components/tabs/) and [San Diego Humane Society’s foster handbook, p. 18](https://content.betterimpact.com/files/agency/24250/SDHS%20Foster%20Manual.pdf#page=18). These inform the design. Colorado Kitty Coalition has yet to try this build.
+
+---
+
+<details>
+<summary>Historical questions and technical notes · unverified background for the team only</summary>
+
 # Questions for Rescue Team — Data & Workflow Clarification
 
 ## ⚠️ PRIORITY: Review Google Sheets Tables
@@ -670,5 +737,4 @@ muted green #678476
 light muted green #BCCCBC
 orange #C68A5F
 
-
-
+</details>
