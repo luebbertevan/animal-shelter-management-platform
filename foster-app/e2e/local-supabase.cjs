@@ -72,6 +72,30 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 	const lead = await signup("lead");
 	await db.query("update profiles set role='coordinator' where id=$1", [lead.id]);
 	const listing = (await db.query("select id,organization_id,updated_at::text stamp from animals where id=md5('solo')::uuid")).rows[0];
+	// Availability is advisory. A paused home with no space may offer and
+	// win this particular placement. The second home never fills in a profile.
+	const preference = {
+		p_org: listing.organization_id, p_foster: a.id, p_revision: 0, p_attempt: randomUUID(),
+		p_availability: "paused", p_spaces: 0, p_care: "Kittens", p_pause: "2099-01-15",
+	};
+	const confirm = (actor, args) => actor.client.rpc("confirm_household_capacity", args);
+	const capacity = actor => ok(actor.client.from("household_capacity")
+		.select("foster_id,availability,spaces,care,confirmed_at,revision"));
+	assert.equal(await ok(confirm(a, preference)), preference.p_attempt);
+	const saved = await capacity(a);
+	assert.equal(saved.length, 1);
+	assert.equal(saved[0].revision, 1);
+	assert.equal(saved[0].spaces, 0);
+	assert.equal(await ok(confirm(a, preference)), preference.p_attempt);
+	assert.deepEqual(await capacity(lead), saved);
+	assert.deepEqual(await capacity(b), []);
+	for (const actor of [lead, b]) {
+		assert.ok((await confirm(actor, { ...preference, p_revision: 1, p_attempt: randomUUID() })).error);
+	}
+	assert.ok((await a.client.from("household_capacity").update({ spaces: 8 }).eq("foster_id", a.id)).error);
+	const conflict = await confirm(a, { ...preference, p_attempt: randomUUID(), p_spaces: 5 });
+	assert.equal(conflict.error?.code, "PT409");
+	assert.deepEqual(await capacity(a), saved);
 	const seen = [];
 	const inserts = [];
 	await a.client.realtime.setAuth();
@@ -127,7 +151,10 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 	assert.deepEqual(inserts, [chosen.id]);
 	// submit_reviewed_request attaches the submission ID in a pending-row update.
 	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"pending"], [chosen.id,"approved"]]);
+	assert.deepEqual(await capacity(a), saved);
 	await ok(a.client.auth.signOut());
+	const privateRow = await a.client.from("household_capacity").select("foster_id");
+	assert.ok(privateRow.error || privateRow.data.length === 0);
 	assert.equal((await a.client.auth.getSession()).data.session, null);
 	const signedOut = await a.client.from("foster_requests").select("id");
 	assert.ok(signedOut.error || signedOut.data.length === 0);

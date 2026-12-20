@@ -1,3 +1,4 @@
+import MyCapacity from "../components/dashboard/MyCapacity";
 import RequestOutcomes from "../components/dashboard/RequestOutcomes";
 import FosterContact from "../components/dashboard/FosterContact";
 import LogoutButton from "../components/LogoutButton";
@@ -172,33 +173,32 @@ export default function Dashboard() {
 		isCoordinator && (isLoadingOrgPendingRequests || orgRequestsFailed || orgRequestsPaused || hasOrgPendingRequests);
 
 	return (
-		<div className="min-h-screen bg-gray-50">
-			{profile.organization_name && (
-				<div className="w-full bg-gradient-to-b from-pink-50 via-pink-50/70 to-transparent pb-4 pt-5 sm:pb-5 sm:pt-6">
-					<header className="mx-auto max-w-5xl px-4 text-center sm:px-6">
-						<h1 className="dashboard-org-title-entrance break-words pb-0.5 text-3xl font-semibold tracking-tight text-pink-600 min-[400px]:text-4xl sm:text-5xl md:text-6xl lg:text-7xl">
-							{profile.organization_name}
-						</h1>
-						<div className="dashboard-org-title-divider" aria-hidden="true" />
-					</header>
-				</div>
-			)}
-
-			<div
-				className={`mx-auto max-w-5xl px-4 pb-4 ${profile.organization_name ? "pt-2" : "pt-4"}`}
-			>
+		<div className="min-h-screen bg-[#FCFAF6] text-[#183D47]">
+			<div className="mx-auto max-w-5xl px-4 pb-4">
+				<header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-4">
+					<h1 className="min-w-0 border-l-4 border-[#EAA977] pl-3 text-lg font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
+						{profile.organization_name || "Fosty"}
+					</h1>
+					{isCoordinator && (
+						<nav aria-label="Intake" className="flex flex-wrap gap-2 text-sm font-semibold">
+							<Link className="inline-flex min-h-11 items-center rounded-lg bg-[#183D47] px-3 text-white" to="/animals/new">Add animal</Link>
+							<Link className="inline-flex min-h-11 items-center rounded-lg border border-[#96B1AE] bg-white px-3" to="/groups/new">Add group</Link>
+						</nav>
+					)}
+				</header>
+				{isFoster && <MyCapacity key={user.id + profile.organization_id} />}
 				<FosterUsPreview />
 
 				{/* Coordinator Pending Foster Requests Section */}
 				{showOrgPendingSection && (
-					<div className="mb-6 p-4 bg-white rounded-lg shadow-sm border border-gray-200">
-						<div className="flex items-center justify-between mb-4">
-							<h2 className="text-lg font-semibold text-gray-900">
+					<div className="mb-6 rounded-xl border border-[#D3DFDC] bg-white px-3 py-2 sm:px-5">
+						<div className="flex items-center justify-between gap-2">
+							<h2 className="text-base font-semibold text-[#183D47] sm:text-lg">
 								Pending Foster Requests
 							</h2>
 							<Link
 								to="/foster-requests"
-								className="text-sm text-pink-600 hover:text-pink-700 hover:underline font-medium"
+								className="inline-flex min-h-11 shrink-0 items-center text-sm font-medium underline underline-offset-4"
 							>
 								View All
 							</Link>
@@ -213,7 +213,7 @@ export default function Dashboard() {
 						) : isLoadingOrgPendingRequests ? (
 							<LoadingSpinner message="Loading pending requests..." />
 						) : (
-							<ul className="space-y-3">
+							<ul className="divide-y divide-[#D3DFDC]">
 								{orgPendingRequests.map((request) => {
 									const entityName =
 										request.animal?.name ||
@@ -288,7 +288,7 @@ export default function Dashboard() {
 									return (
 										<li
 											key={request.id}
-											className="flex items-center gap-3 p-2 rounded-md hover:bg-gray-50 transition-colors"
+											className="flex items-center gap-3 py-3 hover:bg-[#FCFAF6] transition-colors"
 										>
 											{/* Photo */}
 											<Link
@@ -303,7 +303,7 @@ export default function Dashboard() {
 														className="w-12 h-12 rounded-md object-cover"
 													/>
 												) : (
-													<div className="w-12 h-12 rounded-md bg-gray-200 flex items-center justify-center text-gray-400 text-xs">
+													<div className="w-12 h-12 rounded-md bg-[#FCE4CA] flex items-center justify-center text-center text-[#70452D] text-xs">
 														No photo
 													</div>
 												)}
@@ -313,14 +313,14 @@ export default function Dashboard() {
 											<div className="flex-1 min-w-0">
 												<Link
 													to={entityLink}
-													className="text-sm font-medium text-gray-900 hover:text-pink-600 truncate block"
+													className="text-sm font-medium text-gray-900 [overflow-wrap:anywhere] block"
 												>
 													{entityName}
 												</Link>
-												<div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 [overflow-wrap:anywhere]">
+												<div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-600 [overflow-wrap:anywhere]">
 													<Link
 														to={`/fosters/${request.foster_profile_id}`}
-														className="text-pink-600 hover:text-pink-700 hover:underline"
+														className="text-[#183D47] underline underline-offset-2"
 													>
 														{request.foster_name}
 													</Link>
@@ -336,7 +336,7 @@ export default function Dashboard() {
 											{/* View action */}
 											<Link
 												to={entityLink}
-												className="flex-shrink-0 text-xs text-pink-600 hover:text-pink-700 font-medium"
+												className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center text-sm font-semibold underline"
 											>
 												View
 											</Link>
@@ -350,7 +350,7 @@ export default function Dashboard() {
 
 				{showPendingSection && (
 					<div className="mb-4">
-						<h2 className="text-lg font-semibold text-gray-900 mb-4">
+						<h2 className="text-base font-semibold text-[#183D47] sm:text-lg mb-4">
 							Pending Requests
 						</h2>
 						{isLoadingPendingRequests ? (

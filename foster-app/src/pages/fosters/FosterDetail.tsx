@@ -1,3 +1,5 @@
+import CapacityNote from "../../components/fosters/CapacityNote";
+import { useHouseholdCapacity } from "../../hooks/useHouseholdCapacity";
 import { matchesContact } from "../../lib/fosterPhone";
 import { useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
@@ -72,6 +74,7 @@ async function fetchCoordinatorGroupChat(organizationId: string) {
 export default function FosterDetail() {
 	const { id } = useParams<{ id: string }>();
 	const { user, profile, isCoordinator } = useProtectedAuth();
+	const capacity = useHouseholdCapacity(id && isCoordinator ? [id] : []);
 
 	const {
 		data: foster,
@@ -383,22 +386,10 @@ export default function FosterDetail() {
 							</div>
 						)}
 
-						{foster.availability != null && (
+						{foster.role === "foster" && (
 							<div>
-								<label className="block text-sm font-medium text-gray-500 mb-1">
-									Availability
-								</label>
-								<span
-									className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${
-										foster.availability
-											? "bg-green-100 text-green-800"
-											: "bg-gray-100 text-gray-800"
-									}`}
-								>
-									{foster.availability
-										? "Available"
-										: "Not Available"}
-								</span>
+								<h3 className="text-sm font-semibold text-[#183D47]">Availability</h3>
+								<CapacityNote row={capacity.rows?.get(foster.id)} detail />
 							</div>
 						)}
 					</div>

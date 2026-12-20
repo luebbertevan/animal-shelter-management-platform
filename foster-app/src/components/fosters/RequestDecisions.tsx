@@ -1,3 +1,5 @@
+import CapacityNote from "./CapacityNote";
+import { useHouseholdCapacity } from "../../hooks/useHouseholdCapacity";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,6 +26,7 @@ type Decision = { request: FosterRequestWithDetails; approve: boolean; subject: 
 export default function RequestDecisions({ name, memberGroupId, groupSize, rows, ready, busy, retry }: Props) {
 	const { user, profile } = useProtectedAuth();
 	const client = useQueryClient();
+	const capacity = useHouseholdCapacity(ready ? rows.map(row => row.foster_profile_id) : []);
 	const [draft, setDraft] = useState<Decision | null>(null);
 	const [result, setResult] = useState("");
 	const subject = groupSize === undefined ? name :
@@ -75,6 +78,7 @@ export default function RequestDecisions({ name, memberGroupId, groupSize, rows,
 									</Link>
 									<p className="text-xs text-gray-600">Requested {formatDateForDisplay(request.created_at)}</p>
 									{request.message && <p className="mt-1 whitespace-pre-wrap text-sm">{request.message}</p>}
+									<CapacityNote row={capacity.rows?.get(request.foster_profile_id)} detail offer />
 								</div>
 								<div className="flex w-full gap-2 sm:w-auto">
 									{[true, false].map(approve => (

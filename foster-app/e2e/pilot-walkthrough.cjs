@@ -33,6 +33,7 @@ const setup = fixture(path.join(__dirname, "../../supabase/tests/pilot_fixture.s
 // Only fixed statements reach PostgreSQL. Preserve microsecond versions
 // via JSON so changes to the reviewed membership cannot be rounded away.
 const reads = {
+	household_capacity: "select to_jsonb(h) as item from household_capacity h",
 	profiles: "select to_jsonb(p) as item from profiles p",
 	animals: "select to_jsonb(a) as item from animals a where created_by=md5('lead')::uuid",
 	animal_groups: "select to_jsonb(g) as item from animal_groups g where created_by=md5('lead')::uuid",
@@ -51,6 +52,7 @@ const reads = {
 		as item from messages m join profiles p on p.id=m.sender_id order by created_at desc`,
 };
 const calls = {
+	confirm_household_capacity: ["org","foster","revision","attempt","availability","spaces","care","pause"],
 	save_foster_phone: ["id","org","previous","phone"],
 	save_group_membership: ["organization_id","group_id","save_id","draft"],
 	archive_animal_group: ["org","id","version","versions","return"],
@@ -158,6 +160,7 @@ async function serve(route, sessions, admin) {
 		if (edit) session.edits++;
 		try {
 			const result = await query(`select to_jsonb(${target}(${params})) as item`, keys.map(k => body[k]));
+			if (target === "confirm_household_capacity" && ++session.capacityWrites === 1) return route.abort("failed");
 			if (target === "save_group_membership" && session.groups.length === 1) return route.abort("failed");
 			if (target === "save_foster_phone" && session.phoneWrites === 1) return route.abort("failed");
 			if (edit && session.edits === 1) return route.abort("failed");
@@ -204,6 +207,62 @@ async function login(page, actor) {
 	await page.getByLabel("Password").fill("fixture-only");
 	await button(page, "Log in").click();
 	await page.waitForURL("**/dashboard");
+}
+
+async function capacityWalkthrough(home, lead, sessions, admin) {
+	const id = sessions.pilot.id;
+	const stale = await home.context().newPage();
+	await stale.goto(origin + "/dashboard");
+	await stale.setViewportSize({ width: 320, height: 640 });
+	const open = async page => {
+		await page.getByText("Availability unknown", { exact: true }).waitFor();
+		await button(page, "My availability").press("Enter");
+	};
+	await open(stale);
+	await stale.getByLabel("Care preferences").fill("Unsent draft");
+	await open(home);
+	const status = home.getByRole("combobox", { name: "Availability", exact: true });
+	await status.selectOption("open");
+	await home.getByLabel("Additional animals").fill("2.5");
+	await button(home, "Confirm availability").click();
+	await home.getByText(/Enter a whole number/).waitFor();
+	await home.getByLabel("Additional animals").fill("2");
+	await home.getByLabel("Care preferences").fill("Bottle feeding");
+	await button(home, "Confirm availability").click();
+	await home.getByText("Availability saved.").waitFor();
+	await home.getByText("Open to fostering · 2 more").waitFor();
+	assert.equal(sessions.pilot.capacityWrites, 1);
+	await stale.clock.fastForward(31000);
+	await stale.getByText(/Availability changed elsewhere/).waitFor();
+	assert.equal(await stale.getByLabel("Care preferences").inputValue(), "Unsent draft");
+	await button(stale, "Reload availability").click();
+	assert.equal(await stale.getByLabel("Care preferences").inputValue(), "Bottle feeding");
+	assert.ok(await stale.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+	await stale.close();
+	assert.equal(sessions.pilot.capacityWrites, 1, "reloading a draft must not reconfirm it");
+
+	await lead.goto(origin + "/fosters");
+	await lead.getByText("Open to fostering · 2 more").waitFor();
+	await lead.getByRole("link", { name: "Pilot Home", exact: true }).click();
+	await lead.getByText(/Care · Bottle feeding/).waitFor();
+	for (const session of [sessions.neighbor, sessions.other]) {
+		assert.equal((await session.db.query("select from household_capacity")).rowCount, 0);
+	}
+	await button(home, "My availability").click();
+	await status.selectOption("paused");
+	await home.getByLabel("Additional animals").fill("0");
+	await home.getByLabel(/Pause through/).fill("2099-01-15");
+	await button(home, "Confirm availability").click();
+	await home.getByText("Availability saved.").waitFor();
+	await lead.clock.fastForward(31000);
+	await lead.getByText("Paused through 2099-01-15").waitFor();
+	assert.equal(sessions.pilot.capacityWrites, 2);
+	await admin.query("update household_capacity set pause_through=current_date-2, confirmed_at=now()-interval '4 days' where foster_id=$1", [id]);
+	await lead.clock.fastForward(31000);
+	await lead.getByText("Pause ended · check first").waitFor();
+	await admin.query("update household_capacity set pause_through=null, confirmed_at=now()-interval '31 days' where foster_id=$1", [id]);
+	await lead.clock.fastForward(31000);
+	await lead.getByText("Out of date · check first").waitFor();
 }
 
 async function contactWalkthrough(home, lead, other, sessions) {
@@ -258,7 +317,14 @@ async function contactWalkthrough(home, lead, other, sessions) {
 }
 
 async function groupIntake(lead, sessions, admin) {
-	await lead.goto(origin + "/groups/new");
+	await lead.goto(origin + "/dashboard");
+	const menu = button(lead, "Menu");
+	await menu.press("Enter");
+	await lead.getByRole("link", { name: "Fosters", exact: true }).waitFor();
+	await lead.keyboard.press("Escape");
+	assert.equal(await menu.getAttribute("aria-expanded"), "false");
+	assert.ok(await menu.evaluate(el => el === document.activeElement));
+	await lead.getByRole("link", { name: "Add group", exact: true }).click();
 	await lead.getByLabel("Group Name").fill("Bean and Pea");
 	const count = lead.getByLabel("Number of animals");
 	const create = button(lead, "Create Group");
@@ -629,7 +695,9 @@ async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea)
 	};
 	const assign = async (name, id) => {
 		await button(lead, "Assign Foster").click();
-		await lead.getByRole("button", { name }).click();
+		const recipient = lead.getByRole("button", { name });
+		if (id === sessions.pilot.id) await recipient.getByText("Out of date · check first").waitFor();
+		await recipient.click();
 		await quietConfirm();
 		await button(lead, "Unassign").waitFor();
 		assert.deepEqual(await state(), { ...before, current_foster_id: id });
@@ -711,7 +779,7 @@ async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea)
 	await Promise.all([board.close(), dashboard.close(), detail.close(), staff.close(), neighbor.context().close()]);
 }
 
-test("onboarding, scoped contact, group intake, availability board, placement, two-way chat, scheduling, adoption, transfer, archive, silent placement and account switch", () =>
+test("onboarding, optional household capacity, scoped contact, group intake, availability board, placement, two-way chat, scheduling, adoption, transfer, archive, silent placement and account switch", () =>
 	withCluster(setup, async (leadDB, homeDB, config) => {
 		const admin = new Client(config);
 		const neighbor = new Client(config);
@@ -728,6 +796,7 @@ test("onboarding, scoped contact, group intake, availability board, placement, t
 			}
 			sessions.lead.groups = [];
 			sessions.pilot.phoneWrites = 0;
+			sessions.pilot.capacityWrites = 0;
 			Object.assign(sessions.pilot, { rejectedResponses: 0, uploads: [], objects: new Map(), edits: 0 });
 			const errors = [];
 			async function mobile() {
@@ -757,6 +826,7 @@ test("onboarding, scoped contact, group intake, availability board, placement, t
 			await admin.query("update auth.users set email_confirmed_at=now() where email='pilot@example.invalid'");
 			await Promise.all([login(home, "pilot"), login(lead, "lead")]);
 
+			await capacityWalkthrough(home, lead, sessions, admin);
 			await contactWalkthrough(home, lead, await mobile(), sessions);
 			// No incoming chat or Realtime event accompanies publication or our own request.
 			const board = await home.context().newPage();
@@ -809,6 +879,8 @@ test("onboarding, scoped contact, group intake, availability board, placement, t
 			await lead.getByText("Can take the pair tonight").waitFor();
 			await lead.getByText(/Choose one home/).waitFor();
 			const chosen = lead.getByRole("listitem").filter({ hasText: "Available for both" });
+			await chosen.getByText("Out of date · check first").waitFor();
+			await chosen.getByText("Offered for this placement").waitFor();
 			await button(chosen, "Accept").press("Enter");
 			const review = lead.getByRole("dialog");
 			await review.getByRole("textbox").fill("Pair approved");

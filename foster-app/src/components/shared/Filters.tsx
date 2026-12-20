@@ -133,12 +133,12 @@ interface FilterChipProps {
 
 export function FilterChip({ label, onRemove }: FilterChipProps) {
 	return (
-		<span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium bg-pink-100 text-pink-800 border border-pink-200">
+		<span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium bg-[#FCE4CA] text-[#70452D] border border-[#B1CAC8]">
 			<span>{label}</span>
 			<button
 				type="button"
 				onClick={onRemove}
-				className="ml-0.5 inline-flex items-center justify-center w-7 h-7 rounded-full hover:bg-pink-200 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 transition-colors"
+				className="ml-0.5 inline-flex items-center justify-center w-7 h-7 rounded-full hover:bg-[#F8CA9D] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-1 transition-colors"
 				aria-label={`Remove ${label} filter`}
 			>
 				<XMarkIcon className="h-3 w-3" />
@@ -227,9 +227,9 @@ export function FilterButton({
 				ref={trigger}
 				aria-controls={isOpen ? panelId : undefined}
 				onClick={toggleOpen}
-				className={`flex min-h-11 items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base font-medium border border-pink-300 rounded-[36px] bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 transition-colors ${
+				className={`flex min-h-11 items-center gap-1.5 px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base font-medium border border-[#96B1AE] rounded-[36px] bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-1 transition-colors ${
 					activeCount > 0
-						? "text-pink-700 bg-pink-50"
+						? "text-[#183D47] bg-[#E0EFEC]"
 						: "text-gray-700"
 				}`}
 				aria-expanded={isOpen}
@@ -237,7 +237,7 @@ export function FilterButton({
 				<FunnelIcon className="h-4 w-4" />
 				<span>{title}</span>
 				{activeCount > 0 && (
-					<span className="px-1.5 py-0.5 text-xs font-semibold bg-pink-500 text-white rounded-full">
+					<span className="px-1.5 py-0.5 text-xs font-semibold bg-[#183D47] text-white rounded-full">
 						{activeCount}
 					</span>
 				)}
@@ -250,7 +250,7 @@ export function FilterButton({
 
 			{/* Dropdown content */}
 			{isOpen && (
-				<div id={panelId} className="absolute top-full right-0 mt-2 w-fit max-w-[calc(100vw-2rem)] max-h-[60dvh] overflow-y-auto border border-pink-300 rounded-[36px] bg-white shadow-lg z-50">
+				<div id={panelId} className="absolute top-full right-0 mt-2 w-fit max-w-[calc(100vw-2rem)] max-h-[60dvh] overflow-y-auto border border-[#96B1AE] rounded-[36px] bg-white shadow-lg z-50">
 					<div className="px-5 py-4 sm:px-6 sm:py-5">{children}</div>
 				</div>
 			)}
@@ -297,12 +297,12 @@ export function FilterSection({
 	};
 
 	return (
-		<div className="border border-pink-300 rounded-[36px] bg-white shadow-sm overflow-hidden">
+		<div className="border border-[#96B1AE] rounded-[36px] bg-white shadow-sm overflow-hidden">
 			{/* Header with toggle button */}
 			<button
 				type="button"
 				onClick={toggleOpen}
-				className="w-full flex items-center justify-between px-3 py-2 text-left focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 hover:bg-gray-50 transition-colors"
+				className="w-full flex items-center justify-between px-3 py-2 text-left focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-1 hover:bg-gray-50 transition-colors"
 				aria-expanded={isOpen}
 				aria-controls={`filter-section-${title
 					.toLowerCase()

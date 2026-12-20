@@ -1,3 +1,6 @@
+import CapacityNote from "../../components/fosters/CapacityNote";
+import { useHouseholdCapacity } from "../../hooks/useHouseholdCapacity";
+import type { Capacity } from "../../lib/householdCapacity";
 import { matchesContact } from "../../lib/fosterPhone";
 import { useMemo } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
@@ -69,12 +72,14 @@ function FosterCard({
 	organizationId,
 	pendingRequestCount,
 	assignmentCounts,
+	capacity,
 }: {
 	foster: User;
 	currentUserId: string;
 	organizationId: string;
 	pendingRequestCount?: number;
 	assignmentCounts?: AssignmentCounts;
+	capacity?: Capacity;
 }) {
 	// Fetch conversation ID for this foster
 	const { data: conversationId } = useQuery<string | null>({
@@ -106,23 +111,23 @@ function FosterCard({
 		: null;
 
 	return (
-		<div className="min-w-0 bg-white rounded-lg shadow-sm p-5 border border-pink-100 hover:shadow-md transition-shadow relative">
-			<div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+		<div className="min-w-0 bg-white px-4 py-3 hover:bg-[#FCFAF6] relative">
+			<div className="flex flex-wrap items-start justify-between gap-2 mb-1">
 				<Link to={`/fosters/${foster.id}`} className="min-w-0 flex-1 basis-32 break-words">
-					<h2 className="text-lg font-semibold text-gray-900">
+					<h2 className="text-base font-semibold text-[#183D47]">
 						{foster.full_name?.trim() || "Unnamed Foster"}
 					</h2>
 				</Link>
 				<div className="flex flex-wrap items-center gap-2 empty:hidden">
 					{assignmentBadgeText && (
-						<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
+						<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-[#E0EFEC] text-[#183D47]">
 							{assignmentBadgeText}
 						</span>
 					)}
 					{typeof pendingRequestCount === "number" &&
 						pendingRequestCount > 0 &&
 						foster.role === "foster" && (
-							<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
+							<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-[#FCE4CA] text-[#70452D]">
 								{pendingRequestCount}{" "}
 								{pendingRequestCount === 1
 									? "request"
@@ -138,7 +143,7 @@ function FosterCard({
 						<Link
 							to={`/chat/${conversationId}`}
 							onClick={(e) => e.stopPropagation()}
-							className="p-1.5 rounded-lg hover:bg-gray-100 transition-colors flex-shrink-0"
+							className="p-3 rounded-lg hover:bg-gray-100 transition-colors flex-shrink-0"
 							aria-label="Chat"
 						>
 							<ChatBubbleLeftIcon className="h-5 w-5 text-gray-700" />
@@ -148,7 +153,7 @@ function FosterCard({
 			</div>
 
 			<Link to={`/fosters/${foster.id}`} className="block">
-				<div className="space-y-2 break-words text-sm">
+				<div className="space-y-1 break-words text-sm">
 					{foster.email && (
 						<p>
 							<span className="text-gray-500">Email:</span>{" "}
@@ -164,22 +169,7 @@ function FosterCard({
 								</span>
 							</p>
 						)}
-					{foster.role === "foster" &&
-						(foster as Foster).availability != null && (
-							<p>
-								<span
-									className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
-										(foster as Foster).availability
-											? "bg-green-100 text-green-800"
-											: "bg-gray-100 text-gray-800"
-									}`}
-								>
-									{(foster as Foster).availability
-										? "Available"
-										: "Not Available"}
-								</span>
-							</p>
-						)}
+					{foster.role === "foster" && <CapacityNote row={capacity} />}
 				</div>
 			</Link>
 		</div>
@@ -222,7 +212,7 @@ export default function FostersList() {
 		],
 		queryFn: async () => {
 			const rows = await fetchFosters(profile.organization_id, {
-				fields: ["id", "organization_id", "email", "full_name", "phone_number", "availability", "role", "created_at"],
+				fields: ["id", "organization_id", "email", "full_name", "phone_number", "role", "created_at"],
 				orderBy: "full_name",
 				orderDirection: "asc",
 				checkOffline: true,
@@ -304,6 +294,7 @@ export default function FostersList() {
 		[fosters]
 	);
 
+	const capacity = useHouseholdCapacity(fosters.filter(f => f.role === "foster").map(f => f.id));
 	const { data: pendingCounts = new Map<string, number>() } = useQuery<
 		Map<string, number>,
 		Error
@@ -523,7 +514,7 @@ export default function FostersList() {
 
 	// Refetch function
 	const handleRefetch = async () => {
-		await refetchFosters();
+		await Promise.all([refetchFosters(), capacity.reload()]);
 	};
 
 	// Redirect non-coordinators (handled by route protection, but double-check)
@@ -532,18 +523,18 @@ export default function FostersList() {
 	}
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
+		<div className="min-h-screen p-4 bg-[#FCFAF6]">
 			<div className="max-w-5xl mx-auto">
 				<div className="mb-6">
 					<div className="flex items-center justify-between mb-4">
-						<h1 className="text-2xl font-bold text-gray-900">
+						<h1 className="text-2xl font-semibold text-[#183D47]">
 							Fosters
 						</h1>
 						<button
 							type="button"
 							onClick={handleRefetch}
 							disabled={isLoading || isRefetching}
-							className="inline-flex items-center justify-center gap-2 h-10 w-10 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
+							className="inline-flex items-center justify-center gap-2 h-11 w-11 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-[#183D47] bg-white border border-[#B1CAC8] rounded-[36px] hover:bg-[#FCE4CA] hover:border-[#96B1AE] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
 							aria-label="Refresh fosters"
 						>
 							<ArrowPathIcon
@@ -576,7 +567,7 @@ export default function FostersList() {
 								type="button"
 								onClick={handleRefetch}
 								disabled={isLoading || isRefetching}
-								className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+								className="px-4 py-2 bg-[#183D47] text-white rounded-md hover:bg-[#183D47] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 							>
 								Try Again
 							</button>
@@ -599,7 +590,7 @@ export default function FostersList() {
 								<button
 									type="button"
 									onClick={handleRefetch}
-									className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+									className="px-4 py-2 bg-[#183D47] text-white rounded-md hover:bg-[#183D47] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-2 text-sm font-medium transition-colors"
 								>
 									Try Again
 								</button>
@@ -654,11 +645,12 @@ export default function FostersList() {
 						{/* Results */}
 						{fosters.length > 0 && (
 							<>
-								<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+								<div className="grid gap-px overflow-hidden rounded-xl border border-[#D3DFDC] bg-[#D3DFDC] md:grid-cols-2 lg:grid-cols-3">
 									{fosters.map((foster) => (
 										<FosterCard
 											key={foster.id}
 											foster={foster}
+											capacity={capacity.rows?.get(foster.id)}
 											currentUserId={user.id}
 											organizationId={
 												profile.organization_id

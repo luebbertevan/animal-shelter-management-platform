@@ -26,9 +26,10 @@ function NavLink({ to, children }: { to: string; children: React.ReactNode }) {
 	return (
 		<Link
 			to={to}
-			className={`text-sm sm:text-base md:text-lg font-medium transition-all duration-200 px-3 py-1.5 rounded-md ${
+			aria-current={isActive ? "page" : undefined}
+			className={`inline-flex min-h-11 items-center whitespace-nowrap px-1 sm:px-2 text-sm sm:text-base font-medium rounded-lg ${
 				isActive
-					? "text-pink-600 bg-pink-50 font-semibold"
+					? "text-[#183D47] bg-[#E0EFEC] font-semibold"
 					: "text-gray-600 hover:text-gray-900 hover:bg-gray-100"
 			}`}
 		>
@@ -53,11 +54,12 @@ function MenuNavLink({
 	return (
 		<Link
 			to={to}
+			aria-current={isActive ? "page" : undefined}
 			onClick={onClick}
 			className={`block px-4 py-2.5 text-base font-medium transition-colors ${
 				isActive
-					? "text-pink-600 bg-pink-50"
-					: "text-gray-700 hover:text-pink-600 hover:bg-pink-50"
+					? "text-[#183D47] bg-[#E0EFEC]"
+					: "text-gray-700 hover:text-[#183D47] hover:bg-[#E0EFEC]"
 			}`}
 		>
 			{children}
@@ -106,11 +108,19 @@ export default function NavigationBar() {
 			}
 		};
 
+		const escape = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setIsMenuOpen(false);
+				menuRef.current?.querySelector("button")?.focus();
+			}
+		};
 		if (isMenuOpen) {
+			document.addEventListener("keydown", escape);
 			document.addEventListener("mousedown", handleClickOutside);
 		}
 
 		return () => {
+			document.removeEventListener("keydown", escape);
 			document.removeEventListener("mousedown", handleClickOutside);
 		};
 	}, [isMenuOpen]);
@@ -126,7 +136,7 @@ export default function NavigationBar() {
 
 	return (
 		<nav className="fixed top-0 left-0 right-0 bg-white border-b border-gray-200 z-50">
-			<div className="max-w-7xl mx-auto px-3 sm:px-4">
+			<div className="max-w-7xl mx-auto px-2 min-[360px]:px-3 sm:px-4">
 				<div className="flex items-center justify-between h-12 sm:h-16 md:h-20">
 					<div className="flex items-center h-full md:py-0.5 gap-2 sm:gap-3 md:gap-4">
 						<img
@@ -135,7 +145,7 @@ export default function NavigationBar() {
 							className="h-8 sm:h-12 md:h-full md:max-h-full w-auto object-contain"
 						/>
 						<span
-							className="hidden min-[480px]:block shrink-0 font-logo font-black text-pink-600 text-base sm:text-lg md:text-2xl lg:text-3xl"
+							className="hidden min-[480px]:block shrink-0 font-logo font-black text-[#183D47] text-base sm:text-lg md:text-2xl lg:text-3xl"
 							translate="no"
 						>
 							Fosty
@@ -169,12 +179,13 @@ export default function NavigationBar() {
 						<div className="flex items-center gap-1 sm:gap-2 ml-1 sm:ml-2 md:ml-4">
 							<button
 								onClick={() => navigate("/dashboard")}
-								className={`flex items-center justify-center p-1.5 sm:p-2 md:p-3 rounded-lg transition-all duration-200 ${
+								className={`flex items-center justify-center p-3 rounded-lg transition-all duration-200 ${
 									location.pathname === "/dashboard"
-										? "bg-pink-50 text-pink-600"
+										? "bg-[#E0EFEC] text-[#183D47]"
 										: "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
 								}`}
 								aria-label="Home"
+								aria-current={location.pathname === "/dashboard" ? "page" : undefined}
 							>
 								<HomeIcon className="h-5 w-5 md:h-6 md:w-6" />
 							</button>
@@ -184,27 +195,27 @@ export default function NavigationBar() {
 								aria-label={scheduleLabel}
 								title={scheduleLabel}
 								aria-current={location.pathname === "/schedule" ? "page" : undefined}
-								className="relative p-1.5 sm:p-2 md:p-3 rounded-lg text-gray-600 hover:bg-gray-100 aria-[current=page]:bg-pink-50 aria-[current=page]:text-pink-600"
+								className="relative p-3 rounded-lg text-gray-600 hover:bg-gray-100 aria-[current=page]:bg-[#E0EFEC] aria-[current=page]:text-[#183D47]"
 							>
 								<CalendarDaysIcon className="h-5 w-5 md:h-6 md:w-6" />
 								{(countFailed || countPaused || !!count) && (
-									<span aria-hidden="true" className="absolute -top-1 -right-1 min-w-4 rounded-full bg-pink-700 px-1 text-center text-xs font-bold text-white">
+									<span aria-hidden="true" className="absolute top-0 right-0 min-w-4 rounded-full bg-[#963F27] px-1 text-center text-xs font-bold text-white">
 										{countFailed || countPaused ? "!" : count && count > 99 ? "99+" : count}
 									</span>
 								)}
 							</Link>
 							<button
 								onClick={handleChatClick}
-								className={`relative flex items-center justify-center p-1.5 sm:p-2 md:p-3 rounded-lg transition-all duration-200 ${
+								className={`relative flex items-center justify-center p-3 rounded-lg transition-all duration-200 ${
 									location.pathname.startsWith("/chat")
-										? "bg-pink-50 text-pink-600"
+										? "bg-[#E0EFEC] text-[#183D47]"
 										: "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
 								}`}
 								aria-label={unread.size ? `Chat, ${unread.size} unread ${unread.size === 1 ? "conversation" : "conversations"}` : alertsFailed ? "Chat, unread status unavailable" : "Chat"}
 							>
 								<ChatBubbleLeftIcon className="h-5 w-5 md:h-6 md:w-6" />
 								{(unread.size > 0 || alertsFailed) && (
-									<span aria-hidden="true" className="absolute -top-1 -right-1 rounded-full bg-pink-700 text-white text-xs font-bold min-w-4 px-1">
+									<span aria-hidden="true" className="absolute top-0 right-0 rounded-full bg-[#963F27] text-white text-xs font-bold min-w-4 px-1">
 										{unread.size > 99 ? "99+" : unread.size || "!"}
 									</span>
 								)}
@@ -215,9 +226,9 @@ export default function NavigationBar() {
 								<div className="min-[1120px]:hidden relative" ref={menuRef}>
 									<button
 										onClick={() => setIsMenuOpen(!isMenuOpen)}
-										className={`flex items-center justify-center p-1.5 sm:p-2 md:p-3 rounded-lg transition-all duration-200 ${
+										className={`flex items-center justify-center p-3 rounded-lg transition-all duration-200 ${
 											isMenuOpen
-												? "bg-pink-50 text-pink-600"
+												? "bg-[#E0EFEC] text-[#183D47]"
 												: "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
 										}`}
 										aria-label="Menu"

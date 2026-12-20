@@ -125,14 +125,14 @@ export default function FosterUsPreview() {
 
 	return (
 		<div className="mb-6">
-			<div className="flex items-center justify-between gap-3 mb-4">
-				<h2 className="text-2xl sm:text-3xl font-semibold text-gray-900">
+			<div className="flex items-center justify-between gap-3 mb-2">
+				<h2 className="text-lg sm:text-xl font-semibold text-[#183D47]">
 					Foster us!
 				</h2>
 				{!isError && combinedItems.length > 0 && (
 					<Link
 						to="/fosters-needed"
-						className="text-sm text-pink-600 hover:text-pink-700 hover:underline font-medium shrink-0"
+						className="inline-flex min-h-11 items-center text-sm underline underline-offset-4 font-medium shrink-0"
 					>
 						View more
 					</Link>
@@ -197,7 +197,7 @@ export default function FosterUsPreview() {
 								<Link
 									to="/fosters-needed"
 									aria-label={`View ${moreBeyondCarousel} more foster opportunities on Fosters Needed`}
-									className="shrink-0 snap-start self-center whitespace-nowrap py-2 text-sm font-semibold text-pink-600 hover:text-pink-700 hover:underline"
+									className="shrink-0 snap-start self-center whitespace-nowrap py-2 text-sm font-semibold text-[#183D47] hover:text-[#183D47] hover:underline"
 								>
 									+ {moreBeyondCarousel} more
 								</Link>

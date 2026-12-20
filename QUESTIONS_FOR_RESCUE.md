@@ -14,7 +14,7 @@ Use separate demo sessions for a coordinator and two foster households. A facili
 
 **Foster** — “You can take a whole litter tonight. Find a fit and let the rescue know you can help.”
 
-**Facilitator** — Have the second household offer as well. One household has an old profile that conflicts with what they just told the coordinator.
+**Facilitator** — Have the second household offer as well. Use a household whose last update said they were paused with no room. Make that update more than 30 days old. Leave the other profile blank. Check whether the coordinator notices the current offers and can still choose either home.
 
 **Coordinator** — “Two households have offered. Take it from here as you normally would.”
 
@@ -41,7 +41,7 @@ Ask **“Thinking of your last placement, what would you still have had to do ou
 Pick one scenario per follow-up, only if use has not already answered it.
 
 1. **Handoff safety.** A kitten moves homes before surgery. Have the coordinator and both households work out who will transport the kitten. Check what the former household can still see or change.
-2. **Finding a home without a post.** A regular foster agrees by phone despite an outdated profile. Watch the coordinator place the litter directly and see whether the foster can update availability without coaching. Check that nobody has to maintain a profile to participate.
+2. **Finding a home without a post.** A regular foster agrees by phone despite an outdated profile. Watch the coordinator place the litter directly and see whether the foster can update availability without coaching. Check that nobody has to maintain a profile to participate. If there’s time, show a pause that ended yesterday. Ask, “Would you count on this home today?”
 3. **Adoption materials.** A foster submits a bio and two photos with an interrupted upload. Watch how the coordinator finds the final version and determines which photos are intended for publication.
 
 Before real records enter the app, confirm who may approve placements, which details and photos can be shared, and how time-sensitive changes are handled when nobody has the app open. Resolve any uncertainty about those responsibilities with the rescue.
@@ -56,7 +56,7 @@ Before real records enter the app, confirm who may approve placements, which det
 ## Product defaults for the pilot
 
 - **Offers.** Multiple households may volunteer for an animal or group. Each household gets one active offer per listing. An offer leaves the listing open. Withdrawing or declining one leaves the others intact. A coordinator can place directly or select one household. Commit only one placement, close competing offers and show a neutral outcome privately. Never treat the first response as a reservation.
-- **Profiles.** Availability, space for additional animals, care preferences and a pause until a date are optional. Show when the foster last confirmed these details. A lapsed pause or missing information means availability needs confirmation. A current offer carries more weight than old profile data. Keep profiles advisory and preserve access to listings, offers and direct placements.
+- **Profiles.** Availability, space for additional animals, care preferences and a pause until a date are optional. Show when the foster last confirmed these details. For the pilot, treat updates as outdated after 30 days. A pause includes its final day in Mountain time. A lapsed pause or missing information means availability needs confirmation. Revisit the interval if it affects placement decisions. A current offer carries more weight than old profile data. Keep profiles advisory and preserve access to listings, offers and direct placements.
 - **Intake and visibility.** Support unnamed litters and missing facts without fabricating values. Keep bulk entry and individual exceptions. Keep internal status separate from publication. Coordinators need a preview of the actual foster listing with the same photos and decision details, without impersonating a household.
 - **Navigation.** Optimize coordinator lists for scanning and returning to the same filtered place. Keep photo-led discovery for fosters. Preserve direct paths to requests, messaging, scheduling and a coordinator’s own foster animals as navigation changes.
 
