@@ -134,6 +134,9 @@ export default function FosterRequestDialog({
 							</p>
 						</div>
 
+						<p className="mb-3 border-l-4 border-[#EAA977] pl-3 text-sm text-[#183D47]">
+							Other homes can still offer to help. Wait for the coordinator to confirm before making plans.
+						</p>
 						{/* Message input */}
 						<div className="mb-4">
 							<label

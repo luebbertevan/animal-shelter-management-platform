@@ -146,3 +146,77 @@ raceTest("a group transfer and a foster adoption edit cannot overwrite each othe
 			from animals where group_id=md5('group')::uuid order by id=md5('a')::uuid desc`);
 		assert.deepEqual(rows.rows, ["Playful", null].map(bio => ({ bio, photos: [{ url: "demo" }], transferred: true })));
 	});
+
+const offers = fixture(path.join(__dirname, "request_fixture.sql")) +
+	fixture(path.join(__dirname, "../migrations/20261217102000_reviewed_request.sql")) +
+	fixture(path.join(__dirname, "../migrations/20261220101500_household_offers.sql")) +
+	"insert into profiles values(md5('staff')::uuid,md5('one')::uuid,'coordinator','Staff',null);";
+
+raceTest("two homes, one assignment under competing reviews and a simultaneous withdrawal", offers, async (lead, second) => {
+	const org = "md5('one')::uuid";
+	const act = who => second.query("select set_config('test.uid',md5($1),false)", [who]);
+	const approve = `select approve_foster_request(${org},$1,auth.uid(),'Welcome') as receipt`;
+	const count = async () => (await lead.query("select count(*)::int n from messages")).rows[0].n;
+	for (const grouped of [false, true]) {
+		const target = grouped ? "null,md5('group')::uuid" : "md5('solo')::uuid,null";
+		const snapshot = async () => (await lead.query("select id,placement_version,updated_at::text,foster_visibility from animals order by id")).rows;
+		const before = await snapshot();
+		const submit = async who => {
+			await act(who);
+			return (await second.query(`select id from create_foster_request(${org},${target})`)).rows[0].id;
+		};
+		const first = await submit("foster");
+		await assert.rejects(submit("foster"), /already have a pending/);
+		const withdraw = await submit("neighbor");
+		await second.query(`select cancel_foster_request(${org},$1)`, [withdraw]);
+		const decline = await submit("neighbor");
+		await lead.query(`select deny_foster_request(${org},$1,auth.uid())`, [decline]);
+		const rival = await submit("neighbor");
+		assert.deepEqual(await snapshot(), before);
+		const sent = await count();
+		if (grouped) {
+			await lead.query("begin; update animals set group_id=null where id=md5('a')::uuid");
+			await assert.rejects(lead.query(approve, [first]), /Placement changed/);
+			await lead.query("rollback");
+		}
+		await lead.query("set test.fail='message_links'");
+		await assert.rejects(lead.query(approve, [first]), { code: "23514" });
+		await lead.query("reset test.fail");
+		assert.equal(await count(), sent);
+		assert.equal((await lead.query("select from foster_requests where status='pending'")).rowCount, 2);
+		if (!grouped) await act("staff");
+		await lead.query("begin");
+		const { receipt } = (await lead.query(approve, [first])).rows[0];
+		assert.deepEqual(receipt.auto_denied_request_ids, [rival]);
+		const waiting = second.query(grouped ? `select cancel_foster_request(${org},$1)` : approve, [rival])
+			.then(() => "unexpected success", err => err.message);
+		await releaseAfterWait(lead, second);
+		assert.match(await waiting, /no longer pending/);
+		await assert.rejects(lead.query(approve, [first]), /no longer pending/);
+		assert.equal(await count(), sent + 2);
+		assert.equal((await lead.query("select from foster_requests where status='pending'")).rowCount, 0);
+		assert.equal((await lead.query("select from animals where current_foster_id=md5('foster')::uuid")).rowCount, grouped ? 3 : 1);
+	}
+});
+
+raceTest("silent group placement beats an approval without duplicating notices", offers, async (lead, second) => {
+	const org = "md5('one')::uuid";
+	const pair = "md5('group')::uuid";
+	const submit = `select id from create_foster_request(${org},null,${pair})`;
+	const { id } = (await second.query(submit)).rows[0];
+	await second.query("select set_config('test.uid',md5('neighbor'),false)");
+	await second.query(submit);
+	await second.query("select set_config('test.uid',md5('staff'),false)");
+	await lead.query("begin");
+	await lead.query(`select change_group_placement(${org},${pair},null,(select updated_at from animal_groups where id=${pair}),
+		(select jsonb_object_agg(id,updated_at) from animals where group_id=${pair}),
+		md5('neighbor')::uuid,'in_foster','not_visible',false,null,false)`);
+	const waiting = second.query(`select approve_foster_request(${org},$1,auth.uid())`, [id])
+		.then(() => "unexpected success", err => err.message);
+	await releaseAfterWait(lead, second);
+	assert.match(await waiting, /no longer pending/);
+	assert.deepEqual((await lead.query("select status,foster_profile_id=md5('neighbor')::uuid chosen from foster_requests where automatic_resolution order by status")).rows,
+		[{ status: "approved", chosen: true }, { status: "denied", chosen: false }]);
+	assert.equal((await lead.query("select from messages")).rowCount, 2);
+	assert.equal((await lead.query("select from animals where current_foster_id=md5('neighbor')::uuid")).rowCount, 2);
+});

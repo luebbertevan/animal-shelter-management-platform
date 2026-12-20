@@ -217,7 +217,11 @@ export default function AssignmentConfirmationDialog({
 							</>
 						)}
 
-						{/* Notify foster toggle – right above message input */}
+						{!hideStatusVisibility && (
+							<p className="text-sm text-[#183D47]">
+								Assignment closes any open requests for this {isGroup ? "group" : "animal"}. Only the selected home can receive a chat notice here.
+							</p>
+						)}
 						<Toggle
 							label="Notify foster"
 							checked={notifyFoster}

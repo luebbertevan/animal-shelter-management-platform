@@ -4,7 +4,7 @@ Internal facilitator guide for Colorado Kitty Coalition. Wait for a polished, in
 
 ## First session · one placement, about 20 minutes
 
-Use two separate demo sessions, one coordinator and one foster. A facilitator can play the other role. Prepare a second interested household, an older availability update and a fallback listing in case setup fails. Use fictional details throughout. Let each person use their usual device. Give only the prompt for their role, one at a time. Keep the observation notes to yourself.
+Use separate demo sessions for a coordinator and two foster households. A facilitator can play the second household. Prepare an older availability update and a fallback listing in case setup fails. Use fictional details throughout. Let each person use their usual device. Give only the prompt for their role, one at a time. Keep the observation notes to yourself.
 
 > We’re trying out Fosty. If something feels confusing, that helps us improve it. Work as you usually would. Feel free to tell me what you’re looking for or where you’d normally call or text someone.
 
@@ -19,6 +19,8 @@ Use two separate demo sessions, one coordinator and one foster. A facilitator ca
 **Coordinator** — “Two households have offered. Take it from here as you normally would.”
 
 Watch for invented details, repetitive entry, accidental exposure of staff notes, a volunteer assuming the kittens are theirs, or a coordinator overlooking a current offer because of an old profile. Verify each household can tell where things stand without seeing the other’s identity.
+
+After the decision, check both household sessions separately. Ask the household that was not chosen, “What would you do now?” If time allows, repeat on a single animal with the coordinator’s chat notice switched off. Observe whether the decision is clear from Home and whether anyone confuses a past approval with a current placement.
 
 If unclear, ask each person separately, **“What do you think happens next, and who’s doing it?”** If practice differs, ask the coordinator how they handled the last time two homes volunteered. A real commitment made outside the app matters more than a vote on request limits.
 

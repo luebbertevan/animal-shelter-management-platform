@@ -52,3 +52,28 @@ jobs:
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/record-lifecycle.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/group-placement.cjs e2e/animal-placement.cjs
           CHROMIUM_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test tests/mobile-chat.test.mjs
+  services:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.0
+      - name: Exercise household boundaries on disposable Supabase
+        run: |
+          set -euo pipefail
+          (cd foster-app && bun install --frozen-lockfile)
+          npm install --prefix "$RUNNER_TEMP/services" supabase@2.75.0 pg@8.23.1
+          export NODE_PATH="$RUNNER_TEMP/services/node_modules"
+          cli="$NODE_PATH/.bin/supabase"
+          # Never start from the repository's historical migration directory.
+          cd "$(mktemp -d)"
+          "$cli" init
+          "$cli" start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor > /dev/null
+          "$cli" status -o json | FOSTY_DISPOSABLE=yes node "$GITHUB_WORKSPACE/foster-app/e2e/local-supabase.cjs"

@@ -76,9 +76,9 @@ export async function reviewRequest(
 		p_message: note,
 	});
 	type Receipt = Pick<FosterRequest, "id" | "organization_id" | "foster_profile_id" | "animal_id" |
-		"group_id" | "status" | "resolved_by" | "coordinator_message">;
+		"group_id" | "status" | "resolved_by" | "coordinator_message"> & { automatic_resolution?: boolean };
 	const matches = (row?: Receipt | null) =>
-		row?.id === request.id && row.organization_id === organizationId &&
+		row?.id === request.id && !row.automatic_resolution && row.organization_id === organizationId &&
 		row.foster_profile_id === request.foster_profile_id &&
 		(row.animal_id ?? null) === (request.animal_id ?? null) &&
 		(row.group_id ?? null) === (request.group_id ?? null) &&
@@ -87,7 +87,7 @@ export async function reviewRequest(
 	if (!error && matches(data?.request)) return;
 	if (error?.code === "PGRST202") throw placementError(error);
 	const { data: saved, error: readError } = await supabase.from("foster_requests")
-		.select("id, organization_id, animal_id, group_id, foster_profile_id, status, resolved_by, coordinator_message")
+		.select("id, organization_id, animal_id, group_id, foster_profile_id, status, resolved_by, coordinator_message, automatic_resolution")
 		.eq("id", request.id).eq("organization_id", organizationId)
 		.eq("foster_profile_id", request.foster_profile_id).maybeSingle();
 	if (!readError && matches(saved)) return;

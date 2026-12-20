@@ -2,5 +2,5 @@ import RequestDecisionDialog, { type DecisionProps } from "./RequestDecisionDial
 
 export default function RequestDenialDialog(props: DecisionProps) {
 	return <RequestDecisionDialog {...props} approve={false}
-		explanation="This closes the request without assigning the placement. Your message is added to the denial notice in chat." />;
+		explanation="This closes only this request. Other households can still be considered. Your message is added to the denial notice in chat." />;
 }

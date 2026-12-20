@@ -37,9 +37,9 @@ const reads = {
 	animals: "select to_jsonb(a) as item from animals a where created_by=md5('lead')::uuid",
 	animal_groups: "select to_jsonb(g) as item from animal_groups g where created_by=md5('lead')::uuid",
 	appointments: "select to_jsonb(a) as item from appointments a order by starts_at,id",
-	foster_requests: `select to_jsonb(r) || jsonb_build_object('profiles',p,'animal_groups',g) as item
+	foster_requests: `select to_jsonb(r) || jsonb_build_object('profiles',p,'animal_groups',g,'animals',a) as item
 		from foster_requests r join profiles p on p.id=r.foster_profile_id
-		join animal_groups g on g.id=r.group_id`,
+		left join animal_groups g on g.id=r.group_id left join animals a on a.id=r.animal_id`,
 	conversations: `select to_jsonb(c) || jsonb_build_object('messages',array(
 		select jsonb_build_object('id',m.id) from messages m where m.conversation_id=c.id
 		and sender_id<>auth.uid() order by created_at desc,id desc limit 1)) as item from conversations c`,
@@ -583,6 +583,22 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 
 // After restoring the empty group, Bean and Pea are separate placements.
 // No Realtime subscription or incoming message can help these open tabs.
+async function offer(page, path, message) {
+	await page.goto(origin + "/fosters-needed");
+	const card = page.locator('a[href^="' + path + '"]');
+	await card.getByText("Available Now", { exact: true }).waitFor();
+	await card.click();
+	await page.waitForURL(url => url.pathname === path || url.pathname.startsWith(path + "/"));
+	await button(page, "Request to Foster").click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByText(/Other homes can still offer/).waitFor();
+	await dialog.getByRole("textbox").fill(message);
+	await button(dialog, "Submit Request").click();
+	await dialog.waitFor({ state: "hidden" });
+	await page.goto(origin + "/dashboard");
+	await page.getByRole("heading", { name: "Pending Requests" }).waitFor();
+}
+
 async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea) {
 	const url = origin + "/animals/" + bean;
 	const open = async (owner, path) => {
@@ -596,7 +612,7 @@ async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea)
 		"select current_foster_id,status,foster_visibility,bio,photos from animals where id=$1", [bean])).rows[0];
 	const history = async () => (await admin.query("select id from messages order by id")).rows;
 	const before = await state();
-	const messages = await history();
+	const original = await history();
 	assert.equal(before.current_foster_id, sessions.neighbor.id);
 	const returned = { ...before, current_foster_id: null, status: "in_shelter", foster_visibility: "available_now" };
 	const quietConfirm = async () => {
@@ -638,7 +654,21 @@ async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea)
 	await animal(board).getByText("Available Now").waitFor();
 	await animal(dashboard).waitFor();
 
+	assert.deepEqual(await history(), original);
+	const volunteer = await home.context().newPage();
+	await offer(volunteer, "/animals/" + bean, "Room for Bean");
+	await offer(neighbor, "/animals/" + bean, "Free tonight");
+	await lead.reload();
+	await lead.getByText("Free tonight").waitFor();
+	await lead.getByText("Room for Bean").waitFor();
+	const messages = await history();
+	assert.equal(messages.length, original.length + 2);
 	await assign(/Pilot Home/, sessions.pilot.id);
+	await neighbor.clock.fastForward(31_000);
+	await neighbor.getByText("Bean · Another home selected", { exact: true }).waitFor();
+	await volunteer.clock.fastForward(31_000);
+	await volunteer.getByText("Bean · Approved", { exact: true }).waitFor();
+	await volunteer.close();
 	await dashboard.clock.fastForward(31_000);
 	await detail.clock.fastForward(31_000);
 	await animal(section(dashboard)).waitFor();
@@ -753,6 +783,13 @@ test("onboarding, scoped contact, group intake, availability board, placement, t
 			await button(request, "Submit Request").click();
 			await request.waitFor({ state: "hidden" });
 			await board.clock.fastForward(31_000);
+			const second = await mobile();
+			await login(second, "neighbor");
+			await offer(second, "/groups/" + pair, "Can take the pair tonight");
+			assert.doesNotMatch(await second.locator("body").innerText(), /Available for both|Pilot Home/);
+			for (const db of [neighbor, homeDB]) {
+				assert.deepEqual((await db.query("select foster_profile_id=auth.uid() own from foster_requests")).rows, [{ own: true }]);
+			}
 			await board.getByText("Requested", { exact: true }).waitFor();
 			await button(board, "Cancel request for Bean and Pea").click();
 			const cancel = board.getByRole("dialog", { name: "Cancel Request" });
@@ -769,13 +806,26 @@ test("onboarding, scoped contact, group intake, availability board, placement, t
 			assert.ok(await confirm.isDisabled());
 			await lead.goto(origin + "/groups/" + pair);
 			await lead.getByText("Available for both").waitFor();
-			await button(lead, "Accept").click();
+			await lead.getByText("Can take the pair tonight").waitFor();
+			await lead.getByText(/Choose one home/).waitFor();
+			const chosen = lead.getByRole("listitem").filter({ hasText: "Available for both" });
+			await button(chosen, "Accept").press("Enter");
 			const review = lead.getByRole("dialog");
 			await review.getByRole("textbox").fill("Pair approved");
 			await button(review, "Approve Request").click();
 			await lead.getByText(/Request approved/).waitFor();
 			assert.equal((await admin.query("select from animals where group_id=$1 and current_foster_id=$2", [pair,sessions.pilot.id])).rowCount, 2);
 
+			await second.clock.fastForward(31_000);
+			await second.getByText("Bean and Pea · Another home selected", { exact: true }).waitFor();
+			await button(second, "Chat, 1 unread conversation").click();
+			await second.getByText(/Another home was selected/).waitFor();
+			assert.doesNotMatch(await second.locator("body").innerText(), /Pilot Home|Pair approved|Available for both/);
+			// Read the second offer too, so the next unread badge tests the first home alone.
+			await lead.goto(second.url());
+			await lead.getByText("Can take the pair tonight", { exact: true }).waitFor();
+			await button(lead, "Chat, 1 unread conversation").waitFor();
+			await second.context().close();
 			await bookPairVisits(lead, sessions.pilot.id, bean);
 			await home.clock.fastForward(31_000);
 			assert.equal(await button(home, "Chat, 1 unread conversation").count(), 0);
@@ -792,8 +842,8 @@ test("onboarding, scoped contact, group intake, availability board, placement, t
 			await button(cancel, "Close").click();
 			await empty.waitFor();
 			assert.equal(await card(board).count(), 0);
-			assert.deepEqual((await admin.query("select status from foster_requests where group_id=$1", [pair])).rows,
-				[{ status: "approved" }]);
+			assert.deepEqual((await admin.query("select status from foster_requests where group_id=$1 order by status", [pair])).rows,
+				[{ status: "approved" }, { status: "denied" }]);
 			await board.close();
 			await badge(home, "Schedule, 2 awaiting confirmation").waitFor();
 			await button(home, "Chat, 1 unread conversation").click();

@@ -2,5 +2,5 @@ import RequestDecisionDialog, { type DecisionProps } from "./RequestDecisionDial
 
 export default function RequestApprovalDialog(props: DecisionProps) {
 	return <RequestDecisionDialog {...props} approve
-		explanation="This assigns the placement to the foster. Your message replaces the default assignment notice in chat." />;
+		explanation="This assigns the placement to this home and closes all other requests for it. Each household gets a separate chat notice. Only the selected home sees your message." />;
 }

@@ -1,3 +1,4 @@
+import RequestOutcomes from "../components/dashboard/RequestOutcomes";
 import FosterContact from "../components/dashboard/FosterContact";
 import LogoutButton from "../components/LogoutButton";
 import { useMemo } from "react";
@@ -377,6 +378,7 @@ export default function Dashboard() {
 				)}
 
 				<CurrentPlacements />
+				{isFoster && <RequestOutcomes />}
 
 				{isFoster && (
 					<FosterContact key={user.id + profile.organization_id} id={user.id} org={profile.organization_id} />

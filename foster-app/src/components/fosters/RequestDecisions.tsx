@@ -55,26 +55,33 @@ export default function RequestDecisions({ name, memberGroupId, groupSize, rows,
 					<button type="button" onClick={retry} className="block min-h-11 underline">Retry pending requests</button>
 				</div>
 			) : rows.length > 0 && (memberGroupId ? (
-				<Link className="inline-flex min-h-11 items-center text-pink-800 underline" to={`/groups/${memberGroupId}`}>
+				<Link className="inline-flex min-h-11 items-center text-[#183D47] underline underline-offset-2" to={`/groups/${memberGroupId}`}>
 					Review pending requests for the entire group
 				</Link>
 			) : (
 				<>
-					<h3 className="mb-2 font-medium">Pending Requests ({rows.length})</h3>
-					<ul className="space-y-2">
+					<h3 className="mb-2 scroll-mt-20 font-semibold text-[#183D47]">Pending Requests ({rows.length})</h3>
+					{rows.length > 1 && (
+						<p className="mb-3 border-l-4 border-[#EAA977] pl-3 text-sm text-[#183D47]">
+							Choose one home. Accepting closes all other requests for this {groupSize === undefined ? "animal" : "group"}.
+						</p>
+					)}
+					<ul className="divide-y divide-[#D3DFDC] rounded-lg border border-[#D3DFDC] bg-[#FCFAF6]">
 						{rows.map(request => (
-							<li key={request.id} className="rounded border border-gray-200 p-3">
-								<Link to={`/fosters/${request.foster_profile_id}`} className="font-medium text-pink-800 underline">
-									{request.foster_name}
-								</Link>
-								<p className="text-sm text-gray-600">Requested {formatDateForDisplay(request.created_at)}</p>
-								{request.message && <p className="mt-2 whitespace-pre-wrap">{request.message}</p>}
-								<div className="mt-3 flex flex-wrap gap-2">
+							<li key={request.id} className="flex flex-wrap items-center gap-2 p-3">
+								<div className="min-w-0 flex-[1_1_17rem]">
+									<Link to={`/fosters/${request.foster_profile_id}`} className="font-medium text-[#183D47] underline underline-offset-2">
+										{request.foster_name}
+									</Link>
+									<p className="text-xs text-gray-600">Requested {formatDateForDisplay(request.created_at)}</p>
+									{request.message && <p className="mt-1 whitespace-pre-wrap text-sm">{request.message}</p>}
+								</div>
+								<div className="flex w-full gap-2 sm:w-auto">
 									{[true, false].map(approve => (
 										<button key={String(approve)} type="button"
 											onClick={() => { setResult(""); setDraft({ request, approve, subject }); }}
-											className={"min-h-11 flex-1 rounded px-3 text-sm font-medium text-white " +
-												(approve ? "bg-green-800" : "bg-red-800")}>
+											className={"min-h-11 flex-1 whitespace-nowrap rounded-md px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#183D47] " +
+												(approve ? "bg-[#183D47] text-white hover:bg-[#245664]" : "border border-[#B78F81] text-[#843927] hover:bg-orange-50")}>
 											{approve ? "Accept" : "Deny"}
 										</button>
 									))}

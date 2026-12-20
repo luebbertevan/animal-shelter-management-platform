@@ -60,7 +60,7 @@ async function setup(t, grouped, mode = "") {
 					content: data.p_approve ? data.p_message : "Unable to assign. " + data.p_message, created_at,
 					message_links: [{ id: "link", animal_id: request.animal_id, group_id: request.group_id,
 						animals: request.animals, animal_groups: request.animal_groups }] });
-				if (["lost", "other", "note"].includes(state.mode)) return route.abort("failed");
+				if (["lost", "other", "note", "automatic"].includes(state.mode)) return route.abort("failed");
 				return reply({ request });
 			}
 			switch (target) {
@@ -76,6 +76,7 @@ async function setup(t, grouped, mode = "") {
 					if (state.mode === "offline") return reply({}, 400);
 					if (q.has("id")) {
 						state.checks.push(Object.fromEntries(q));
+						if (state.mode === "automatic") return reply([{ ...request, automatic_resolution: true }]);
 						if (state.mode === "note") return reply([{ ...request, coordinator_message: "Other note" }]);
 						return reply([request]);
 					}
@@ -153,16 +154,17 @@ for (const approve of [true, false]) {
 	});
 }
 
-for (const mode of ["other", "note", "cancelled"]) {
+for (const mode of ["other", "note", "cancelled", "automatic"]) {
 	test("a competing decision keeps the draft without replaying it: " + mode, async t => {
 		const { lead, state } = await setup(t, false, mode);
 		await lead.goto(origin + "/animals/a");
 		await button(lead, "Accept").click();
 		const dialog = lead.getByRole("dialog");
-		await dialog.getByRole("textbox").fill("Draft");
+		const draft = mode === "automatic" ? "" : "Draft";
+		await dialog.getByRole("textbox").fill(draft);
 		await button(dialog, "Approve Request").click();
 		await dialog.getByText(mode === "cancelled" ? /foster cancelled/ : /different decision/).waitFor();
-		assert.equal(await dialog.getByRole("textbox").inputValue(), "Draft");
+		assert.equal(await dialog.getByRole("textbox").inputValue(), draft);
 		assert.ok(await button(dialog, "Approve Request").isDisabled());
 		await lead.keyboard.press("Escape");
 		await dialog.waitFor({ state: "hidden" });

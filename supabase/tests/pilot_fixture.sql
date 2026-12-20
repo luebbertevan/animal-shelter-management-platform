@@ -17,3 +17,4 @@ create policy synthetic_profile_read on profiles for select using (true);
 \ir ../migrations/20261218041500_surgery_handoff.sql
 
 insert into pilot_foster_access(email,organization_id) values ('pilot@example.invalid',md5('one')::uuid);
+\ir ../migrations/20261220101500_household_offers.sql
