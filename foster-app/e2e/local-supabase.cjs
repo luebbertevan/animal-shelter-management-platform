@@ -122,10 +122,11 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 	const { stamp } = (await db.query("select updated_at::text stamp from animals where id=$1", [listing.id])).rows[0];
 	assert.equal(await ok(a.client.rpc("save_foster_materials", { p_org: listing.organization_id, p_id: listing.id,
 		p_version: stamp, p_bio: "Synthetic", p_remove: [], p_add: [photo] })), listing.id);
-	for (let i = 0; i < 60 && !seen.length; i++) await delay(250);
+	for (let i = 0; i < 60 && !seen.some(row => row.status === "approved"); i++) await delay(250);
 	await delay(500);
 	assert.deepEqual(inserts, [chosen.id]);
-	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"approved"]]);
+	// submit_reviewed_request attaches the submission ID in a pending-row update.
+	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"pending"], [chosen.id,"approved"]]);
 	await ok(a.client.auth.signOut());
 	assert.equal((await a.client.auth.getSession()).data.session, null);
 	const signedOut = await a.client.from("foster_requests").select("id");
