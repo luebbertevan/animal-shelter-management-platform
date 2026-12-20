@@ -320,6 +320,12 @@ test("coordinator search and intake controls have accessible names at 320px", as
 	for (const [route, name] of [["animals", "Search animals"], ["groups", "Search groups"],
 		["fosters", "Search fosters"], ["foster-requests", "Search requests"], ["groups/new", "Search animals"]]) {
 		await page.goto(origin + "/" + route);
+		if (route === "groups/new") {
+			const existing = page.getByText("Existing animals", { exact: true });
+			await existing.waitFor();
+			assert.equal(await page.getByRole("searchbox", { name, exact: true }).count(), 0);
+			await existing.press("Enter");
+		}
 		await page.getByRole("searchbox", { name, exact: true }).waitFor();
 		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route);
 	}
