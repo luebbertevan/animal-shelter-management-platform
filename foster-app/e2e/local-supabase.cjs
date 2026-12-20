@@ -73,13 +73,26 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 	await db.query("update profiles set role='coordinator' where id=$1", [lead.id]);
 	const listing = (await db.query("select id,organization_id,updated_at::text stamp from animals where id=md5('solo')::uuid")).rows[0];
 	const seen = [];
+	const inserts = [];
+	await a.client.realtime.setAuth();
+	// SUBSCRIBED acknowledges the channel join. A cold local stack can
+	// still be starting the database subscription at that point.
+	const filter = { schema: "public", table: "foster_requests" };
 	await new Promise((resolve, reject) => {
-		a.client.channel("own-decisions").on("postgres_changes",
-			{ event: "UPDATE", schema: "public", table: "foster_requests" },
-			event => seen.push(event.new)).subscribe(state => {
-			if (state === "SUBSCRIBED") resolve();
-			if (["CHANNEL_ERROR","TIMED_OUT"].includes(state)) reject(new Error(state));
-		}, 15000);
+		const timer = setTimeout(() => reject(new Error("Database subscription not ready")), 30000);
+		timer.unref();
+		a.client.channel("own-decisions")
+			.on("system", {}, event => {
+				if (event.extension === "postgres_changes" && event.status === "ok") {
+					clearTimeout(timer);
+					resolve();
+				}
+			})
+			.on("postgres_changes", { ...filter, event: "INSERT" }, event => inserts.push(event.new.id))
+			.on("postgres_changes", { ...filter, event: "UPDATE" }, event => seen.push(event.new))
+			.subscribe(state => {
+				if (["CHANNEL_ERROR","TIMED_OUT"].includes(state)) reject(new Error(state));
+			}, 15000);
 	});
 	for (const { client, id } of [a,b]) {
 		const args = { p_organization_id: listing.organization_id, p_foster_id: id, p_animal_id: listing.id,
@@ -91,6 +104,8 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 	const requests = await rows(lead.client);
 	assert.equal(requests.length, 2);
 	const chosen = requests.find(row => row.foster_profile_id === a.id);
+	for (let i = 0; i < 60 && !inserts.length; i++) await delay(250);
+	assert.deepEqual(inserts, [chosen.id], "Expected only the signed-in household’s offer");
 	await ok(lead.client.rpc("review_placement_request", { p_organization_id: listing.organization_id,
 		p_request_id: chosen.id, p_coordinator_id: lead.id, p_approve: true, p_message: null }));
 	for (const [home, result] of [[a,"approved"],[b,"denied"]]) {
@@ -109,6 +124,7 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 		p_version: stamp, p_bio: "Synthetic", p_remove: [], p_add: [photo] })), listing.id);
 	for (let i = 0; i < 60 && !seen.length; i++) await delay(250);
 	await delay(500);
+	assert.deepEqual(inserts, [chosen.id]);
 	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"approved"]]);
 	await ok(a.client.auth.signOut());
 	assert.equal((await a.client.auth.getSession()).data.session, null);
