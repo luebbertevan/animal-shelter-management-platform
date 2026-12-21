@@ -27,7 +27,7 @@ export default function Input({
 				className={`w-full px-3 py-2 border text-gray-900 ${
 					error
 						? "border-red-300 focus:border-red-500 focus:ring-red-500"
-						: "border-pink-300 focus:border-pink-500 focus:ring-pink-500"
+						: "border-[#819B9C] focus:border-[#183D47] focus:ring-[#183D47]"
 				} rounded-md shadow-sm focus:outline-none focus:ring-2 disabled:bg-gray-100 disabled:cursor-not-allowed ${className}`}
 				{...props}
 			/>

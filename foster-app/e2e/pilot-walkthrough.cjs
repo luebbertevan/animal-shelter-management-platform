@@ -215,11 +215,14 @@ async function login(page, actor) {
 
 async function capacityWalkthrough(home, lead, sessions, admin) {
 	const id = sessions.pilot.id;
+	// The URL can change before the first tab has resolved its profile and capacity.
+	const initial = page => page.getByText("Availability unknown", { exact: true }).waitFor({ timeout: 15000 });
+	await initial(home);
 	const stale = await home.context().newPage();
-	await stale.goto(origin + "/dashboard");
 	await stale.setViewportSize({ width: 320, height: 640 });
+	await stale.goto(origin + "/dashboard");
 	const open = async page => {
-		await page.getByText("Availability unknown", { exact: true }).waitFor();
+		await initial(page);
 		await button(page, "My availability").press("Enter");
 	};
 	await open(stale);

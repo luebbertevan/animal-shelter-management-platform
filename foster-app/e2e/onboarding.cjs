@@ -538,3 +538,29 @@ test("offline alerts suppress cached numbers and recover without exposing messag
 	await chat("Chat").waitFor();
 	await schedule("Schedule").waitFor();
 });
+
+test("auth forms keep touch targets, password guidance and private error handling on a small phone", async t => {
+	const { context, page } = await fixture(t, 320);
+	await page.setViewportSize({ width: 320, height: 568 });
+	await context.route("**/auth/v1/token?**", route => route.fulfill({
+		status: 400, json: { message: "private auth detail", code: "invalid_credentials" },
+	}));
+	await page.goto(origin + "/login");
+	await page.getByLabel("Email").fill("home@example.invalid");
+	await page.getByLabel("Password").fill("fixture-only");
+	await page.keyboard.press("Enter");
+	await page.getByRole("alert").getByText(/Check your email and password/).waitFor();
+	assert.doesNotMatch(await page.locator("body").innerText(), /private auth detail|invalid_credentials/);
+	for (const route of ["login", "signup"]) {
+		await page.goto(origin + "/" + route);
+		await page.getByLabel("Email").waitFor();
+		await page.evaluate(() => document.fonts.ready);
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+			Array.from(document.querySelectorAll("main :is(input,button,a)")).every(el => {
+				const rect = el.getBoundingClientRect();
+				return rect.height >= 44 && rect.width >= 44;
+			})));
+	}
+	await page.getByText("Use at least 6 characters.").waitFor();
+	assert.equal(await page.getByLabel("Password", { exact: true }).getAttribute("aria-describedby"), "password-tip");
+});

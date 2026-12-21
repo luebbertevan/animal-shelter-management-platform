@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
-import { getErrorMessage, checkOfflineAndThrow } from "../lib/errorUtils";
+import { isNetworkError, checkOfflineAndThrow } from "../lib/errorUtils";
 import FormContainer from "../components/ui/FormContainer";
 import Input from "../components/ui/Input";
 import Button from "../components/ui/Button";
@@ -56,7 +56,7 @@ export default function SignUp() {
 			});
 
 			if (signUpError) {
-				setError("Could not sign up. Check your approved email or ask your coordinator for help.");
+				throw signUpError;
 			} else if (data.session) {
 				navigate("/dashboard", { replace: true });
 			} else {
@@ -65,12 +65,9 @@ export default function SignUp() {
 				setCheckEmail(true);
 			}
 		} catch (err) {
-			setError(
-				getErrorMessage(
-					err,
-					"An unexpected error occurred. Please try again."
-				)
-			);
+			setError(isNetworkError(err)
+				? "Check your connection and try signing up again."
+				: "Could not sign up. Check your approved email or ask your coordinator for help.");
 		} finally {
 			setLoading(false);
 		}
@@ -83,22 +80,22 @@ export default function SignUp() {
 					Follow the confirmation link in your email, then log in.
 					If it does not arrive, check your spam folder or ask your coordinator for help.
 				</p>
-				<Link to="/login" className="text-pink-700 underline">Log in</Link>
+				<Link to="/login" className="inline-flex min-h-11 min-w-11 items-center font-semibold underline underline-offset-4">Log in</Link>
 			</FormContainer>
 		);
 	}
 
 	return (
 		<FormContainer
-			title="Sign Up"
+			title="Sign up"
 			subtitle="Use the email your coordinator approved for fostering."
 			footer={
 				<div className="text-center">
-					<p className="text-sm text-gray-600">
+					<p className="text-sm text-[#395B62]">
 						Already have an account?{" "}
 						<Link
 							to="/login"
-							className="text-pink-600 hover:text-pink-700 font-medium"
+							className="inline-flex min-h-11 min-w-11 items-center font-semibold text-[#183D47] underline underline-offset-4"
 						>
 							Log in
 						</Link>
@@ -106,8 +103,9 @@ export default function SignUp() {
 				</div>
 			}
 		>
-			<form onSubmit={handleSignUp} className="space-y-4">
+			<form onSubmit={handleSignUp} className="space-y-2 sm:space-y-4">
 				<Input
+					className="min-h-11 text-base"
 					label="Name"
 					type="text"
 					name="full_name"
@@ -116,10 +114,10 @@ export default function SignUp() {
 					onChange={(e) => setName(e.target.value)}
 					required
 					disabled={loading}
-					placeholder="Enter your name"
 				/>
 
 				<Input
+					className="min-h-11 text-base"
 					label="Email"
 					type="email"
 					autoComplete="email"
@@ -127,11 +125,12 @@ export default function SignUp() {
 					onChange={(e) => setEmail(e.target.value)}
 					required
 					disabled={loading}
-					placeholder="Enter your email"
 				/>
 
 				<Input
+					className="min-h-11 text-base"
 					label="Password"
+					aria-describedby="password-tip"
 					type="password"
 					autoComplete="new-password"
 					value={password}
@@ -139,10 +138,11 @@ export default function SignUp() {
 					required
 					disabled={loading}
 					minLength={6}
-					placeholder="Enter your password (min. 6 characters)"
 				/>
+				<p id="password-tip" className="text-sm text-[#395B62]">Use at least 6 characters.</p>
 
 				<Input
+					className="min-h-11 text-base"
 					label="Confirm Password"
 					type="password"
 					autoComplete="new-password"
@@ -150,12 +150,11 @@ export default function SignUp() {
 					onChange={(e) => setPasswordConfirm(e.target.value)}
 					required
 					disabled={loading}
-					placeholder="Confirm your password"
 				/>
 
-				{error && <ErrorMessage>{error}</ErrorMessage>}
+				{error && <div role="alert"><ErrorMessage>{error}</ErrorMessage></div>}
 
-				<Button type="submit" disabled={loading}>
+				<Button className="min-h-11" type="submit" disabled={loading}>
 					{loading ? "Creating account..." : "Sign up"}
 				</Button>
 			</form>
