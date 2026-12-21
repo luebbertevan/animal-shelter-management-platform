@@ -15,7 +15,7 @@ const auth = {
 	isCoordinator: role === "coordinator",
 	isFoster: role === "foster",
 };
-const initial = location.search.includes("sidebar") ? "/chats?conversation=a" : "/chat/a";
+const initial = location.search.includes("inbox") ? "/chats" : location.search.includes("sidebar") ? "/chats?conversation=a" : "/chat/a";
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 const root = createRoot(document.getElementById("root"));

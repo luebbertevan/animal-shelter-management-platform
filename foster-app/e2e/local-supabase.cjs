@@ -34,6 +34,7 @@ function schema() {
 			add foreign key (conversation_id) references public.conversations(id);
 		-- Supply the legacy relationships used by the real PostgREST embeds.
 		alter table public.organizations add column name text default 'Pilot Rescue';
+		grant select on public.organizations to authenticated;
 		alter table public.profiles add foreign key (organization_id) references public.organizations(id);
 		alter table public.conversations add column created_at timestamptz default now(),
 			add column updated_at timestamptz default now(),
@@ -265,6 +266,8 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"pending"], [chosen.id,"approved"]]);
 	assert.deepEqual(await capacity(a), saved);
 	await chatDelivery(a, b, lead, listing.organization_id);
+	const profile = await ok(a.client.from("profiles").select("role, organization_id, organizations(name)").eq("id", a.id).single());
+	assert.equal(profile.organizations?.name, "Pilot Rescue");
 	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db);
 	await ok(a.client.auth.signOut());
 	const history = await a.client.from("messages").select("id");

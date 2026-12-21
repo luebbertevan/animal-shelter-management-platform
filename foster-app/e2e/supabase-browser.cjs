@@ -28,6 +28,16 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db) {
 			context.setDefaultTimeout(42000);
 			await context.route("**/*", route => [origin, api].includes(new URL(route.request().url()).origin)
 				? route.continue() : route.abort());
+			context.on("response", async response => {
+				if (!response.url().startsWith(api + "/") || response.ok()) return;
+				const endpoint = new URL(response.url()).pathname.split("/")[3];
+				const code = await response.json().then(body => body?.code).catch(() => null);
+				console.log("Local HTTP", response.status(), /^[a-z_]+$/.test(endpoint) ? endpoint : "other",
+					/^(PGRST|[0-9])[A-Z0-9]{3,5}$/.test(code) ? code : "");
+			});
+			context.on("requestfailed", request => {
+				if (request.url().startsWith(api + "/")) console.log("Local network interruption", request.method());
+			});
 			return context.newPage();
 		};
 		async function login(page, actor) {
@@ -35,7 +45,8 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db) {
 			await page.getByLabel("Email").fill(actor.email);
 			await page.getByLabel("Password").fill(actor.password);
 			await button(page, "Log in").click();
-			await page.getByRole("heading", { name: "Pilot Rescue" }).waitFor();
+			await page.waitForURL("**/dashboard", { timeout: 12000 });
+			await page.getByRole("heading", { name: "Pilot Rescue" }).waitFor({ timeout: 12000 });
 		}
 		const home = await phone();
 		const staff = await phone();

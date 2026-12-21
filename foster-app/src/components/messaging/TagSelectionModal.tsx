@@ -422,7 +422,7 @@ export default function TagSelectionModal({
 					<button
 						type="button"
 						onClick={onClose}
-						className="min-h-11 px-2 py-1 text-xs font-medium border-2 border-pink-500 text-pink-600 rounded-md hover:bg-pink-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 transition-colors"
+						className="min-h-11 px-2 py-1 text-xs font-medium border-2 border-teal-500 text-[#216960] rounded-md hover:bg-teal-50 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 transition-colors"
 					>
 						Cancel
 					</button>
@@ -498,7 +498,7 @@ export default function TagSelectionModal({
 														aria-label={`Tag animal ${animal.name || "Unnamed Animal"}`}
 														disabled={selectedTags.some(t => t.type === TAG_TYPES.ANIMAL && t.id === animal.id)}
 														onClick={() => handleAnimalSelect(animal.id, animal.name || "Unnamed Animal")}
-														className="absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:ring-pink-700 disabled:bg-white/60"
+														className="absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:ring-teal-700 disabled:bg-white/60"
 													/>
 													<div inert>
 														<AnimalCard
@@ -588,7 +588,7 @@ export default function TagSelectionModal({
 															aria-label={`Tag group ${group.name || "Unnamed Group"}`}
 															disabled={selectedTags.some(t => t.type === TAG_TYPES.GROUP && t.id === group.id)}
 															onClick={() => handleGroupSelect(group.id, group.name || "Unnamed Group")}
-															className="absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:ring-pink-700 disabled:bg-white/60"
+															className="absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:ring-teal-700 disabled:bg-white/60"
 														/>
 														<div inert>
 															<GroupCard

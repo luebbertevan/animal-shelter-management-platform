@@ -43,7 +43,7 @@ export function useUnreadChats(poll = false) {
 	const { user, profile, isFoster } = useProtectedAuth();
 	const org = profile.organization_id;
 	const prefix = `fosty:read:${org}:${user.id}:`;
-	const { data, isError } = useQuery({
+	const { data, isError, isPending, isPaused } = useQuery({
 		queryKey: ["incoming", org, user.id, profile.role],
 		queryFn: async () => {
 			let query = supabase.from("conversations")
@@ -87,7 +87,7 @@ export function useUnreadChats(poll = false) {
 		const latest = row.messages[0]?.id;
 		if (latest && latest !== seen[index]) unread.set(row.id, latest);
 	});
-	return { unread, prefix, isError };
+	return { unread, prefix, isError, isPending, isPaused };
 }
 
 export function useReadReceipt(

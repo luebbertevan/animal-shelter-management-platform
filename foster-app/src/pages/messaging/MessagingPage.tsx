@@ -12,7 +12,7 @@ import { Link } from "react-router-dom";
 
 // Custom hook to detect if we're on mobile
 function useIsMobile() {
-	const [isMobile, setIsMobile] = useState(false);
+	const [isMobile, setIsMobile] = useState(() => window.innerWidth < 1024);
 
 	useEffect(() => {
 		const checkIsMobile = () => {
@@ -100,11 +100,11 @@ export default function MessagingPage() {
 	// Mobile view: show only the conversation list
 	if (isMobile) {
 		return (
-			<div className="min-h-screen bg-gray-50">
-				<ConversationSidebar
+			<div className="h-[calc(100dvh-3rem)] sm:h-[calc(100dvh-4rem)] md:h-[calc(100dvh-5rem)]">
+				<ConversationSidebar key={user.id + profile.organization_id}
 					selectedConversationId={selectedConversationId}
 					onSelectConversation={handleSelectConversation}
-					className="bg-white min-h-screen"
+					className="bg-white h-full"
 				/>
 			</div>
 		);
@@ -115,10 +115,9 @@ export default function MessagingPage() {
 		<div className="h-[calc(100dvh-3rem)] sm:h-[calc(100dvh-4rem)] md:h-[calc(100dvh-5rem)] flex bg-gray-100">
 			{/* Sidebar */}
 			<aside className="w-80 bg-white border-r border-gray-200 flex-shrink-0 hidden lg:flex lg:flex-col">
-				<ConversationSidebar
+				<ConversationSidebar key={user.id + profile.organization_id}
 					selectedConversationId={selectedConversationId}
 					onSelectConversation={handleSelectConversation}
-					autoSelectFirst
 					className="flex-1"
 				/>
 			</aside>
@@ -153,14 +152,14 @@ export default function MessagingPage() {
 						// Conversation loaded - show chat
 						<>
 							{/* Header */}
-							<div className="bg-white border-b border-gray-200 px-4 py-2 sm:py-4 shadow-sm flex-shrink-0">
+							<div className="bg-[#FCFAF6] border-b border-[#CFDED9] px-4 py-1 sm:py-2 flex-shrink-0">
 								{headerText && (
-									<h1 className="min-w-0 truncate text-lg sm:text-xl font-semibold text-gray-800">
+									<h1 className="min-w-0 truncate text-lg sm:text-xl font-semibold text-[#183D47]">
 										{selectedConversation.type === "foster_chat" &&
 										selectedConversation.foster_profile_id ? (
 											<Link
 												to={`/fosters/${selectedConversation.foster_profile_id}`}
-												className="text-pink-600 hover:text-pink-700 hover:underline"
+												className="text-[#216960] hover:text-teal-700 hover:underline"
 											>
 												{headerText}
 											</Link>
@@ -174,7 +173,7 @@ export default function MessagingPage() {
 							{/* Message List */}
 							<div
 								ref={scrollableContainerRef}
-								className="flex-1 overflow-y-auto min-h-0"
+								className="flex-1 overflow-y-auto min-h-0 bg-[#FCFAF6]"
 							>
 								<MessageList
 									key={`${user.id}:${selectedConversation.id}`}

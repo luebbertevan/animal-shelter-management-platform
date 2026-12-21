@@ -126,8 +126,8 @@ export default function MessageBubble({
 				<div
 					className={`rounded-2xl ${
 						isOwnMessage
-							? "bg-pink-100 text-gray-900"
-							: "bg-white border border-gray-200 text-gray-900"
+							? "bg-[#DCEEE8] text-[#12343D] rounded-br-sm"
+							: "bg-white border border-[#CFDED9] text-[#183D47] rounded-bl-sm"
 					} ${hasContent ? "px-3.5 py-2" : "px-3 py-1.5"} max-w-[85%] sm:max-w-[75%]`}
 				>
 					{/* Text content */}
@@ -186,7 +186,7 @@ export default function MessageBubble({
 									>
 										{isLoading && !hasError && (
 											<div className="absolute inset-0 flex items-center justify-center">
-												<div className="animate-spin rounded-full h-6 w-6 border-2 border-gray-300 border-t-pink-500"></div>
+												<div className="animate-spin rounded-full h-6 w-6 border-2 border-gray-300 border-t-teal-500"></div>
 											</div>
 										)}
 										{hasError ? (
@@ -293,7 +293,7 @@ export default function MessageBubble({
 									<a
 										key={`${tag.type}-${tag.id}-${index}`}
 										href={linkTo}
-										className="inline-flex max-w-full [overflow-wrap:anywhere] items-center gap-1 px-3 py-1.5 bg-pink-100 text-pink-800 rounded-xl text-sm hover:bg-pink-200 transition-colors border border-pink-200"
+										className="inline-flex max-w-full [overflow-wrap:anywhere] items-center gap-1 px-3 py-1.5 bg-[#DCEEE8] text-teal-800 rounded-xl text-sm hover:bg-teal-200 transition-colors border border-teal-200"
 									>
 										<span className="font-medium">
 											{tag.name}
@@ -311,8 +311,8 @@ export default function MessageBubble({
 				<div
 					className={`text-xs mt-1 ${
 						isOwnMessage
-							? "text-gray-400 mr-1"
-							: "text-gray-400 ml-1"
+							? "text-[#49686D] mr-1"
+							: "text-[#49686D] ml-1"
 					}`}
 				>
 					{timestamp}

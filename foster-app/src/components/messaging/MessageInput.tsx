@@ -383,14 +383,14 @@ export default function MessageInput({
 							{selectedTags.map((tag, index) => (
 								<div
 									key={`${tag.type}-${tag.id}-${index}`}
-									className="inline-flex max-w-full items-center gap-1 px-3 py-1 bg-pink-100 text-pink-800 rounded-full text-sm"
+									className="inline-flex max-w-full items-center gap-1 px-3 py-1 bg-[#DCEEE8] text-teal-800 rounded-full text-sm"
 								>
 									<span className="truncate">@{tag.name}</span>
 									<button
 										type="button"
 										disabled={sending}
 										onClick={() => handleRemoveTag(tag)}
-										className="ml-1 shrink-0 size-8 text-pink-600 hover:text-pink-800 font-bold"
+										className="ml-1 shrink-0 size-8 text-[#216960] hover:text-teal-800 font-bold"
 										aria-label={`Remove ${tag.name} tag`}
 									>
 										×
@@ -455,7 +455,7 @@ export default function MessageInput({
 					type="button"
 					onClick={handlePhotoButtonClick}
 					disabled={sending || preparing || selectedPhotos.length >= MAX_PHOTOS}
-					className="shrink-0 size-11 grid place-items-center text-gray-600 hover:text-pink-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
+					className="shrink-0 size-11 grid place-items-center text-gray-600 hover:text-teal-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
 					aria-label="Add photos"
 					title="Add photos"
 				>
@@ -481,7 +481,7 @@ export default function MessageInput({
 						type="button"
 						onClick={() => setIsTagModalOpen(true)}
 						disabled={!!pendingTags || sending || selectedTags.length >= MAX_MESSAGE_TAGS}
-						className="shrink-0 size-11 grid place-items-center text-gray-600 hover:text-pink-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
+						className="shrink-0 size-11 grid place-items-center text-gray-600 hover:text-teal-500 disabled:text-gray-300 disabled:cursor-not-allowed transition-colors"
 						aria-label="Tag animal or group"
 						title="Tag animal or group"
 					>
@@ -514,7 +514,7 @@ export default function MessageInput({
 					onKeyDown={handleKeyDown}
 					disabled={sending}
 					rows={1}
-					className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:cursor-not-allowed resize-none overflow-y-auto bg-white hide-scrollbar text-gray-900"
+					className="flex-1 min-h-11 min-w-0 px-3 py-2 border border-[#96B1AE] rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 disabled:bg-gray-100 disabled:cursor-not-allowed resize-none overflow-y-auto bg-white hide-scrollbar text-gray-900"
 					style={{
 						minHeight: "44px",
 						maxHeight: "max(44px, min(20dvh, 120px))",
@@ -526,7 +526,7 @@ export default function MessageInput({
 					type="submit"
 					disabled={isDisabled}
 					fullWidth={false}
-					className="min-h-11 shrink-0 px-3! bg-pink-700! disabled:bg-gray-500!"
+					className="min-h-11 shrink-0 px-3! bg-[#183D47]! disabled:bg-gray-500!"
 				>
 					{preparing ? "Wait…" : sending ? "Sending…" : error ? "Retry" : "Send"}
 				</Button>

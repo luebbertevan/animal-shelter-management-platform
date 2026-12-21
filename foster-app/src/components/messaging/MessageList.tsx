@@ -10,7 +10,6 @@ import type {
 	MessageWithMetadata,
 	PhotoMetadata,
 } from "../../types";
-import { getErrorMessage } from "../../lib/errorUtils";
 import { transformMessageWithLinks } from "../../lib/messageLinkUtils";
 import MessageBubble from "./MessageBubble";
 import LoadingSpinner from "../ui/LoadingSpinner";
@@ -87,14 +86,7 @@ async function fetchMessages(
 
 	const { data, error } = await query.abortSignal(signal);
 
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to fetch messages. Please try again."
-			)
-		);
-	}
+	if (error) throw new Error("Could not load messages. Please try again.");
 
 	// Transform data to include sender name and tags
 	// The JOIN returns profiles as a nested object: { profiles: { full_name: "..." } }
@@ -152,7 +144,7 @@ export default function MessageList({
 	const extending = useRef(false);
 	const [away, setAway] = useState(false);
 	const {
-		data: history, isLoading, isError, error, refetch, isFetching, isPaused,
+		data: history, isLoading, isError, refetch, isFetching, isPaused,
 	} = useQuery<ChatHistory>({
 		queryKey: ["messages", conversationId, profile.organization_id, user.id],
 		queryFn: ({ queryKey, signal }) => readWindow(
@@ -323,11 +315,7 @@ export default function MessageList({
 	if (isError) {
 		return (
 			<div className="p-4 flex flex-col items-center justify-center min-h-[200px] space-y-4">
-				<p className="text-red-500 text-center">
-					{error instanceof Error
-						? error.message
-						: "Failed to load messages"}
-				</p>
+				<p role="alert" className="text-[#963F27] text-center">Could not verify the messages in this chat.</p>
 				<Button
 					onClick={() => refetch()}
 					variant="outline"
@@ -379,7 +367,7 @@ export default function MessageList({
 			{history.more && (
 				<div className="flex justify-center py-2">
 					<button type="button" onClick={loadOlderMessages} disabled={isFetching || isPaused}
-						className="min-h-11 rounded-full border border-rose-200 bg-rose-50 px-4 text-sm font-semibold text-rose-900 hover:bg-rose-100 disabled:opacity-60">
+						className="min-h-11 rounded-full border border-teal-200 bg-teal-50 px-4 text-sm font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-60">
 						{isPaused ? "Reconnect for older messages" : "Load older messages"}
 					</button>
 				</div>
@@ -419,7 +407,7 @@ export default function MessageList({
 			{away && (
 				<div className="sticky bottom-3 z-10 -mt-11 flex h-11 justify-end pointer-events-none">
 					<button type="button" aria-label="Jump to latest"
-						className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-rose-900 px-3 text-sm font-semibold text-white shadow-md hover:bg-rose-950"
+						className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-teal-900 px-3 text-sm font-semibold text-white shadow-md hover:bg-teal-950"
 						onClick={() => {
 							const pane = parentScrollableContainerRef?.current;
 							if (pane) {

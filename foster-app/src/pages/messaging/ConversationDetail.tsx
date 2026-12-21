@@ -40,7 +40,7 @@ export default function ConversationDetail() {
 				<p role="alert">
 					{isPaused ? "Reconnect to open chat." : "Could not open this chat for your account."}
 				</p>
-				<button className="min-h-11 px-4 rounded bg-pink-700 text-white"
+				<button className="min-h-11 px-4 rounded bg-[#183D47] text-white"
 					onClick={() => void refetch()} disabled={isPaused}>
 					Retry
 				</button>
@@ -101,7 +101,7 @@ export default function ConversationDetail() {
 			<div className="h-full max-w-5xl mx-auto flex flex-col bg-white lg:rounded-lg lg:shadow-sm">
 				{/* Header - only shown for coordinators or when there's header text */}
 				{showHeader && (
-					<div className="bg-white border-b border-gray-200 px-4 py-2 sm:py-4 shadow-sm flex-shrink-0 lg:rounded-t-lg">
+					<div className="bg-[#FCFAF6] border-b border-[#CFDED9] px-4 py-1 sm:py-2 flex-shrink-0 lg:rounded-t-lg">
 						<div className="flex items-center gap-3">
 							{/* Back button for coordinators on mobile */}
 							{isCoordinator && (
@@ -114,13 +114,13 @@ export default function ConversationDetail() {
 								</button>
 							)}
 							{headerText && (
-								<h1 className="min-w-0 truncate text-lg sm:text-xl font-semibold text-gray-800">
+								<h1 className="min-w-0 truncate text-lg sm:text-xl font-semibold text-[#183D47]">
 									{profile.role === "coordinator" &&
 									conversation.type === "foster_chat" &&
 									conversation.foster_profile_id ? (
 										<Link
 											to={`/fosters/${conversation.foster_profile_id}`}
-											className="text-pink-600 hover:text-pink-700 hover:underline"
+											className="text-[#216960] hover:text-teal-700 hover:underline"
 										>
 											{headerText}
 										</Link>
@@ -136,7 +136,7 @@ export default function ConversationDetail() {
 				{/* Message List */}
 				<div
 					ref={scrollableContainerRef}
-					className="flex-1 overflow-y-auto min-h-0"
+					className="flex-1 overflow-y-auto min-h-0 bg-[#FCFAF6]"
 				>
 					<MessageList
 						key={`${user.id}:${conversation.id}`}

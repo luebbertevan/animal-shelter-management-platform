@@ -75,7 +75,7 @@ async function openChat(t, width, mode = "") {
 		}
 		if (url.pathname.startsWith("/storage/")) {
 			uploads.push(url.pathname);
-			if (uploads.length === 2) return reply({ message: "fixture failure" }, 400);
+			if (url.pathname.endsWith(".jpg") && uploads.filter(path => path.endsWith(".jpg")).length === 1) return reply({ message: "fixture failure" }, 400);
 			return reply({ Key: url.pathname });
 		}
 		if (!url.pathname.endsWith("/messages")) return reply([]);
@@ -103,7 +103,8 @@ async function openChat(t, width, mode = "") {
 	if (mode === "switch") await page.clock.install();
 	await page.goto(origin + "?" + mode);
 	const input = page.getByRole("textbox", { name: "Message" });
-	await input.waitFor();
+	if (mode.includes("inbox")) await page.getByRole("textbox", { name: "Find a chat" }).waitFor();
+	else await input.waitFor();
 	return { page, input, posts, uploads, checks, inbox, incoming };
 }
 
@@ -158,8 +159,8 @@ test("editing a rejected draft starts a new send", async t => {
 test("partial photo failure holds the message and reuses completed uploads", async t => {
 	const { page, input, posts, uploads } = await openChat(t, 320);
 	await input.fill("photos");
-	await page.locator('input[type="file"]').setInputFiles(["a.png", "b.png"].map(name => ({
-		name, mimeType: "image/png", buffer: Buffer.from("synthetic"),
+	await page.locator('input[type="file"]').setInputFiles(["a.png", "b.jpg"].map(name => ({
+		name, mimeType: name.endsWith(".png") ? "image/png" : "image/jpeg", buffer: Buffer.from("synthetic"),
 	})));
 	await page.getByRole("button", { name: "Send" }).click();
 	await page.getByText(/Photo upload failed/).waitFor();
@@ -170,7 +171,10 @@ test("partial photo failure holds the message and reuses completed uploads", asy
 	assert.equal(uploads.length, 3);
 	assert.equal(posts.length, 1);
 	assert.equal(new Set(posts[0].photo_urls).size, 2);
-	assert.ok(posts[0].photo_urls[0].endsWith(uploads[0].split("/").pop()));
+	// The uploads run concurrently. Match by file type, never arrival order.
+	const first = uploads.filter(url => url.endsWith(".png"));
+	assert.equal(first.length, 1);
+	assert.ok(posts[0].photo_urls[0].endsWith(first[0].split("/").pop()));
 	assert.ok(posts[0].photo_urls[1].endsWith(uploads[2].split("/").pop()));
 	for (const url of uploads) assert.match(url, /\/[0-9a-f-]{36}_photo\.(png|jpg)$/);
 });
@@ -577,4 +581,80 @@ test("an invalid older page never exposes a different household or repeats a pag
 	await page.getByText("Delivery 1", { exact: true }).waitFor();
 	assert.equal(await page.getByText(/^Delivery /).count(), 101);
 	assert.equal(await more.count(), 0);
+});
+
+for (const width of [320, 390, 768, 1280]) {
+	test(`chat search and unread filtering keep threads closed until chosen at ${width}px`, async t => {
+		const { page, input } = await openChat(t, width, "inbox-unread");
+		const find = page.getByRole("textbox", { name: "Find a chat" });
+		const only = page.getByRole("button", { name: "Unread only" });
+		const target = page.getByRole("button", { name: "Foster B Unread" });
+		const list = page.getByRole("region", { name: "Chats" });
+		await target.waitFor();
+		assert.equal(await input.count(), 0);
+		assert.equal(await list.getByRole("listitem").count(), 2);
+		for (const el of [find, only, target]) {
+			const box = await el.boundingBox();
+			assert.ok(box.height >= 44 && box.width >= 44 && box.x >= 0 && box.x + box.width <= width);
+		}
+		await find.fill("  fOSTER b ");
+		assert.equal(await list.getByRole("listitem").count(), 1);
+		await find.press("Escape");
+		assert.equal(await list.getByRole("listitem").count(), 2);
+		if (width < 1024) await only.tap();
+		else await only.press("Enter");
+		assert.equal(await only.getAttribute("aria-pressed"), "true");
+		assert.equal(await list.getByRole("listitem").count(), 1);
+		await find.fill("no such chat");
+		await list.getByText("No matching chats").waitFor();
+		await list.getByRole("button", { name: "Clear search" }).click();
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+		await target.click();
+		await input.waitFor();
+		await page.getByRole("heading", { name: "Foster B" }).waitFor();
+		await page.getByRole("button", { name: "Chat", exact: true }).waitFor();
+	});
+}
+
+test("offline chat list keeps search and suppresses stale unread indicators", async t => {
+	const { page } = await openChat(t, 320, "inbox-unread");
+	const only = page.getByRole("button", { name: "Unread only" });
+	await page.getByRole("button", { name: "Foster B Unread" }).waitFor();
+	await only.tap();
+	await page.context().setOffline(true);
+	await page.getByText(/Unread status unavailable/).waitFor();
+	assert.ok(await only.isDisabled());
+	assert.equal(await page.getByRole("listitem").count(), 2);
+	assert.equal(await page.getByText("Unread", { exact: true }).count(), 0);
+	await page.context().setOffline(false);
+	await page.getByRole("button", { name: "Foster B Unread" }).waitFor();
+	assert.equal(await page.getByRole("listitem").count(), 1);
+});
+
+test("inbox rejects a mixed organization and keeps server diagnostics private on retry", async t => {
+	const { page } = await openChat(t, 1280, "inbox");
+	let mixed = true;
+	await page.route("**/rest/v1/conversations?*", route => {
+		const params = new URL(route.request().url()).searchParams;
+		if (params.has("messages.limit")) return route.fallback();
+		return mixed
+			? route.fulfill({ json: [...chats, { ...chats[0], organization_id: "other", profiles: { full_name: "Other household" } }] })
+			: route.fulfill({ status: 403, json: { message: "Private database detail" } });
+	});
+	await page.reload();
+	await page.getByText("Could not load chats.").waitFor();
+	assert.equal(await page.getByRole("listitem").count(), 0);
+	mixed = false;
+	await page.getByRole("button", { name: "Retry" }).click();
+	await page.getByText("Could not load chats.").waitFor();
+	assert.doesNotMatch(await page.locator("body").innerText(), /Private database detail|Other household/);
+});
+
+test("message history failure hides server diagnostics", async t => {
+	const { page } = await openChat(t, 390, "foster");
+	await page.route("**/rest/v1/messages?*", route =>
+		route.fulfill({ status: 403, json: { message: "Private database detail" } }));
+	await page.reload();
+	await page.getByText(/Could not verify the messages/).waitFor();
+	assert.doesNotMatch(await page.locator("body").innerText(), /Private database detail/);
 });
