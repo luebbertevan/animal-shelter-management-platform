@@ -79,6 +79,9 @@ export async function fetchAnimals(
 			});
 		}
 
+		// Stable pages when littermates share the same creation timestamp.
+		if (limit !== undefined && finalOrderBy !== "id") query = query.order("id", { ascending: true });
+
 		// Add pagination if specified
 		if (limit !== undefined) {
 			query = query.range(offset, offset + limit - 1);

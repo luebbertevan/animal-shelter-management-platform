@@ -71,6 +71,17 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 	const b = await signup("second");
 	const lead = await signup("lead");
 	await db.query("update profiles set role='coordinator' where id=$1", [lead.id]);
+	// Same coordinator RPC as the roster, via real local Auth and PostgREST.
+	const pair = (await db.query("select id,organization_id,updated_at::text stamp from animals where group_id=md5('group')::uuid order by id")).rows;
+	assert.equal(pair.length, 2);
+	const batch = { p_org: pair[0].organization_id, p_stage: "kitten", p_priority: true,
+		p_versions: Object.fromEntries(pair.map(row => [row.id, row.stamp])) };
+	assert.ok((await a.client.rpc("edit_roster", batch)).error);
+	assert.deepEqual(await ok(lead.client.rpc("edit_roster", batch)), pair.map(row => row.id));
+	assert.equal((await lead.client.rpc("edit_roster", batch)).error?.code, "PT409");
+	const checked = await ok(lead.client.from("animals").select("id,priority,life_stage,foster_visibility").in("id", pair.map(row => row.id)));
+	assert.equal(checked.length, 2);
+	assert.ok(checked.every(row => row.priority && row.life_stage === "kitten" && row.foster_visibility === "not_visible"));
 	const listing = (await db.query("select id,organization_id,updated_at::text stamp from animals where id=md5('solo')::uuid")).rows[0];
 	// Availability is advisory. A paused home with no space may offer and
 	// win this particular placement. The second home never fills in a profile.

@@ -24,6 +24,7 @@ jobs:
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/foster_materials.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/pilot_walkthrough.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/household_capacity.sql
+          sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/roster.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/reviewed_request.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/booking_recovery.sql
           sudo -u postgres psql -X -d foster_test -v ON_ERROR_STOP=1 -f supabase/tests/surgery_handoff.sql
@@ -34,7 +35,7 @@ jobs:
         working-directory: foster-app
         run: |
           bun install --frozen-lockfile
-          bun test ./tests/householdCapacity.test.ts ./tests/appointmentTime.test.ts ./tests/appointmentReceipt.test.ts ./tests/intakeRows.test.ts ./tests/groupDraft.test.ts ./tests/recordLifecycle.test.ts ./tests/fosterPhone.test.ts ./tests/adoptionReceipt.test.ts
+          bun test ./tests/roster.test.ts ./tests/householdCapacity.test.ts ./tests/appointmentTime.test.ts ./tests/appointmentReceipt.test.ts ./tests/intakeRows.test.ts ./tests/groupDraft.test.ts ./tests/recordLifecycle.test.ts ./tests/fosterPhone.test.ts ./tests/adoptionReceipt.test.ts
           bun run lint
           VITE_SUPABASE_URL=https://pilot.invalid VITE_SUPABASE_ANON_KEY=fixture bun run build
       - uses: actions/setup-node@v6
@@ -50,7 +51,7 @@ jobs:
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/onboarding.cjs e2e/appointment-recovery.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/request-board.cjs e2e/decisions.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/intake.cjs
-          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/record-lifecycle.cjs
+          BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/record-lifecycle.cjs e2e/roster.cjs
           BROWSER_CHANNEL=chrome NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test e2e/group-placement.cjs e2e/animal-placement.cjs
           CHROMIUM_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node --test tests/mobile-chat.test.mjs
   services:

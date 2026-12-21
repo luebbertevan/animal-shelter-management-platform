@@ -1,6 +1,6 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useLayoutEffect } from "react";
 import type { FormEvent } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { animalReview } from "../../lib/animalUtils";
 import { saveRecord } from "../../lib/recordLifecycle";
@@ -42,6 +42,10 @@ export default function EditAnimal() {
 function Editor({ id }: { id: string | undefined }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	const fromRoster = useLocation().state?.rosterEdit === id;
+	useLayoutEffect(() => {
+		if (fromRoster) window.scrollTo(0, 0);
+	}, [fromRoster]);
 	const { user, profile, isCoordinator } = useProtectedAuth();
 
 	// Keep one snapshot for the life of this form, including confirmation dialogs.
@@ -307,7 +311,10 @@ function Editor({ id }: { id: string | undefined }) {
 					bio: formState.bio.trim() || null, date_of_birth: dob || null, photos,
 				},
 			});
-			if (!signal?.aborted) navigate(`/animals/${id}`, { replace: true });
+			if (!signal?.aborted) {
+				if (fromRoster) navigate(-1);
+				else navigate(`/animals/${id}`, { replace: true });
+			}
 		} catch (err) {
 			setSubmitError(getErrorMessage(err, "Could not save the animal."));
 			setLoading(false);
@@ -334,7 +341,10 @@ function Editor({ id }: { id: string | undefined }) {
 				...review.snapshot, p_org: profile.organization_id, p_archive: true,
 				p_all_visibility: false, p_all_status: false, p_fields: {},
 			});
-			if (!signal?.aborted) navigate("/animals", { replace: true });
+			if (!signal?.aborted) {
+				if (fromRoster) navigate(-1);
+				else navigate("/animals", { replace: true });
+			}
 		} catch (err) {
 			setDeleteError(getErrorMessage(err, "Could not archive the animal."));
 			setDeleting(false);
@@ -344,7 +354,7 @@ function Editor({ id }: { id: string | undefined }) {
 
 	if (isLoadingAnimal) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50 flex items-center justify-center">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 flex items-center justify-center">
 				<LoadingSpinner />
 			</div>
 		);
@@ -352,7 +362,7 @@ function Editor({ id }: { id: string | undefined }) {
 
 	if (isErrorAnimal || !animal) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3">
 				<div className="max-w-4xl mx-auto">
 					<div className="mb-6"></div>
 					<div className="bg-white rounded-lg shadow-sm p-6">
@@ -371,13 +381,13 @@ function Editor({ id }: { id: string | undefined }) {
 	}
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
+		<div className="min-h-screen bg-[#FCFAF6] p-3">
 			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-md p-3 sm:p-6">
+				<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 					<AnimalFormPageHeader
 						title="Edit Animal"
 						onCancel={() =>
-							navigate(id ? `/animals/${id}` : "/animals")
+							fromRoster ? navigate(-1) : navigate(id ? `/animals/${id}` : "/animals")
 						}
 						onFillClick={() => setIsAnimalSelectorOpen(true)}
 						fillDisabled={loading || uploadingPhotos}

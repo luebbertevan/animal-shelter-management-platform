@@ -54,6 +54,7 @@ const reads = {
 const calls = {
 	confirm_household_capacity: ["org","foster","revision","attempt","availability","spaces","care","pause"],
 	save_foster_phone: ["id","org","previous","phone"],
+	edit_roster: ["org","versions","stage","priority"],
 	save_group_membership: ["organization_id","group_id","save_id","draft"],
 	archive_animal_group: ["org","id","version","versions","return"],
 	restore_archived_record: ["org","kind","id","archived_at"],
@@ -386,6 +387,27 @@ async function litterIntake(lead, home, sessions, admin) {
 	await home.waitForFunction(id => document.querySelector('a[href="/groups/' + id + '"] img')?.naturalWidth > 0, id);
 	assert.equal(await button(home, "Foster preview").count(), 0);
 	await checkPreview(lead, card);
+
+	// Review two unnamed littermates on the actual coordinator list.
+	await lead.goto(origin + "/animals");
+	await button(lead, "Bulk edit").click();
+	const selected = group.animal_ids.slice(0, 2);
+	for (const member of selected) {
+		await lead.getByRole("checkbox", { name: "Select Unnamed · " + member.slice(0, 6) }).check();
+	}
+	await button(lead, "Review (2)").click();
+	const review = lead.getByRole("dialog", { name: "Review animal edits" });
+	await review.getByLabel("Priority").selectOption("high");
+	await button(review, "Save changes").click();
+	await lead.getByText("Updated 2 animals.").waitFor();
+	const updated = await admin.query("select id,priority,group_id,life_stage,foster_visibility from animals where group_id=$1", [id]);
+	assert.equal(updated.rowCount, 6);
+	for (const pet of updated.rows) {
+		assert.equal(!!pet.priority, selected.includes(pet.id));
+		assert.equal(pet.life_stage, "kitten");
+		assert.equal(pet.foster_visibility, "available_now");
+	}
+	assert.equal((await admin.query("select priority from animal_groups where id=$1", [id])).rows[0].priority, false);
 }
 
 async function groupIntake(lead, sessions, admin) {

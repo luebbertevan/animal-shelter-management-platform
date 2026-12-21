@@ -4,9 +4,9 @@ import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowPathIcon, PlusIcon } from "@heroicons/react/24/outline";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
-import Button from "../../components/ui/Button";
+import { verifiedRows } from "../../lib/roster";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
-import AnimalCard from "../../components/animals/AnimalCard";
+import AnimalRoster from "../../components/animals/AnimalRoster";
 import Pagination from "../../components/shared/Pagination";
 import SearchInput from "../../components/shared/SearchInput";
 import AnimalFilters, {
@@ -14,7 +14,7 @@ import AnimalFilters, {
 } from "../../components/animals/AnimalFilters";
 import { FilterChip } from "../../components/shared/Filters";
 import { fetchAnimals, fetchAnimalsCount } from "../../lib/animalQueries";
-import { isOffline } from "../../lib/errorUtils";
+
 import {
 	queryParamsToFilters,
 	filtersToQueryParams,
@@ -40,7 +40,7 @@ export default function AnimalsList() {
 		data = [],
 		isLoading,
 		isError,
-		error,
+		isPaused,
 		refetch,
 		isRefetching,
 	} = useQuery({
@@ -53,10 +53,15 @@ export default function AnimalsList() {
 			page,
 			pageSize,
 		],
+		retry: false,
 		queryFn: async () => {
 			const animals = await fetchAnimals(profile.organization_id, {
 				fields: [
 					"id",
+					"organization_id",
+					"updated_at",
+					"life_stage",
+					"foster_visibility",
 					"name",
 					"status",
 					"sex_spay_neuter_status",
@@ -75,71 +80,33 @@ export default function AnimalsList() {
 				searchTerm,
 			});
 
-			// Fetch group names for animals that are in groups
-			// Get unique group IDs first to minimize queries
-			const groupIds = [
-				...new Set(
-					animals
-						.map((a) => a.group_id)
-						.filter((id): id is string => !!id)
-				),
-			];
-
-			// Fetch all groups at once
-			const groupsMap = new Map<string, string>();
-			if (groupIds.length > 0) {
-				try {
-					const { data: groups, error: groupsError } = await supabase
-						.from("animal_groups")
-						.select("id, name")
-						.in("id", groupIds);
-
-					if (groupsError) {
-						console.error("Error fetching groups:", groupsError);
-					} else {
-						if (groups) {
-							groups.forEach((group) => {
-								if (group.id && group.name) {
-									groupsMap.set(group.id, group.name);
-								}
-							});
+			const scoped = verifiedRows(animals, profile.organization_id);
+			const groupIds = [...new Set(scoped.flatMap(row => row.group_id ? [row.group_id] : []))];
+			const names = new Map<string, string>();
+			if (groupIds.length) {
+				const { data: groups, error } = await supabase.from("animal_groups")
+					.select("id, name, organization_id").eq("organization_id", profile.organization_id).in("id", groupIds);
+				if (!error && Array.isArray(groups)) {
+					for (const group of groups) {
+						if (group.organization_id === profile.organization_id && groupIds.includes(group.id)) {
+							names.set(group.id, group.name);
 						}
 					}
-				} catch (error) {
-					console.error("Error fetching groups:", error);
 				}
 			}
-
-			// Map animals with their group names
-			const animalsWithGroups = animals.map((animal) => {
-				if (animal.group_id) {
-					const groupName = groupsMap.get(animal.group_id);
-					return {
-						...animal,
-						group_name: groupName,
-					};
-				}
-				return animal;
-			});
-
-			return animalsWithGroups;
+			return scoped.map(row => ({ ...row, group_name: row.group_id ? names.get(row.group_id) : undefined }));
 		},
 	});
 
-	// Fetch total count for pagination (with filters and search)
-	const { data: totalCount = 0 } = useQuery({
-		queryKey: [
-			"animals-count",
-			profile.organization_id,
-			filters,
-			searchTerm,
-		],
-		queryFn: () =>
-			fetchAnimalsCount(profile.organization_id, filters, searchTerm),
+	const count = useQuery({
+		queryKey: ["animals-count", user.id, profile.organization_id, filters, searchTerm],
+		queryFn: () => fetchAnimalsCount(profile.organization_id, filters, searchTerm),
+		retry: false,
 	});
-
-	const animals = useMemo(() => data, [data]);
+	const animals = data;
+	const totalCount = count.data ?? 0;
 	const totalPages = Math.ceil(totalCount / pageSize);
+	const refresh = () => { void refetch(); void count.refetch(); };
 
 	// Handle filter changes
 	const handleFiltersChange = (newFilters: AnimalFiltersType) => {
@@ -160,6 +127,7 @@ export default function AnimalsList() {
 
 	// Handle page change
 	const handlePageChange = (newPage: number) => {
+		window.scrollTo(0, 0);
 		const params = filtersToQueryParams(
 			filters,
 			searchTerm,
@@ -266,179 +234,70 @@ export default function AnimalsList() {
 	const activeFilterCount = countActiveFilters(filters);
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
-			<div className="max-w-5xl mx-auto">
-				<div className="mb-6">
-					<div className="flex flex-wrap gap-2 items-center justify-between mb-2">
-						<h1 className="text-2xl font-bold text-gray-900">
-							Animals
-						</h1>
-						<div className="flex items-center gap-2 sm:gap-3">
-							{profile.role === "coordinator" && (
-								<>
-									<Link to="/animals/new">
-										<Button
-											className="h-10 w-10 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 whitespace-nowrap text-sm"
-											aria-label="Add animal"
-										>
-											<PlusIcon className="h-5 w-5 shrink-0" />
-											<span className="hidden sm:inline">
-												Add Animal
-											</span>
-										</Button>
-									</Link>
-									<Link to="/animals/bulk-add">
-										<Button
-											variant="outline"
-											className="h-10 min-h-10 w-auto px-3 py-0 sm:h-auto sm:min-h-0 sm:px-5 sm:py-2.5 whitespace-nowrap text-sm"
-											aria-label="Bulk add animals"
-										>
-											<PlusIcon className="h-5 w-5 shrink-0" />
-											<span>Bulk Add</span>
-										</Button>
-									</Link>
-								</>
-							)}
-							<button
-								type="button"
-								onClick={() => refetch()}
-								disabled={isLoading || isRefetching}
-								className="inline-flex items-center justify-center gap-2 h-10 w-10 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
-								aria-label="Refresh animals"
-							>
-								<ArrowPathIcon
-									className={`h-5 w-5 shrink-0 ${
-										isRefetching ? "animate-spin" : ""
-									}`}
-								/>
-								<span className="hidden sm:inline">
-									Refresh
-								</span>
-							</button>
-						</div>
+		<div className="min-h-screen bg-[#FCFAF6] px-3 py-3 text-[#183D47] sm:p-4">
+			<div className="mx-auto max-w-5xl">
+				<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+					<h1 className="border-l-4 border-[#EAA977] pl-2 text-xl font-bold sm:text-2xl">Animals</h1>
+					<div className="flex items-center gap-1.5">
+						<Link to="/animals/new" aria-label="Add animal"
+							className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg bg-[#183D47] px-2 text-sm font-semibold text-white hover:bg-[#255563]">
+							<PlusIcon className="size-5" aria-hidden /><span className="hidden min-[380px]:inline">Add animal</span>
+						</Link>
+						<Link to="/animals/bulk-add" aria-label="Bulk add animals"
+							className="flex min-h-11 items-center rounded-lg border border-[#93AEAE] bg-white px-3 text-sm font-semibold">Bulk add</Link>
+						<button type="button" onClick={refresh} disabled={isLoading || isRefetching}
+							className="grid size-11 place-items-center rounded-lg hover:bg-[#EDF5F2]" aria-label="Refresh animals">
+							<ArrowPathIcon className={isRefetching ? "size-5 animate-spin" : "size-5"} />
+						</button>
 					</div>
 				</div>
-
+				{/* Search Input and Filters - Inline Layout */}
+				<div className="mb-1">
+					<div className="flex items-center gap-2">
+						<SearchInput
+							label="Search animals"
+							placeholder="Search"
+							value={searchTerm}
+							onSearch={handleSearch}
+							disabled={isLoading}
+						/>
+						<AnimalFilters
+							filters={filters}
+							onFiltersChange={handleFiltersChange}
+						/>
+					</div>
+				</div>
+				{/* Active Filter Chips */}
+				{activeFilterChips.length > 0 && (
+					<div className="mt-2 flex flex-wrap gap-2">
+						{activeFilterChips.map((chip, index) => (
+							<FilterChip
+								key={index}
+								label={chip.label}
+								onRemove={chip.onRemove}
+							/>
+						))}
+					</div>
+				)}
 				<ArchivePanel kind="animal" />
-				{isLoading && (
-					<div className="bg-white rounded-lg shadow-sm p-6">
-						<LoadingSpinner message="Loading animals..." />
+				{isLoading ? <LoadingSpinner message="Loading animals..." /> : isError || isPaused ? (
+					<div role="alert" className="rounded-lg border border-red-200 bg-white p-3 text-red-800">
+						Unable to verify the animal list. Check your connection.
+						<button type="button" onClick={refresh} className="min-h-11 px-3 underline">Try Again</button>
 					</div>
+				) : animals.length ? (
+					<AnimalRoster key={JSON.stringify([user.id, profile.organization_id, searchParams.toString()])}
+						rows={animals} refreshing={isRefetching} />
+				) : (
+					<p role="status" className="rounded-lg bg-white p-4">
+						{page > 1 ? <button className="min-h-11 underline" onClick={() => handlePageChange(1)}>No more animals. Return to page 1</button> :
+							searchTerm || activeFilterCount ? "No animals found matching your search and filters." : "No animals found yet."}
+					</p>
 				)}
-
-				{isError && (
-					<div className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
-						<div className="text-red-700">
-							<p className="font-medium mb-2">
-								Unable to load animals right now.
-							</p>
-							<p className="text-sm mb-4">
-								{error instanceof Error
-									? error.message
-									: "Unknown error"}
-							</p>
-							<button
-								type="button"
-								onClick={() => refetch()}
-								className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
-							>
-								Try Again
-							</button>
-						</div>
-					</div>
-				)}
-
-				{!isLoading && !isError && animals.length === 0 && (
-					<div className="bg-white rounded-lg shadow-sm p-6">
-						{isOffline() ? (
-							<div className="text-red-700">
-								<p className="font-medium mb-2">
-									Unable to load animals right now.
-								</p>
-								<p className="text-sm mb-4">
-									Unable to connect to the server. Please
-									check your internet connection and try
-									again.
-								</p>
-								<button
-									type="button"
-									onClick={() => refetch()}
-									className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
-								>
-									Try Again
-								</button>
-							</div>
-						) : totalCount === 0 &&
-						  !searchTerm &&
-						  activeFilterCount === 0 ? (
-							<div className="text-gray-600">
-								No animals found yet. Once you add animals, they
-								will appear here.
-							</div>
-						) : (
-							<div className="text-gray-600">
-								No animals found matching your search and
-								filters.
-							</div>
-						)}
-					</div>
-				)}
-
-				{!isLoading && !isError && (
-					<>
-						{/* Search Input and Filters - Inline Layout */}
-						<div className="mb-4">
-							<div className="flex items-center gap-2">
-								<SearchInput
-									label="Search animals"
-									value={searchTerm}
-									onSearch={handleSearch}
-									disabled={isLoading}
-								/>
-								<AnimalFilters
-									filters={filters}
-									onFiltersChange={handleFiltersChange}
-								/>
-							</div>
-						</div>
-
-						{/* Active Filter Chips */}
-						{activeFilterChips.length > 0 && (
-							<div className="mb-4 flex flex-wrap gap-2">
-								{activeFilterChips.map((chip, index) => (
-									<FilterChip
-										key={index}
-										label={chip.label}
-										onRemove={chip.onRemove}
-									/>
-								))}
-							</div>
-						)}
-
-						{/* Results */}
-						{animals.length > 0 && (
-							<>
-								<div className="grid gap-1.5 grid-cols-1 min-[375px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-									{animals.map((animal) => (
-										<AnimalCard
-											key={animal.id}
-											animal={animal}
-											organizationId={profile.organization_id}
-										/>
-									))}
-								</div>
-								{totalPages > 1 && (
-									<Pagination
-										currentPage={page}
-										totalPages={totalPages}
-										onPageChange={handlePageChange}
-										totalItems={totalCount}
-										itemsPerPage={pageSize}
-									/>
-								)}
-							</>
-						)}
-					</>
+				{count.isError && <button className="min-h-11 underline" onClick={refresh}>Couldn’t load page count. Retry</button>}
+				{!isError && !isPaused && totalPages > 1 && animals.length > 0 && (
+					<Pagination currentPage={page} totalPages={totalPages} onPageChange={handlePageChange}
+						totalItems={totalCount} itemsPerPage={pageSize} />
 				)}
 			</div>
 		</div>

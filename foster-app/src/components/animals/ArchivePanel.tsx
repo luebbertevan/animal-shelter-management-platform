@@ -32,8 +32,8 @@ export default function ArchivePanel({ kind }: { kind: "animal" | "group" }) {
 	});
 	if (!isCoordinator) return null;
 	return (
-		<section className="mb-3 text-sm">
-			<button type="button" className="min-h-11 text-pink-700 underline" aria-expanded={open}
+		<section className="text-sm">
+			<button type="button" className="min-h-11 text-[#183D47] underline" aria-expanded={open}
 				onClick={() => setOpen(!open)}>{open ? "Hide archive" : `Archived ${kind}s`}</button>
 			{open && (
 				<div className="rounded-lg bg-white p-3 space-y-2">
@@ -51,7 +51,7 @@ export default function ArchivePanel({ kind }: { kind: "animal" | "group" }) {
 								<div className="text-gray-600">{new Date(row.archived_at).toLocaleString()}</div>
 							</div>
 							<button type="button" disabled={restore.isPending || archive.isFetching}
-								className="min-h-11 px-2 text-pink-700 underline disabled:opacity-50"
+								className="min-h-11 px-2 text-[#183D47] underline disabled:opacity-50"
 								onClick={() => restore.mutate(row)}>Restore</button>
 						</div>
 					))}
