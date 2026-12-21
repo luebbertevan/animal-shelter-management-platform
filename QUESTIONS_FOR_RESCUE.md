@@ -12,7 +12,7 @@ Use separate demo sessions for a coordinator and two foster households. A facili
 
 **Coordinator** — “Six kittens are arriving tonight. You have one group photo, no names or exact ages, and they need to stay together. Find them a home. Check what volunteers will see.”
 
-**Facilitator** — Start on Home. Time the coordinator until the group is saved, then count the steps to check the listing. Watch whether they enter the life stage once, leave unknown facts blank and notice who can see the group. Compare the preview with a fresh foster session before anyone offers. Check the photo, kitten count and availability. If the group stays hidden, ask what they expected to see.
+**Facilitator** — Start on Home. Time the coordinator until the group is saved, then count the steps to check the listing. Watch whether they enter the life stage once, leave unknown facts blank and notice who can see the group. Compare both the card and the details with a fresh foster session before anyone offers. Check photo order, kitten count, availability and any description. Watch whether the coordinator can return to their work without losing the group. If the group stays hidden, ask what they expected to see.
 
 **Foster** — “You can take a whole litter tonight. Find a fit and let the rescue know you can help.”
 
@@ -44,7 +44,7 @@ Pick one scenario per follow-up, only if use has not already answered it.
 
 1. **Handoff safety.** A kitten moves homes before surgery. Have the coordinator and both households work out who will transport the kitten. Check what the former household can still see or change.
 2. **Finding a home without a post.** A regular foster agrees by phone despite an outdated profile. Watch the coordinator place the litter directly and see whether the foster can update availability without coaching. Check that nobody has to maintain a profile to participate. If there’s time, show a pause that ended yesterday. Ask, “Would you count on this home today?”
-3. **Correcting a litter.** “You’ve learned that two of the kittens are older than expected. Update just those two, then give one a name.” Use a separate synthetic litter in a long, filtered list. Count taps to find and edit the right animals. Watch how the coordinator distinguishes unnamed kittens, checks who will change and returns to the same place. Verify that the other records, grouping and publication choices stay intact.
+3. **Correcting a litter.** “You’ve learned that two of the kittens are older than expected. Update just those two, then give one a name.” Use a separate synthetic litter in a long, filtered list. Count taps to find and edit the right animals. Watch how the coordinator distinguishes unnamed kittens, checks who will change and returns to the same place. Then show a single listing with a known birthday and one care instruction. Ask both roles what care is needed, and what they still need to ask. Check that missing details are treated as unknown. Verify that the other records, grouping and publication choices stay intact.
 4. **Adoption materials.** A foster submits a bio and two photos with an interrupted upload. Watch how the coordinator finds the final version and determines which photos are intended for publication.
 
 Before real records enter the app, confirm who may approve placements, which details and photos can be shared, and how time-sensitive changes are handled when nobody has the app open. Resolve any uncertainty about those responsibilities with the rescue.

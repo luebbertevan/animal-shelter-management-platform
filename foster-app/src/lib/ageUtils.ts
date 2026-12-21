@@ -302,3 +302,11 @@ export function calculateLifeStageFromAge(
 	// < 2 years: kitten
 	return "kitten";
 }
+
+// Birthdays are calendar dates. Converting midnight UTC to local time can lose a day.
+export function formatBirthday(value: string) {
+	const date = new Date(value.split("T")[0] + "T00:00:00Z");
+	return Number.isFinite(date.getTime())
+		? date.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })
+		: null;
+}

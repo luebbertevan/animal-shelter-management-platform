@@ -17,7 +17,7 @@ import type { FostersNeededFilters } from "../components/fosters/FostersNeededFi
 
 async function fetchAvailability(org: string) {
 	const options = { orderBy: "created_at", orderDirection: "asc", checkOffline: true } as const;
-	const fields = ["id", "organization_id", "current_foster_id", "name", "priority", "created_at"];
+	const fields = ["id", "organization_id", "current_foster_id", "name", "priority", "created_at", "updated_at"];
 	// Publish one result to both views. A membership change between the two
 	// reads must never turn part of a group into a standalone opportunity.
 	const [animals, groups] = await Promise.all([
@@ -95,7 +95,7 @@ export function useFosterAvailability(filters: FostersNeededFilters, search: str
 	}
 
 	return {
-		combinedItems, animalDataMap, pendingRequestsMap, requests, handleRefetch,
+		combinedItems, animalDataMap, animalMapById, pendingRequestsMap, requests, handleRefetch,
 		isLoading: board.isLoading, isRefetching, isError,
 		error: !connected ? new Error("Reconnect to refresh availability.") : board.error,
 		incomplete: board.data?.incomplete && !isError,

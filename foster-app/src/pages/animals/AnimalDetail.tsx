@@ -1,3 +1,4 @@
+import { AnimalListing } from "../../components/fosters/ListingDetails";
 import FosterPreview from "../../components/fosters/FosterPreview";
 import { fetchGroupById } from "../../lib/groupQueries";
 import RequestStatus from "../../components/fosters/RequestStatus";
@@ -36,7 +37,7 @@ import {
 import RequestDecisions from "../../components/fosters/RequestDecisions";
 import { isOffline } from "../../lib/errorUtils";
 import { DETAIL_HEADER_BOTTOM } from "../../constants/detailPageLayout";
-import { calculateAgeFromDOB } from "../../lib/ageUtils";
+import { calculateAgeFromDOB, formatBirthday } from "../../lib/ageUtils";
 import { getAnimalPhotoPublicUrl, getThumbnailUrl } from "../../lib/photoUtils";
 import {
 	formatDateForDisplay,
@@ -224,7 +225,7 @@ export default function AnimalDetail() {
 				return null;
 			}
 		},
-		enabled: !!animal?.current_foster_id,
+		enabled: isCoordinator && !!animal?.current_foster_id,
 	});
 
 	// Fetch pending request for this animal (for fosters only)
@@ -594,13 +595,13 @@ export default function AnimalDetail() {
 								)}
 							{/* Assigned to You Badge */}
 							{showAssignedTag && (
-								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-pink-100 text-pink-800">
+								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-[#FFE4C8] text-[#703606]">
 									Assigned to you
 								</span>
 							)}
 							{/* Priority Badge */}
 							{animal.priority && (
-								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-pink-100 text-pink-800">
+								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-[#FFE4C8] text-[#703606]">
 									High Priority
 								</span>
 							)}
@@ -771,7 +772,7 @@ export default function AnimalDetail() {
 								<button
 									type="button"
 									onClick={handleRequestClick}
-									className="px-4 py-2 bg-pink-500 text-white rounded-md hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+									className="min-h-11 rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
 								>
 									Request to Foster
 								</button>
@@ -780,7 +781,7 @@ export default function AnimalDetail() {
 								<button
 									type="button"
 									onClick={() => setIsFosterAdoptionEditorOpen(true)}
-									className="px-4 py-2 bg-pink-500 text-white rounded-md hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+									className="min-h-11 rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
 								>
 									Update Adoption Photos & Bio
 								</button>
@@ -788,16 +789,16 @@ export default function AnimalDetail() {
 						</div>
 					)}
 
-					<div className="space-y-6">
+					{!isCoordinator ? (
+						<AnimalListing animal={animal} org={profile.organization_id} openPhoto={handlePhotoClick} />
+					) : <div className="space-y-6">
 						{/* Date of Birth and Age (next to each other) */}
 						<div className="grid grid-cols-1 min-[375px]:grid-cols-2 gap-4">
 							<FieldDisplay
 								label="Date of Birth"
 								value={
 									animal.date_of_birth
-										? new Date(
-												animal.date_of_birth
-										  ).toLocaleDateString()
+										? formatBirthday(animal.date_of_birth)
 										: null
 								}
 							/>
@@ -930,7 +931,7 @@ export default function AnimalDetail() {
 								)}
 							</div>
 						)}
-					</div>
+					</div>}
 				</div>
 			</div>
 
@@ -1081,7 +1082,7 @@ export default function AnimalDetail() {
 										onClick={() =>
 											setIsGroupAssignmentDialogOpen(false)
 										}
-										className="px-4 py-2 bg-pink-500 text-white rounded-md hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+										className="min-h-11 rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
 									>
 										Go to Group Page
 									</Link>

@@ -9,7 +9,7 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 		executablePath: process.env.CHROMIUM_PATH, channel: process.env.BROWSER_CHANNEL,
 	});
 	t.after(() => browser.close());
-	const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 700 } });
+	const page = await browser.newPage({ serviceWorkers: "block", timezoneId: "America/Denver", viewport: { width: 390, height: 700 } });
 	page.setDefaultTimeout(8000);
 	page.on("pageerror", e => t.diagnostic(e.message));
 	const user = role === "foster" ? "home" : "lead";
@@ -23,6 +23,13 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 		current_foster_id: null, updated_at: initial, created_at: initial,
 		foster_visibility: pending ? "foster_pending" : "available_now" };
 	const uploads = [];
+	const reads = [];
+	if (mode === "listing") Object.assign(animal, {
+		date_of_birth: "2026-10-15T00:00:00Z", medical_needs: "Twice daily drops",
+		behavioral_needs: "Quiet room", bio: "Likes company", life_stage: "kitten",
+		created_by: "staff-only", current_foster_id: "other", status: "in_foster",
+		photos: [{ url: "https://app.invalid/icon-192.png", uploaded_by: "staff-only" }],
+	});
 	let checks = 0;
 	if (mode === "group") animal.group_id = "pair";
 	if (adoption) Object.assign(animal, {
@@ -47,6 +54,7 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 			return reply({ Key: url.pathname, Id: "file" });
 		}
 		const target = url.pathname.split("/").pop();
+		reads.push({ target, params: url.searchParams });
 		if (!["GET", "HEAD"].includes(req.method())) {
 			const data = req.postDataJSON();
 			writes.push({ target, data });
@@ -100,7 +108,7 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 			if (mode === "retry-moved" && checks > 2) return reply([{ ...animal, current_foster_id: "other" }]);
 			return reply([animal]);
 		}
-		if (target === "animals") return reply(animal);
+		if (target === "animals") return reply(url.searchParams.has("id") ? animal : [animal]);
 		if (target === "animal_groups" && mode === "group") return reply({
 			id: "pair", name: "Litter".repeat(18), updated_at: "2026-01-03T00:00:00Z", animal_ids: ["solo","pea"],
 		});
@@ -109,7 +117,7 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 		return reply([]);
 	});
 	await page.goto("https://app.invalid/animals/solo");
-	return { page, writes, uploads, button: name => page.getByRole("button", { name, exact: true }) };
+	return { page, writes, uploads, reads, animal, button: name => page.getByRole("button", { name, exact: true }) };
 }
 
 test("direct placement and return submit the version shown and one notice instruction per action", async t => {
@@ -319,3 +327,48 @@ for (const mode of ["uncertain", "different", "unsaved"]) {
 		assert.equal(writes.length, mode === "uncertain" ? 1 : 2);
 	});
 }
+
+test("published detail keeps calendar dates and care visible without requesting another household profile", async t => {
+	const { page, reads, writes } = await openAnimal(t, "foster", false, false, "listing");
+	const details = page.getByRole("region", { name: "Animal details" });
+	await details.getByText("Oct 15, 2026").waitFor();
+	await page.evaluate(() => document.fonts.ready);
+	for (const width of [320, 390, 768, 1280]) {
+		await page.setViewportSize({ width, height: 740 });
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+		const care = await details.getByText("Twice daily drops").boundingBox();
+		assert.ok(care.y + care.height <= 740);
+	}
+	assert.equal(reads.some(r => r.target === "profiles" && r.params.get("id") === "eq.other"), false);
+	assert.deepEqual(writes, []);
+});
+
+test("read-only details hide stale care, recover with a fresh listing and disappear when offline or unpublished", async t => {
+	const { page, reads, writes, button, animal } = await openAnimal(t, "coordinator", false, false, "listing");
+	await button("Foster preview").click();
+	const dialog = page.getByRole("dialog", { name: "Foster preview" });
+	await dialog.getByRole("article").waitFor();
+	animal.updated_at = "2026-01-02T00:00:00Z";
+	animal.medical_needs = "Revised instructions";
+	await button("Details").click();
+	await dialog.getByRole("alert").waitFor();
+	assert.doesNotMatch(await dialog.innerText(), /Revised|Twice daily/);
+	await dialog.getByText("Try again").click();
+	await dialog.getByText("Revised instructions").waitFor();
+	const latest = reads.filter(r => r.target === "animals" && r.params.has("updated_at")).at(-1).params;
+	assert.equal(latest.get("id"), "eq.solo");
+	assert.equal(latest.get("organization_id"), "eq.rescue");
+	assert.equal(latest.get("group_id"), "is.null");
+	assert.equal(latest.get("updated_at"), "eq." + animal.updated_at);
+	assert.doesNotMatch(latest.get("select"), /\*|created_by|current_foster_id|profiles|requests/);
+	assert.doesNotMatch(await dialog.evaluate(el => el.outerHTML), /staff-only|Demo Foster|Assign Foster/);
+	await page.context().setOffline(true);
+	await dialog.getByRole("alert").waitFor();
+	assert.equal(await dialog.locator("img").count(), 0);
+	assert.doesNotMatch(await dialog.innerText(), /Revised/);
+	animal.foster_visibility = "not_visible";
+	await page.context().setOffline(false);
+	await dialog.getByText(/No separate listing/).waitFor();
+	assert.equal(await dialog.locator("img").count(), 0);
+	assert.deepEqual(writes, []);
+});

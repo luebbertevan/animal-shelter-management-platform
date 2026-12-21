@@ -1,3 +1,4 @@
+import { GroupListing } from "../../components/fosters/ListingDetails";
 import FosterPreview from "../../components/fosters/FosterPreview";
 import RequestStatus from "../../components/fosters/RequestStatus";
 import { changeGroupPlacement, type PlacementReview } from "../../lib/groupPlacement";
@@ -141,6 +142,7 @@ export default function GroupDetail() {
 						"name",
 						"status",
 						"sex_spay_neuter_status",
+						"life_stage",
 						"priority",
 						"photos",
 						"date_of_birth",
@@ -176,7 +178,7 @@ export default function GroupDetail() {
 				return null;
 			}
 		},
-		enabled: !!group?.current_foster_id,
+		enabled: isCoordinator && !!group?.current_foster_id,
 	});
 
 	// Fetch pending request for this group (for fosters only)
@@ -349,11 +351,16 @@ export default function GroupDetail() {
 	const isError = isErrorGroup || isErrorAnimals;
 	const error = groupError;
 
+	// A roster change between the two reads must not substitute a different
+	// animal or let a household offer against an incomplete group.
+	const complete = !!group && animals.length === (group.animal_ids?.length ?? 0) &&
+		new Set(animals.map(row => row.id)).size === animals.length &&
+		animals.every(row => row.group_id === group.id && group.animal_ids.includes(row.id));
 	// Check if foster can request this group
 	const canRequest =
 		!isCoordinator && verified &&
 		(groupFosterVisibility === "available_now" || groupFosterVisibility === "available_future") &&
-		!!group && animals.length === group.animal_ids.length &&
+		complete && animals.length > 0 &&
 		group?.current_foster_id !== user.id &&
 		!pendingRequest;
 
@@ -590,7 +597,7 @@ export default function GroupDetail() {
 								)}
 							{/* Priority Badge */}
 							{group.priority && (
-								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-pink-100 text-pink-800">
+								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-[#FFE4C8] text-[#703606]">
 									High Priority
 								</span>
 							)}
@@ -706,7 +713,7 @@ export default function GroupDetail() {
 								<button
 									type="button"
 									onClick={() => setRequestDraft(reviewRequestTarget(group, group.id))}
-									className="px-4 py-2 bg-pink-500 text-white rounded-md hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+									className="min-h-11 rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
 								>
 									Request to Foster
 								</button>
@@ -735,114 +742,122 @@ export default function GroupDetail() {
 						</div>
 					)}
 
-					{/* Photos */}
-					{photoUrls.length > 0 && (
-						<div className="mb-6">
-							<label className="block text-sm font-medium text-gray-500 mb-2">
-								Photos
-							</label>
-							<div className="flex flex-wrap gap-2">
-								{photoUrls.map((url, index) => (
-									<div
-										key={index}
-										className="relative group cursor-pointer"
-										onClick={() => handlePhotoClick(index)}
-									>
-									<img
-										src={getThumbnailUrl(url)}
-										alt={`Group photo ${index + 1}`}
-										loading="lazy"
-										className="w-24 h-24 object-cover rounded border border-gray-300 hover:opacity-80 transition-opacity"
-									/>
-									</div>
-								))}
-							</div>
-						</div>
-					)}
-
-					<div className="space-y-4 mb-6">
-						{group.description && (
-							<div>
-								<label className="block text-sm font-medium text-gray-500 mb-1">
-									Description
+					{!isCoordinator ? (
+						!complete ? <p role="alert">Group membership changed. Refresh to check the group.</p> : <>
+							{hasConflict && <p role="alert">Availability varies. Check with the coordinator.</p>}
+							<GroupListing group={group} org={profile.organization_id} openPhoto={handlePhotoClick}
+								members={animals} visibility={groupFosterVisibility} />
+						</>
+					) : <>
+						{/* Photos */}
+						{photoUrls.length > 0 && (
+							<div className="mb-6">
+								<label className="block text-sm font-medium text-gray-500 mb-2">
+									Photos
 								</label>
-								<p className="text-lg text-gray-900">
-									{group.description}
-								</p>
-							</div>
-						)}
-
-						{/* Visibility on Fosters Needed page (label: first word capital) */}
-						<FieldDisplay
-							label="Visibility on Fosters Needed page"
-							value={
-								groupFosterVisibility
-									? formatFosterVisibility(
-											groupFosterVisibility
-									  )
-									: null
-							}
-						/>
-						{hasConflict && (
-							<div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-md">
-								<p className="text-sm text-red-800 font-medium">
-									⚠️ Warning: Animals in this group have
-									different visibility on Fosters Needed page
-									values. This may indicate a data
-									inconsistency.
-								</p>
-							</div>
-						)}
-					</div>
-
-					{isLoadingAnimals && (
-						<div className="mt-4">
-							<LoadingSpinner message="Loading group members..." />
-						</div>
-					)}
-
-					{isErrorAnimals && (
-						<div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-md">
-							<p className="text-sm text-red-700">
-								Failed to load group members. Please try
-								refreshing the page.
-							</p>
-						</div>
-					)}
-
-					{!isLoadingAnimals &&
-						!isErrorAnimals &&
-						animals.length > 0 && (
-							<div className="mt-6">
-								<h2 className="text-lg font-semibold text-gray-900 mb-4">
-									Animals in Group
-								</h2>
-								<div className="grid gap-1.5 grid-cols-1 min-[375px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-									{animals.map((animal) => (
-										<AnimalCard
-											key={animal.id}
-											animal={{
-												...animal,
-												group_name: group.name,
-											}}
-											hideGroupIndicator={true}
-											organizationId={profile.organization_id}
+								<div className="flex flex-wrap gap-2">
+									{photoUrls.map((url, index) => (
+										<div
+											key={index}
+											className="relative group cursor-pointer"
+											onClick={() => handlePhotoClick(index)}
+										>
+										<img
+											src={getThumbnailUrl(url)}
+											alt={`Group photo ${index + 1}`}
+											loading="lazy"
+											className="w-24 h-24 object-cover rounded border border-gray-300 hover:opacity-80 transition-opacity"
 										/>
+										</div>
 									))}
 								</div>
 							</div>
 						)}
 
-					{!isLoadingAnimals &&
-						!isErrorAnimals &&
-						animals.length === 0 &&
-						(group.animal_ids?.length || 0) === 0 && (
-							<div className="mt-6">
-								<p className="text-gray-600">
-									No animals in this group yet.
+						<div className="space-y-4 mb-6">
+							{group.description && (
+								<div>
+									<label className="block text-sm font-medium text-gray-500 mb-1">
+										Description
+									</label>
+									<p className="text-lg text-gray-900">
+										{group.description}
+									</p>
+								</div>
+							)}
+
+							{/* Visibility on Fosters Needed page (label: first word capital) */}
+							<FieldDisplay
+								label="Visibility on Fosters Needed page"
+								value={
+									groupFosterVisibility
+										? formatFosterVisibility(
+												groupFosterVisibility
+										  )
+										: null
+								}
+							/>
+							{hasConflict && (
+								<div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-md">
+									<p className="text-sm text-red-800 font-medium">
+										⚠️ Warning: Animals in this group have
+										different visibility on Fosters Needed page
+										values. This may indicate a data
+										inconsistency.
+									</p>
+								</div>
+							)}
+						</div>
+
+						{isLoadingAnimals && (
+							<div className="mt-4">
+								<LoadingSpinner message="Loading group members..." />
+							</div>
+						)}
+
+						{isErrorAnimals && (
+							<div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-md">
+								<p className="text-sm text-red-700">
+									Failed to load group members. Please try
+									refreshing the page.
 								</p>
 							</div>
 						)}
+
+						{!isLoadingAnimals &&
+							!isErrorAnimals &&
+							animals.length > 0 && (
+								<div className="mt-6">
+									<h2 className="text-lg font-semibold text-gray-900 mb-4">
+										Animals in Group
+									</h2>
+									<div className="grid gap-1.5 grid-cols-1 min-[375px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+										{animals.map((animal) => (
+											<AnimalCard
+												key={animal.id}
+												animal={{
+													...animal,
+													group_name: group.name,
+												}}
+												hideGroupIndicator={true}
+												organizationId={profile.organization_id}
+											/>
+										))}
+									</div>
+								</div>
+							)}
+
+						{!isLoadingAnimals &&
+							!isErrorAnimals &&
+							animals.length === 0 &&
+							(group.animal_ids?.length || 0) === 0 && (
+								<div className="mt-6">
+									<p className="text-gray-600">
+										No animals in this group yet.
+									</p>
+								</div>
+							)}
+					</>}
 
 					{/* Metadata Section (coordinators only) */}
 					{isCoordinator && (

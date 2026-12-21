@@ -335,7 +335,27 @@ async function checkPreview(lead, card) {
 		assert.deepEqual(await snapshot(preview), await snapshot(card));
 		assert.doesNotMatch(await dialog.innerText(), /Free tonight|Room for Bean|Pilot Home|neighbor|@|Current foster|Assign Foster/);
 		assert.equal(await dialog.locator("a, input, textarea").count(), 0);
-		assert.equal(await dialog.getByRole("button").count(), 1);
+		const household = await card.page().context().newPage();
+		await household.goto(new URL(await card.getAttribute("href"), origin).href);
+		const group = original.includes("/groups/");
+		const name = group ? "Group details" : "Animal details";
+		const live = household.getByRole("region", { name });
+		await live.waitFor();
+		await button(dialog, "Details").click();
+		const published = dialog.getByRole("region", { name });
+		await published.waitFor();
+		assert.deepEqual(await snapshot(published), await snapshot(live));
+		if (group) {
+			assert.equal(await live.getByRole("link").count(), 6);
+			assert.equal(await published.getByRole("article").count(), 6);
+		}
+		assert.doesNotMatch(await dialog.innerText(), /Free tonight|Room for Bean|Pilot Home|neighbor|@|Current foster|Assign Foster|Created by|Updated at/);
+		assert.equal(await dialog.locator("a, input, textarea").count(), 0);
+		assert.equal(await dialog.getByRole("button").count(), 3);
+		assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+		await button(dialog, "Card").click();
+		await preview.waitFor();
+		await household.close();
 	} else {
 		await dialog.getByText(/No separate listing/).waitFor();
 		assert.equal(await dialog.getByRole("article").count(), 0);
