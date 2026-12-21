@@ -16,7 +16,7 @@ Use separate demo sessions for a coordinator and two foster households. A facili
 
 **Foster** — “You can take a whole litter tonight. Find a fit and let the rescue know you can help.”
 
-**Facilitator** — Have the second household offer as well. Use a household whose last update said they were paused with no room. Make that update more than 30 days old. Leave the other profile blank. Check whether the coordinator notices the current offers and can still choose either home.
+**Facilitator** — Have the second household offer as well. Use a household whose last update said they were paused with no room. Make that update more than 30 days old. Leave the other profile blank. From the group record, count taps to find both offers. Watch whether the coordinator uses Requests, goes back to Home or looks in the menu. Check whether they notice the current offers and can still choose either home.
 
 **Coordinator** — “Two households have offered. Take it from here as you normally would.”
 

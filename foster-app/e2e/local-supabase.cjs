@@ -26,7 +26,27 @@ function schema() {
 			with check (bucket_id='photos' and owner_id=auth.uid()::text);
 		create policy fixture_read on storage.objects for select to authenticated
 			using (bucket_id='photos' and owner_id=auth.uid()::text);
-		alter publication supabase_realtime add table public.foster_requests;
+		-- The disposable fixture has no historical chat schema. Exercise the
+		-- intended audience without installing policies in a hosted project.
+		alter table public.messages add column created_at timestamptz default clock_timestamp(),
+			add foreign key (conversation_id) references public.conversations(id);
+		alter table public.conversations enable row level security;
+		alter table public.messages enable row level security;
+		alter table public.message_links enable row level security;
+		create policy fixture_conversation on public.conversations for select to authenticated
+			using (exists (select from public.profiles p where p.id=auth.uid()
+				and p.organization_id=conversations.organization_id
+				and (p.role='coordinator' or (conversations.type='foster_chat' and conversations.foster_profile_id=p.id))));
+		create policy fixture_history on public.messages for select to authenticated
+			using (exists (select from public.conversations c where c.id=messages.conversation_id));
+		create policy fixture_send on public.messages for insert to authenticated
+			with check (sender_id=auth.uid() and exists (
+				select from public.conversations c where c.id=messages.conversation_id));
+		create policy fixture_links on public.message_links for select to authenticated
+			using (exists (select from public.messages m where m.id=message_links.message_id));
+		create policy fixture_attach on public.message_links for insert to authenticated
+			with check (exists (select from public.messages m where m.id=message_links.message_id and m.sender_id=auth.uid()));
+		alter publication supabase_realtime add table public.foster_requests, public.messages;
 		notify pgrst, 'reload schema';
 		commit;`;
 }
@@ -37,7 +57,89 @@ async function ok(operation) {
 	return data;
 }
 
-test("local Auth, household offer RLS, Realtime decisions and private Storage", { timeout: 90000 }, async t => {
+// A joined channel may still be waiting for the underlying database subscription.
+async function subscribe(client, topic, { table, insert, update }) {
+	await client.realtime.setAuth();
+	const filter = { schema: "public", table };
+	const channel = client.channel(topic);
+	await new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error("Database subscription not ready")), 30000);
+		timer.unref();
+		channel.on("system", {}, event => {
+			if (event.extension === "postgres_changes" && event.status === "ok") {
+				clearTimeout(timer);
+				resolve();
+			}
+		}).on("postgres_changes", { ...filter, event: "INSERT" }, event => insert(event.new));
+		if (update) channel.on("postgres_changes", { ...filter, event: "UPDATE" }, event => update(event.new));
+		channel.subscribe(state => {
+			if (["CHANNEL_ERROR","TIMED_OUT"].includes(state)) {
+				clearTimeout(timer);
+				reject(new Error(state));
+			}
+		}, 15000);
+	});
+	return channel;
+}
+
+async function chatDelivery(home, other, lead, org) {
+	const thread = async actor => (await ok(actor.client.from("conversations").select("id")
+		.eq("organization_id", org).eq("type", "foster_chat").eq("foster_profile_id", actor.id).single())).id;
+	const own = await thread(home);
+	const neighbor = await thread(other);
+	const send = (actor, message) => actor.client.from("messages").insert(message);
+	const row = (sender, conversation) => ({
+		id: randomUUID(), conversation_id: conversation, sender_id: sender.id, content: "Synthetic update",
+	});
+	const first = row(lead, own);
+	const hidden = row(lead, neighbor);
+	const missed = row(lead, own);
+	const reply = row(home, own);
+	const ids = [first.id, hidden.id, missed.id, reply.id];
+	const history = async actor => (await ok(actor.client.from("messages").select("id")
+		.in("id", ids).order("created_at"))).map(item => item.id);
+	assert.equal((await send(other, row(other, own))).error?.code, "42501");
+	assert.equal((await send(home, row(lead, own))).error?.code, "42501");
+
+	const events = [];
+	// Deliberately omit the channel filter. RLS must isolate household events.
+	const watch = topic => subscribe(home.client, topic, { table: "messages", insert: message => {
+		if (ids.includes(message.id)) events.push(message.id);
+	} });
+	async function received(id) {
+		for (let i = 0; i < 60 && !events.includes(id); i++) await delay(200);
+		assert.ok(events.includes(id), "Expected a live message");
+	}
+	await watch("chat-before");
+	await ok(send(lead, hidden));
+	await ok(send(lead, first));
+	await received(first.id);
+	assert.deepEqual(events, [first.id]);
+	// Tear down the socket as well as the decision and chat subscriptions.
+	await home.client.removeAllChannels();
+	assert.equal(home.client.realtime.isConnected(), false);
+	await ok(send(lead, missed));
+	assert.equal((await send(lead, missed)).error?.code, "23505");
+	for (let i = 0; i < 40 && home.client.realtime.isDisconnecting(); i++) await delay(25);
+	await watch("chat-after");
+
+	// Same limited incoming ID query used by the navigation badge.
+	const latest = await ok(home.client.from("conversations").select("id,messages(id)")
+		.eq("organization_id", org).eq("type", "foster_chat").eq("foster_profile_id", home.id)
+		.neq("messages.sender_id", home.id)
+		.order("created_at", { referencedTable: "messages", ascending: false })
+		.order("id", { referencedTable: "messages", ascending: false })
+		.limit(1, { referencedTable: "messages" }));
+	assert.deepEqual(latest, [{ id: own, messages: [{ id: missed.id }] }]);
+	await ok(send(home, reply));
+	await received(reply.id);
+	assert.deepEqual(events, [first.id, reply.id]);
+	assert.deepEqual(await history(home), [first.id, missed.id, reply.id]);
+	assert.deepEqual(await history(other), [hidden.id]);
+	assert.deepEqual(await history(lead), [hidden.id, first.id, missed.id, reply.id]);
+}
+
+test("local Auth, household offer RLS, Realtime decisions, chat resubscription and private Storage", { timeout: 150000 }, async t => {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	const status = JSON.parse(readFileSync(0, "utf8"));
 	assert.equal(status.API_URL, "http://127.0.0.1:54321");
@@ -109,26 +211,8 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 	assert.deepEqual(await capacity(a), saved);
 	const seen = [];
 	const inserts = [];
-	await a.client.realtime.setAuth();
-	// SUBSCRIBED acknowledges the channel join. A cold local stack can
-	// still be starting the database subscription at that point.
-	const filter = { schema: "public", table: "foster_requests" };
-	await new Promise((resolve, reject) => {
-		const timer = setTimeout(() => reject(new Error("Database subscription not ready")), 30000);
-		timer.unref();
-		a.client.channel("own-decisions")
-			.on("system", {}, event => {
-				if (event.extension === "postgres_changes" && event.status === "ok") {
-					clearTimeout(timer);
-					resolve();
-				}
-			})
-			.on("postgres_changes", { ...filter, event: "INSERT" }, event => inserts.push(event.new.id))
-			.on("postgres_changes", { ...filter, event: "UPDATE" }, event => seen.push(event.new))
-			.subscribe(state => {
-				if (["CHANNEL_ERROR","TIMED_OUT"].includes(state)) reject(new Error(state));
-			}, 15000);
-	});
+	await subscribe(a.client, "own-decisions", { table: "foster_requests", insert: row => inserts.push(row.id),
+		update: row => seen.push(row) });
 	for (const { client, id } of [a,b]) {
 		const args = { p_organization_id: listing.organization_id, p_foster_id: id, p_animal_id: listing.id,
 			p_group_id: null, p_version: listing.stamp, p_members: [listing.id], p_attempt: randomUUID(), p_message: null };
@@ -163,7 +247,10 @@ test("local Auth, household offer RLS, Realtime decisions and private Storage", 
 	// submit_reviewed_request attaches the submission ID in a pending-row update.
 	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"pending"], [chosen.id,"approved"]]);
 	assert.deepEqual(await capacity(a), saved);
+	await chatDelivery(a, b, lead, listing.organization_id);
 	await ok(a.client.auth.signOut());
+	const history = await a.client.from("messages").select("id");
+	assert.ok(history.error || history.data.length === 0);
 	const privateRow = await a.client.from("household_capacity").select("foster_id");
 	assert.ok(privateRow.error || privateRow.data.length === 0);
 	assert.equal((await a.client.auth.getSession()).data.session, null);

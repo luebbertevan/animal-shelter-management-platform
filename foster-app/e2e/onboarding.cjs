@@ -444,3 +444,97 @@ for (const viewer of ["home", "lead"]) {
 		}
 	});
 }
+
+for (const actor of ["lead", "home"]) {
+	test(actor + " can reach daily work directly and return to personal placements across screen sizes", async t => {
+		const { page, state } = await fixture(t, 320);
+		const coordinator = actor === "lead";
+		state.placements = { groups: [], animals: [{
+			id: "clover", name: "Clover", organization_id: state.profiles[actor].organization_id,
+			current_foster_id: actor, status: "in_foster", group_id: null, photos: [],
+		}] };
+		await login(page, actor);
+		const nav = page.getByRole("navigation", { name: "Main" });
+		const menu = nav.getByRole("button", { name: "Menu" });
+		const link = name => nav.getByRole("link", { name, exact: true });
+		const home = nav.getByRole("button", { name: "Home" });
+		const mine = page.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Clover");
+		await mine.waitFor();
+		await page.evaluate(() => document.fonts.ready);
+		for (const width of [320, 390, 640, 767, 768, 1024, 1280]) {
+			await page.setViewportSize({ width, height: 740 });
+			const compact = coordinator && width < 768;
+			assert.equal(await menu.isVisible(), compact);
+			for (const name of ["Animals", "Requests"]) assert.equal(await link(name).isVisible(), coordinator);
+			assert.equal(await link("Fosters Needed").isVisible(), !compact);
+			assert.equal(await nav.locator("a, button").evaluateAll(nodes => nodes.every(el => {
+				const r = el.getBoundingClientRect();
+				return !r.width || (r.width >= 44 && r.height >= 44 && r.left >= 0 &&
+					r.right <= innerWidth && r.bottom <= el.closest("nav").getBoundingClientRect().bottom &&
+					el.scrollWidth <= el.clientWidth + 1);
+			})), true, "target size at " + width);
+			assert.equal(await home.getAttribute("aria-current"), "page");
+		}
+		await page.setViewportSize({ width: 320, height: 568 });
+		if (coordinator) {
+			await menu.press("Enter");
+			await page.keyboard.press("Tab");
+			assert.ok(await link("Groups").evaluate(el => el === document.activeElement));
+			await page.keyboard.press("Escape");
+			assert.ok(await menu.evaluate(el => el === document.activeElement));
+			await menu.click();
+			await page.setViewportSize({ width: 768, height: 740 });
+			await page.waitForFunction(() => !document.getElementById("directories"));
+			await page.setViewportSize({ width: 320, height: 568 });
+			await menu.click();
+			await link("Fosters Needed").click();
+			await page.waitForURL("**/fosters-needed");
+			assert.equal(await menu.getAttribute("aria-expanded"), "false");
+			await menu.click();
+			assert.equal(await link("Fosters Needed").getAttribute("aria-current"), "page");
+			assert.equal(await link("Fosters").getAttribute("aria-current"), null);
+			await page.keyboard.press("Escape");
+			for (const [label, route] of [["Animals", "animals"], ["Requests", "foster-requests"]]) {
+				await link(label).click();
+				await page.waitForURL("**/" + route);
+				await link(label).and(nav.locator('[aria-current="page"]')).waitFor();
+			}
+		} else {
+			assert.equal(await nav.locator('a[href="/fosters"],a[href="/foster-requests"],a[href="/animals"],a[href="/groups"]').count(), 0);
+			await link("Fosters Needed").click();
+			await page.waitForURL("**/fosters-needed");
+		}
+		await home.click();
+		await mine.waitFor();
+	});
+}
+
+test("offline alerts suppress cached numbers and recover without exposing message text", async t => {
+	const { page, context } = await fixture(t, 320);
+	let count = 101;
+	await context.route("**/rest/v1/appointments?**", route => route.request().method() === "HEAD"
+		? route.fulfill({ status: 200, headers: { "content-range": "*/" + count, "access-control-expose-headers": "Content-Range" } })
+		: route.fallback());
+	await context.route("**/rest/v1/conversations?**", route => {
+		const params = new URL(route.request().url()).searchParams;
+		if (params.get("select") !== "id,messages(id)") return route.fallback();
+		return route.fulfill({ json: Array.from({ length: count }, (_, i) => ({
+			id: "chat-" + i, messages: [{ id: "note-" + i, content: "private fixture" }],
+		})) });
+	});
+	await login(page, "lead");
+	const nav = page.getByRole("navigation", { name: "Main" });
+	const chat = name => nav.getByRole("button", { name, exact: true });
+	const schedule = name => nav.getByRole("link", { name, exact: true });
+	await chat("Chat, 101 unread conversations").waitFor();
+	await schedule("Schedule, 101 appointments to review").waitFor();
+	assert.doesNotMatch(await nav.evaluate(el => el.outerHTML), /private fixture|note-0/);
+	await context.setOffline(true);
+	await chat("Chat, unread status unavailable").waitFor();
+	await schedule("Schedule, status unavailable").waitFor();
+	assert.doesNotMatch(await nav.innerText(), /[0-9]/);
+	count = 0;
+	await context.setOffline(false);
+	await chat("Chat").waitFor();
+	await schedule("Schedule").waitFor();
+});
