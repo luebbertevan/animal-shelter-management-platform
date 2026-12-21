@@ -64,6 +64,7 @@ async function fixture(t, width = 390) {
 			if (target === "animal_groups") return fail ? reply({}, 400) : reply(groups);
 		}
 		if (url.pathname === "/rest/v1/profiles") {
+			if (url.searchParams.get("select")?.includes("organizations(")) return reply({ code: "PGRST201" }, 300);
 			if (state.failRead && url.searchParams.get("select") === "id,organization_id,role,phone_number") return reply({}, 400);
 			if (req.method() === "HEAD") return route.fulfill({ status: 200, headers: { "content-range": "0-0/1" } });
 			if (!url.searchParams.has("id")) return reply([state.profiles.home]);

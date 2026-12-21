@@ -266,7 +266,11 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"pending"], [chosen.id,"approved"]]);
 	assert.deepEqual(await capacity(a), saved);
 	await chatDelivery(a, b, lead, listing.organization_id);
-	const profile = await ok(a.client.from("profiles").select("role, organization_id, organizations(name)").eq("id", a.id).single());
+	// The composite household_capacity key creates a second relationship.
+	// Reproduce the previous sign-in failure before exercising the direct FK.
+	const ambiguous = await a.client.from("profiles").select("organizations(name)").eq("id", a.id).single();
+	assert.equal(ambiguous.error?.code, "PGRST201");
+	const profile = await ok(a.client.from("profiles").select("role, organization_id, organizations!organization_id(name)").eq("id", a.id).single());
 	assert.equal(profile.organizations?.name, "Pilot Rescue");
 	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db);
 	await ok(a.client.auth.signOut());
