@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd foster-app && bun install --frozen-lockfile)
-          npm install --prefix "$RUNNER_TEMP/services" supabase@2.75.0 pg@8.23.1
+          npm install --prefix "$RUNNER_TEMP/services" supabase@2.75.0 pg@8.23.1 playwright@1.62.1
           export NODE_PATH="$RUNNER_TEMP/services/node_modules"
           cli="$NODE_PATH/.bin/supabase"
           # Never start from the repository's historical migration directory.

@@ -29,7 +29,22 @@ function schema() {
 		-- The disposable fixture has no historical chat schema. Exercise the
 		-- intended audience without installing policies in a hosted project.
 		alter table public.messages add column created_at timestamptz default clock_timestamp(),
+			add column edited_at timestamptz, add column photo_urls text[],
+			add foreign key (sender_id) references public.profiles(id),
 			add foreign key (conversation_id) references public.conversations(id);
+		-- Supply the legacy relationships used by the real PostgREST embeds.
+		alter table public.organizations add column name text default 'Pilot Rescue';
+		alter table public.profiles add foreign key (organization_id) references public.organizations(id);
+		alter table public.conversations add column created_at timestamptz default now(),
+			add column updated_at timestamptz default now(),
+			add foreign key (foster_profile_id) references public.profiles(id);
+		alter table public.animals add column created_at timestamptz default now();
+		alter table public.animal_groups add column created_at timestamptz default now();
+		alter table public.message_links add column id uuid primary key default gen_random_uuid(),
+			add column foster_profile_id uuid references public.profiles(id),
+			add foreign key (animal_id) references public.animals(id),
+			add foreign key (group_id) references public.animal_groups(id),
+			add check (num_nonnulls(group_id,animal_id,foster_profile_id)=1);
 		alter table public.conversations enable row level security;
 		alter table public.messages enable row level security;
 		alter table public.message_links enable row level security;
@@ -139,7 +154,7 @@ async function chatDelivery(home, other, lead, org) {
 	assert.deepEqual(await history(lead), [hidden.id, first.id, missed.id, reply.id]);
 }
 
-test("local Auth, household offer RLS, Realtime decisions, chat resubscription and private Storage", { timeout: 150000 }, async t => {
+test("local Auth, household offer RLS, Realtime decisions, chat resubscription and private Storage", { timeout: 240000 }, async t => {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	const status = JSON.parse(readFileSync(0, "utf8"));
 	assert.equal(status.API_URL, "http://127.0.0.1:54321");
@@ -163,11 +178,13 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 			auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 		});
 		clients.push(client);
+		const email = name + "@example.invalid";
+		const password = randomUUID() + "Aa1!";
 		const { session, user } = await ok(client.auth.signUp({
-			email: name + "@example.invalid", password: randomUUID() + "Aa1!",
+			email, password, options: { data: { full_name: name } },
 		}));
 		assert.ok(session, "Use the CLI default local email auto-confirmation");
-		return { client, id: user.id };
+		return { client, id: user.id, email, password };
 	}
 	const a = await signup("pilot");
 	const b = await signup("second");
@@ -248,6 +265,7 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"pending"], [chosen.id,"approved"]]);
 	assert.deepEqual(await capacity(a), saved);
 	await chatDelivery(a, b, lead, listing.organization_id);
+	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db);
 	await ok(a.client.auth.signOut());
 	const history = await a.client.from("messages").select("id");
 	assert.ok(history.error || history.data.length === 0);
