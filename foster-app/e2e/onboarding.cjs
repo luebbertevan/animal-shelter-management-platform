@@ -461,19 +461,23 @@ for (const actor of ["lead", "home"]) {
 		const mine = page.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Clover");
 		await mine.waitFor();
 		await page.evaluate(() => document.fonts.ready);
-		for (const width of [320, 390, 640, 767, 768, 1024, 1280]) {
-			await page.setViewportSize({ width, height: 740 });
-			const compact = coordinator && width < 768;
-			assert.equal(await menu.isVisible(), compact);
-			for (const name of ["Animals", "Requests"]) assert.equal(await link(name).isVisible(), coordinator);
-			assert.equal(await link("Fosters Needed").isVisible(), !compact);
-			assert.equal(await nav.locator("a, button").evaluateAll(nodes => nodes.every(el => {
-				const r = el.getBoundingClientRect();
-				return !r.width || (r.width >= 44 && r.height >= 44 && r.left >= 0 &&
-					r.right <= innerWidth && r.bottom <= el.closest("nav").getBoundingClientRect().bottom &&
-					el.scrollWidth <= el.clientWidth + 1);
-			})), true, "target size at " + width);
-			assert.equal(await home.getAttribute("aria-current"), "page");
+		for (const font of ["default", "DejaVu Sans"]) {
+			// Simulate a wider system font when the web font is unavailable.
+			if (font !== "default") await page.addStyleTag({ content: "nav * { font-family: 'DejaVu Sans', sans-serif !important }" });
+			for (const width of [320, 360, 390, 640, 767, 768, 1024, 1280]) {
+				await page.setViewportSize({ width, height: 740 });
+				const compact = coordinator && width < 768;
+				assert.equal(await menu.isVisible(), compact);
+				for (const name of ["Animals", "Requests"]) assert.equal(await link(name).isVisible(), coordinator);
+				assert.equal(await link("Fosters Needed").isVisible(), !compact);
+				assert.equal(await nav.locator("a, button").evaluateAll(nodes => nodes.every(el => {
+					const r = el.getBoundingClientRect();
+					return !r.width || (r.width >= 44 && r.height >= 44 && r.left >= 0 &&
+						r.right <= innerWidth && r.bottom <= el.closest("nav").getBoundingClientRect().bottom &&
+						el.scrollWidth <= el.clientWidth + 1);
+				})), true, "target size at " + width + " with " + font);
+				assert.equal(await home.getAttribute("aria-current"), "page");
+			}
 		}
 		await page.setViewportSize({ width: 320, height: 568 });
 		if (coordinator) {

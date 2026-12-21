@@ -23,7 +23,7 @@ function active(path: string, to: string) {
 	return path === to || path.startsWith(to + "/");
 }
 
-const target = "relative inline-flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-semibold leading-tight text-[#335861] hover:bg-[#EFF6F4] focus-visible:outline-2 focus-visible:outline-[#183D47] aria-[current=page]:bg-[#DCEEE8] aria-[current=page]:text-[#12343D] sm:gap-1 sm:px-2 sm:text-sm lg:flex-row lg:gap-2 lg:px-3";
+const target = "relative inline-flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] min-[360px]:text-xs font-semibold tracking-tight leading-tight text-[#335861] hover:bg-[#EFF6F4] focus-visible:outline-2 focus-visible:outline-[#183D47] aria-[current=page]:bg-[#DCEEE8] aria-[current=page]:text-[#12343D] sm:gap-1 sm:px-2 sm:text-sm sm:tracking-normal lg:flex-row lg:gap-2 xl:px-3";
 const icon = "size-5 shrink-0 sm:size-6 lg:size-5";
 const subscribe = (notify: () => void) => onlineManager.subscribe(notify);
 const online = () => onlineManager.isOnline();
@@ -81,7 +81,7 @@ function DirectoryMenu() {
 	return (
 		<div ref={root} className="relative md:hidden"
 			onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
-			<button type="button" ref={trigger} className={target + " w-full aria-expanded:bg-[#FCE6D1]"}
+			<button type="button" ref={trigger} className={target + " w-full aria-expanded:bg-[#FCE6D1]" + (current ? " bg-[#DCEEE8]" : "")}
 				aria-expanded={open} aria-controls={open ? "directories" : undefined}
 				title={current?.label} onClick={() => setOpen(!open)}>
 				{open ? <XMarkIcon className={icon} aria-hidden /> : <Bars3Icon className={icon} aria-hidden />}
@@ -147,7 +147,7 @@ export default function NavigationBar() {
 					className="flex min-h-11 min-w-11 flex-col items-center justify-center rounded-lg text-xs font-semibold text-[#183D47] hover:bg-[#EFF6F4] aria-[current=page]:bg-[#DCEEE8] sm:flex-row sm:gap-1 md:mr-auto md:px-2">
 					<img src="/co_kitty_coalition_logo.avif" alt="" className="size-6 object-contain sm:size-9 md:size-10 lg:size-12" />
 					<span className="sm:hidden">Home</span>
-					<span translate="no" className="hidden font-logo text-lg font-black sm:block lg:text-2xl">Fosty</span>
+					<span translate="no" className="hidden font-logo text-base font-black sm:block md:text-lg lg:text-2xl">Fosty</span>
 				</button>
 				{isCoordinator ? <>
 					{primary.map(item => <Destination key={item.to} item={item} />)}
