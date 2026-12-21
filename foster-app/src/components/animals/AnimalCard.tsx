@@ -74,6 +74,8 @@ function formatAgeForDisplay(
 
 interface AnimalCardProps {
 	preview?: boolean;
+	/** Position in the published group, never saved as a name. */
+	groupPosition?: number;
 	animal: (Partial<
 		Pick<
 			Animal,
@@ -115,6 +117,7 @@ interface AnimalCardProps {
  */
 export default function AnimalCard({
 	preview = false,
+	groupPosition,
 	animal,
 	hideGroupIndicator = false,
 	foster_visibility,
@@ -166,6 +169,30 @@ export default function AnimalCard({
 		}
 	};
 
+
+	if (groupPosition != null) {
+		return (
+			<CardFrame preview={preview} to={`/animals/${animal.id}/${slug}`}>
+				<div className="flex items-center gap-3 p-2 text-[#183D47]">
+					{firstPhotoUrl ? (
+						<img src={getThumbnailUrl(firstPhotoUrl)} alt="" loading="lazy"
+							className="size-16 shrink-0 rounded-lg object-cover" />
+					) : (
+						<span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-lg bg-[#FCE6D1] font-bold text-[#743B1B]">
+							{groupPosition}
+						</span>
+					)}
+					<div className="min-w-0">
+						<h3 className="font-bold [overflow-wrap:anywhere]">
+							{animal.name?.trim() || <><span className="sr-only">Member {groupPosition}, </span>Unnamed</>}
+						</h3>
+						{compactInfo && <p className="text-sm text-[#45615F]">{compactInfo}</p>}
+						{animal.priority && <span className="text-sm font-semibold text-[#874111]">High Priority</span>}
+					</div>
+				</div>
+			</CardFrame>
+		);
+	}
 
 	const onBoard = Boolean(foster_visibility || hasPendingRequest || requestedByLabel);
 	const card = (

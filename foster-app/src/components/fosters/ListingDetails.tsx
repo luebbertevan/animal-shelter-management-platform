@@ -84,10 +84,10 @@ export function GroupListing({ group, org, openPhoto, members, visibility }: Gro
 				{group.description && <p className={care}>{group.description}</p>}
 			</div>
 			<div className="md:col-span-2">
-				<h2 className="mb-3 text-lg font-bold">Animals in Group ({ordered.length})</h2>
-				<div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-					{ordered.map(row => row && (
-						<AnimalCard key={row.id} preview={!openPhoto} animal={row} hideGroupIndicator organizationId={org} />
+				<h2 className="mb-3 text-lg font-bold">In this group ({ordered.length})</h2>
+				<div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+					{ordered.map((row, index) => row && (
+						<AnimalCard key={row.id} groupPosition={index + 1} preview={!openPhoto} animal={row} hideGroupIndicator organizationId={org} />
 					))}
 				</div>
 			</div>

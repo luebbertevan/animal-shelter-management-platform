@@ -348,6 +348,18 @@ async function checkPreview(lead, card) {
 		if (group) {
 			assert.equal(await live.getByRole("link").count(), 6);
 			assert.equal(await published.getByRole("article").count(), 6);
+			assert.equal(await live.getByRole("link", { name: /Member 6, Unnamed/i }).count(), 1);
+			// Keep the same member count but move one kitten between the two reads.
+			await household.route("**/rest/v1/animals?**", route => {
+				const ids = new URL(route.request().url()).searchParams.get("id");
+				if (!ids?.startsWith("in.(")) return route.fallback();
+				return route.fulfill({ json: ids.slice(4, -1).split(",").map((id, index) => ({
+					id, group_id: index ? original.split("/").pop() : "moved", foster_visibility: "available_now",
+				})) });
+			});
+			await household.reload();
+			await household.getByText(/Group membership changed/).waitFor();
+			assert.equal(await button(household, "Request to Foster").count(), 0);
 		}
 		assert.doesNotMatch(await dialog.innerText(), /Free tonight|Room for Bean|Pilot Home|neighbor|@|Current foster|Assign Foster|Created by|Updated at/);
 		assert.equal(await dialog.locator("a, input, textarea").count(), 0);
