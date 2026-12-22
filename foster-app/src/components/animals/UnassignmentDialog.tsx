@@ -1,5 +1,4 @@
-import { useState, useEffect } from "react";
-import Button from "../ui/Button";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import Textarea from "../ui/Textarea";
 import Select from "../ui/Select";
 import Toggle from "../ui/Toggle";
@@ -27,6 +26,7 @@ interface UnassignmentDialogProps {
 	/** Optional list of animal names when unassigning a group (animals in the group). */
 	groupAnimalNames?: string[];
 	hasPendingRequests?: boolean;
+	checkingRequests?: boolean;
 	/** When true, hide status/visibility (used when unassigning before assigning group to new foster; group form sets those). */
 	reassignMode?: boolean;
 	/** When true, hide status/visibility and use fixedVisibility on confirm (e.g. from group form; visibility must match group). */
@@ -55,6 +55,7 @@ export default function UnassignmentDialog({
 	animalNames,
 	groupAnimalNames,
 	hasPendingRequests = false,
+	checkingRequests = false,
 	reassignMode = false,
 	hideStatusVisibility = false,
 	fixedVisibility = "available_now",
@@ -129,95 +130,49 @@ export default function UnassignmentDialog({
 		}
 	};
 
+	const dialog = useRef<HTMLDialogElement>(null);
 	const handleCancel = () => {
-		if (!saving) onClose();
+		if (saving) return;
+		// Close before React removes the node so the browser restores focus.
+		dialog.current?.close();
+		onClose();
 	};
 
+
+	useLayoutEffect(() => {
+		const node = dialog.current;
+		if (!isOpen || !node) return;
+		node.showModal();
+		return () => node.close();
+	}, [isOpen]);
+
 	if (!isOpen) return null;
-
+	const subject = multipleAnimalNames || animalOrGroupName;
+	const showListing = !reassignMode && !hideStatusVisibility;
 	return (
-		<>
-			{/* Backdrop */}
-			<div
-				className="fixed inset-0 z-40"
-				style={{
-					backgroundColor: "rgba(0, 0, 0, 0.65)",
-					backdropFilter: "blur(4px)",
-					WebkitBackdropFilter: "blur(4px)",
-				}}
-				onClick={handleCancel}
-			/>
-
-			{/* Dialog */}
-			<div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
-				<div
-					role="dialog"
-					aria-label="Confirm unassignment"
-					className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col bg-white rounded-lg shadow-xl w-full max-w-md pointer-events-auto"
-					onClick={(e) => e.stopPropagation()}
-				>
-					{/* Header */}
-					<div className="shrink-0 p-4 sm:p-6 border-b border-gray-200">
-						<h3 className="text-lg font-semibold text-gray-900">
-							{reassignMode
-								? "Unassign from current foster first"
-								: "Confirm Unassignment"}
-						</h3>
-					</div>
-
-					{/* Content */}
-					<div className="min-h-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere] p-4 sm:p-6 space-y-4">
-						{/* Assignment Details */}
-						<div className="space-y-2">
-							<div>
-								<span className="text-sm text-gray-500">
-									Foster:
-								</span>
-								<span className="ml-2 font-medium text-gray-900">
-									{fosterName}
-								</span>
-							</div>
-							<div>
-								<span className="text-sm text-gray-500">
-									{isGroup
-										? "Group:"
-										: animalCount !== undefined && animalCount > 1
-										? `${animalCount} animals:`
-										: "Animal:"}
-								</span>
-								<span className="ml-2 font-medium text-gray-900">
-									{!isGroup &&
-									animalCount !== undefined &&
-									animalCount > 1 &&
-									multipleAnimalNames
-										? multipleAnimalNames
-										: animalOrGroupName}
-								</span>
-							</div>
-							{isGroup && animalCount !== undefined && (
-								<div>
-									<span className="text-sm text-gray-500">
-										Animals in group:
-									</span>
-									<span className="ml-2 font-medium text-gray-900">
-										{groupAnimalsList
-											? `${animalCount} animals: ${groupAnimalsList}`
-											: animalCount}
-									</span>
-								</div>
-							)}
+		<dialog ref={dialog} aria-label="Confirm unassignment"
+			className="m-auto w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-white text-[#183D47] shadow-xl backdrop:bg-[#12343D]/60"
+			onCancel={event => { event.preventDefault(); handleCancel(); }}
+			onClick={event => { if (event.target === event.currentTarget) handleCancel(); }}>
+			<div className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col">
+				<div className="shrink-0 border-b border-[#CFDED9] bg-[#FCFAF6] p-3">
+					<h3 className="border-l-4 border-[#EAA977] pl-2 text-lg font-semibold">
+						{reassignMode ? "Unassign before moving" : "End placement"}
+					</h3>
+				</div>
+				<div className="min-h-0 overflow-y-auto overscroll-contain p-3">
+					<fieldset disabled={saving} className="min-w-0 space-y-2 [overflow-wrap:anywhere] [&_:focus-visible]:ring-[#216960] [&_select:focus]:border-[#216960] [&_textarea:focus]:border-[#216960] [&_select]:min-h-11 [&_select]:rounded-lg [&_select]:border-[#98B4B0] [&_textarea]:rounded-lg [&_textarea]:border-[#98B4B0] [&_button[aria-checked=true]]:bg-[#216960]">
+						<div>
+							<p className="font-semibold">{subject}
+								{isGroup && animalCount !== undefined && ` · ${animalCount} ${animalCount === 1 ? "animal" : "animals"}`}
+							</p>
+							{groupAnimalsList && <p className="text-sm">{groupAnimalsList}</p>}
+							<p className="text-sm">Current foster · {fosterName}</p>
 						</div>
-
-						{/* Warning for pending requests */}
-						{hasPendingRequests && (
-							<div className="bg-yellow-50 border border-yellow-200 rounded-md p-3">
-								<p className="text-sm text-yellow-800">
-									Note: There are pending foster requests for
-									this {isGroup ? "group" : "animal"}.
-									Unassignment will not automatically cancel
-									these requests.
-								</p>
-							</div>
+						{(checkingRequests || hasPendingRequests) && (
+							<p role="status" className="border-l-4 border-[#EAA977] pl-2 text-sm text-[#73512D]">
+								{checkingRequests ? "Pending requests haven’t been verified." : "Check pending requests before ending this placement."}
+							</p>
 						)}
 
 						{reassignMode && (
@@ -227,7 +182,7 @@ export default function UnassignmentDialog({
 						)}
 
 						{/* Status and visibility (hidden in reassign mode or when hideStatusVisibility; group form sets them) */}
-						{!reassignMode && !hideStatusVisibility && (
+						{showListing && (
 							<>
 								<Select
 									label="Set status"
@@ -242,7 +197,7 @@ export default function UnassignmentDialog({
 									options={STATUS_OPTIONS}
 								/>
 								<Select
-									label="Set visibility on Fosters Needed page"
+									label="Visibility on Fosters Needed"
 									value={newVisibility}
 									onChange={(e) =>
 										setNewVisibility(
@@ -271,17 +226,10 @@ export default function UnassignmentDialog({
 										value={message}
 										onChange={(e) => setMessage(e.target.value)}
 										placeholder={defaultMessage}
-										rows={4}
+										rows={2}
 										className="w-full"
 									/>
-									<p className="mt-1 text-xs text-gray-500">
-										Add any additional context or information for
-										the foster (optional).
-									</p>
-									<p className="mt-1 text-xs text-gray-500">
-										If no message is provided, the default message
-										will be sent.
-									</p>
+									<p className="mt-1 text-xs text-[#49686D]">Leave blank to send the standard notice.</p>
 								</div>
 
 								{/* Include Tag Toggle */}
@@ -292,31 +240,28 @@ export default function UnassignmentDialog({
 								/>
 							</>
 						)}
-					</div>
-
-					{error && (
-						<p role="alert" className="px-6 py-2 text-sm text-red-800 bg-red-50">
-							{error}
+					</fieldset>
+				</div>
+				{error && <p role="alert" className="max-h-[18dvh] overflow-y-auto bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+				<div className="shrink-0 border-t border-[#CFDED9] p-3">
+					{showListing && (
+						<p role="status" className="mb-2 text-sm font-medium">
+							{newVisibility === "available_now" ? "Lists now on Fosters Needed" :
+								newVisibility === "available_future" ? "Available for future care" :
+								newVisibility === "foster_pending" ? "Marks as foster pending" : "Hidden from Fosters Needed"}
+							{notifyFoster ? " · Sends chat" : " · No chat"}
 						</p>
 					)}
-					{/* Footer */}
-					<div className="shrink-0 p-4 sm:p-6 border-t border-gray-200 flex justify-end gap-3">
-						<Button
-							type="button"
-							variant="secondary"
-							disabled={saving}
-							className="min-h-11"
-							onClick={handleCancel}
-						>
-							Cancel
-						</Button>
-						<Button type="button" className="min-h-11" disabled={saving} onClick={handleConfirm}>
+					<div className="flex gap-2">
+						<button type="button" disabled={saving} onClick={handleCancel}
+							className="min-h-11 flex-1 rounded-lg border border-[#98B4B0] font-semibold">Cancel</button>
+						<button type="button" disabled={saving} onClick={handleConfirm}
+							className="min-h-11 flex-1 rounded-lg bg-[#183D47] font-semibold text-white disabled:opacity-60">
 							{saving ? "Saving…" : "Confirm"}
-						</Button>
+						</button>
 					</div>
 				</div>
 			</div>
-		</>
+		</dialog>
 	);
 }
-

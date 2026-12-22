@@ -75,12 +75,16 @@ export default function CurrentPlacements({ fosterId }: { fosterId?: string }) {
 	if (!groups.length && !singles.length) {
 		return fosterId ? <p className="rounded-lg bg-white p-6 text-gray-600 shadow-sm">
 			No animals or groups currently assigned to this foster.
-		</p> : null;
+		</p> : isCoordinator ? null : (
+			<p className="my-4 rounded-lg border-l-4 border-[#EAA977] bg-[#FCFAF6] px-3 py-2 text-sm font-medium text-[#183D47]">
+				You have no current placements.
+			</p>
+		);
 	}
 	const animalData = new Map(animals.map(animal => [animal.id, animal]));
 	return (
 		<div className="mb-4">
-			<h2 className="mb-4 text-lg font-semibold text-gray-900">Currently Fostering</h2>
+			<h2 className="mb-3 text-lg font-semibold text-[#183D47]">Currently Fostering</h2>
 			<div className="grid grid-cols-1 gap-1.5 min-[375px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
 				{groups.map(group => <GroupCard key={group.id} group={group}
 					animalData={animalData} organizationId={org} />)}

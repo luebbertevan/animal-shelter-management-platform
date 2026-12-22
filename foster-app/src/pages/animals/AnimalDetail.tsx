@@ -646,7 +646,7 @@ export default function AnimalDetail() {
 											</span>
 											<Link
 												to={`/groups/${animal.group_id}`}
-												className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
+												className="font-semibold text-[#175A56] underline underline-offset-2"
 											>
 												{groupName || "View group"}
 											</Link>
@@ -656,7 +656,7 @@ export default function AnimalDetail() {
 
 								{/* Current foster (only if assigned) */}
 								{animal.current_foster_id && (
-									<div className="flex items-center justify-between">
+									<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#EDF5F2] px-3 py-2">
 										<div className="text-sm">
 											<span className="text-gray-500">
 												Current foster:{" "}
@@ -668,7 +668,7 @@ export default function AnimalDetail() {
 											) : fosterName ? (
 												<Link
 													to={`/fosters/${animal.current_foster_id}`}
-													className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
+													className="font-semibold text-[#175A56] underline underline-offset-2"
 												>
 													{safeFosterLabel(fosterName)}
 												</Link>
@@ -693,7 +693,7 @@ export default function AnimalDetail() {
 													setReview(animal);
 													setIsUnassignmentDialogOpen(true);
 												}}
-												className={`px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm font-medium transition-colors ${
+												className={`min-h-11 rounded-lg border border-[#AAC4BF] px-3 text-sm font-semibold text-[#183D47] ${
 													animal.group_id
 														? "opacity-50 cursor-not-allowed"
 														: "hover:bg-gray-50"
@@ -712,6 +712,16 @@ export default function AnimalDetail() {
 									</div>
 								)}
 
+								<RequestDecisions
+									key={JSON.stringify([user.id, profile.organization_id, id, animal.group_id])}
+									memberGroupId={animal.group_id}
+									name={animal.name || "Unnamed Animal"}
+									rows={coordinatorPendingRequests}
+									busy={checkingReview}
+									ready={reviewReady && !reviewPaused}
+									retry={() => void retryReview()}
+								/>
+
 								{/* Assign Foster Button - always show when not assigned, disabled if in a group */}
 								{!animal.current_foster_id && (
 									<div className="space-y-2">
@@ -726,10 +736,12 @@ export default function AnimalDetail() {
 												setIsFosterSelectorOpen(true);
 												setAssignmentError(null);
 											}}
-											className={`px-4 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors ${
+											className={`min-h-11 rounded-lg px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#183D47] ${
 												animal.group_id
 													? "bg-gray-300 text-gray-500 cursor-not-allowed"
-													: "bg-pink-500 text-white hover:bg-pink-600"
+													: coordinatorPendingRequests.length
+														? "border border-[#9EB9B4] text-[#183D47] hover:bg-[#EDF5F2]"
+														: "bg-[#183D47] text-white hover:bg-[#285965]"
 											}`}
 										>
 											Assign Foster
@@ -745,16 +757,6 @@ export default function AnimalDetail() {
 										)}
 									</div>
 								)}
-
-								<RequestDecisions
-									key={JSON.stringify([user.id, profile.organization_id, id, animal.group_id])}
-									memberGroupId={animal.group_id}
-									name={animal.name || "Unnamed Animal"}
-									rows={coordinatorPendingRequests}
-									busy={checkingReview}
-									ready={reviewReady && !reviewPaused}
-									retry={() => void retryReview()}
-								/>
 							</div>
 						)}
 
@@ -1108,7 +1110,8 @@ export default function AnimalDetail() {
 					fosterName={fosterName}
 					animalOrGroupName={animal.name || "Unnamed Animal"}
 					isGroup={false}
-					hasPendingRequests={!reviewReady || reviewPaused || checkingReview || coordinatorPendingRequests.length > 0}
+					hasPendingRequests={coordinatorPendingRequests.length > 0}
+					checkingRequests={!reviewReady || reviewPaused || checkingReview}
 				/>
 			)}
 

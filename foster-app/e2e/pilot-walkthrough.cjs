@@ -910,6 +910,7 @@ async function silentPlacement(home, lead, neighbor, admin, sessions, bean, pea)
 	await dashboard.clock.fastForward(31_000);
 	await detail.clock.fastForward(31_000);
 	await animal(section(dashboard)).waitFor({ state: "detached" });
+	await dashboard.getByText("You have no current placements.").waitFor();
 	await detail.getByText(/No animals or groups currently assigned/).waitFor();
 	await animal(board).waitFor();
 
@@ -1033,7 +1034,10 @@ test("onboarding, optional household capacity, scoped contact, group intake, six
 			const chosen = lead.getByRole("listitem").filter({ hasText: "Available for both" });
 			await chosen.getByText("Out of date · check first").waitFor();
 			await chosen.getByText("Offered for this placement").waitFor();
-			await button(chosen, "Accept").press("Enter");
+			const accept = button(chosen, "Accept");
+			const direct = button(lead, "Assign Foster");
+			assert.ok((await accept.boundingBox()).y < (await direct.boundingBox()).y);
+			await accept.press("Enter");
 			const review = lead.getByRole("dialog");
 			await review.getByRole("textbox").fill("Pair approved");
 			await button(review, "Approve Request").click();

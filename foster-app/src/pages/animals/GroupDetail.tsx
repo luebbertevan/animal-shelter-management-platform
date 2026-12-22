@@ -620,7 +620,7 @@ export default function GroupDetail() {
 							<div className="mb-6 space-y-3 [overflow-wrap:anywhere]">
 								{/* Current foster (only if assigned) */}
 								{group.current_foster_id && (
-									<div className="flex items-center justify-between">
+									<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#EDF5F2] px-3 py-2">
 										<div className="text-sm">
 											<span className="text-gray-500">
 												Current foster:{" "}
@@ -632,7 +632,7 @@ export default function GroupDetail() {
 											) : fosterName ? (
 												<Link
 													to={`/fosters/${group.current_foster_id}`}
-													className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
+													className="font-semibold text-[#175A56] underline underline-offset-2"
 												>
 													{safeFosterLabel(fosterName)}
 												</Link>
@@ -649,12 +649,22 @@ export default function GroupDetail() {
 												setReview({ group, animals });
 												setIsUnassignmentDialogOpen(true);
 											}}
-											className="px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm font-medium hover:bg-gray-50 transition-colors"
+											className="min-h-11 rounded-lg border border-[#AAC4BF] px-3 text-sm font-semibold text-[#183D47] hover:bg-white"
 										>
 											Unassign
 										</button>
 									</div>
 								)}
+
+								<RequestDecisions
+									key={JSON.stringify([user.id, profile.organization_id, id])}
+									groupSize={group.animal_ids?.length ?? 0}
+									name={group.name || "Unnamed Group"}
+									rows={coordinatorPendingRequests}
+									busy={checkingReview}
+									ready={reviewReady && !reviewPaused}
+									retry={() => void retryReview()}
+								/>
 
 								{/* Assign Foster Button (only if not assigned); disabled when group has no animals */}
 								{!group.current_foster_id && (
@@ -673,10 +683,12 @@ export default function GroupDetail() {
 												setReview({ group, animals });
 												setIsFosterSelectorOpen(true);
 											}}
-											className={`px-4 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors ${
+											className={`min-h-11 rounded-lg px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#183D47] ${
 												(group.animal_ids?.length ?? 0) === 0
 													? "bg-gray-300 text-gray-500 cursor-not-allowed"
-													: "bg-pink-500 text-white hover:bg-pink-600"
+													: coordinatorPendingRequests.length
+														? "border border-[#9EB9B4] text-[#183D47] hover:bg-[#EDF5F2]"
+														: "bg-[#183D47] text-white hover:bg-[#285965]"
 											}`}
 										>
 											Assign Foster
@@ -692,16 +704,6 @@ export default function GroupDetail() {
 										)}
 									</div>
 								)}
-
-								<RequestDecisions
-									key={JSON.stringify([user.id, profile.organization_id, id])}
-									groupSize={group.animal_ids?.length ?? 0}
-									name={group.name || "Unnamed Group"}
-									rows={coordinatorPendingRequests}
-									busy={checkingReview}
-									ready={reviewReady && !reviewPaused}
-									retry={() => void retryReview()}
-								/>
 							</div>
 						)}
 
@@ -1041,7 +1043,8 @@ export default function GroupDetail() {
 					animalOrGroupName={group.name || "Unnamed Group"}
 					isGroup={true}
 					animalCount={animals.length}
-					hasPendingRequests={!reviewReady || reviewPaused || checkingReview || coordinatorPendingRequests.length > 0}
+					hasPendingRequests={coordinatorPendingRequests.length > 0}
+					checkingRequests={!reviewReady || reviewPaused || checkingReview}
 				/>
 			)}
 

@@ -60,6 +60,118 @@ async function recordPhotos(origin, staff, home, next, b, lead, listing, db) {
 	return record.photos;
 }
 
+// All workflow changes go through the production UI. Only the age of the
+// synthetic capacity update is set directly so we can cross the 30-day mark.
+async function litterPlacement(origin, staff, home, other, a, b, lead, db, org) {
+	const aged = await db.query(`update household_capacity set confirmed_at=now()-interval '31 days'
+		where foster_id=$1 and availability='paused' and spaces=0`, [a.id]);
+	assert.equal(aged.rowCount, 1);
+	await staff.getByRole("link", { name: "Add group", exact: true }).tap();
+	const count = staff.getByLabel("Number of animals");
+	await count.fill("6");
+	await count.press("Enter");
+	await button(staff, "Kitten").tap();
+	await staff.locator('input[type="file"]').setInputFiles({
+		name: "litter.png", mimeType: "image/png", buffer: pixel,
+	});
+	await staff.getByAltText("litter.png").waitFor();
+	await staff.getByText("Available now on Fosters Needed").waitFor();
+	await button(staff, "Create Group").tap();
+	await staff.waitForURL(/groups\/[0-9a-f-]+$/);
+	const id = staff.url().split("/").pop();
+	const card = page => page.locator('a[href="/groups/' + id + '"]');
+	const placement = async (foster, status, visibility) => {
+		const { rows: [group] } = await db.query("select name,current_foster_id,animal_ids from animal_groups where id=$1", [id]);
+		assert.equal(group.name, "Group of 6");
+		assert.equal(group.current_foster_id, foster);
+		const { rows } = await db.query(`select id,name,date_of_birth,life_stage,current_foster_id,status,
+			foster_visibility from animals where group_id=$1`, [id]);
+		assert.equal(rows.length, 6);
+		assert.deepEqual(rows.map(r => r.id).sort(), group.animal_ids.sort());
+		assert.ok(rows.every(r => r.name === null && r.date_of_birth === null && r.life_stage === "kitten" &&
+			r.current_foster_id === foster && r.status === status && r.foster_visibility === visibility));
+	};
+	await placement(null, "in_shelter", "available_now");
+	await button(staff, "Foster preview").tap();
+	const preview = staff.getByRole("dialog", { name: "Foster preview" });
+	await checkPhoto(preview.getByRole("article").locator("img"));
+	const openListing = async page => {
+		await page.goto(origin + "/fosters-needed");
+		const listing = card(page);
+		await listing.getByText("6 kittens", { exact: true }).waitFor();
+		await listing.scrollIntoViewIfNeeded();
+		await checkPhoto(listing.locator("img"));
+		return listing;
+	};
+	const first = await openListing(home);
+	const summary = el => el.innerText.replace(/\s+/g, " ").trim();
+	assert.equal(await preview.getByRole("article").evaluate(summary), await first.evaluate(summary));
+	await staff.keyboard.press("Escape");
+	const offer = async (page, listing, note) => {
+		await listing.tap();
+		await button(page, "Request to Foster").tap();
+		const dialog = page.getByRole("dialog");
+		await dialog.getByRole("textbox").fill(note);
+		await button(dialog, "Submit Request").tap();
+		await dialog.waitFor({ state: "hidden" });
+		await page.getByText(/You have a pending request/).waitFor();
+	};
+	await offer(home, first, "Room for six tonight");
+	await offer(other, await openListing(other), "Ready with supplies");
+	const requests = async actor => {
+		const { data, error } = await actor.client.from("foster_requests")
+			.select("id,foster_profile_id,status,message").eq("group_id", id);
+		assert.ok(!error);
+		return data;
+	};
+	for (const actor of [a,b]) {
+		const own = await requests(actor);
+		assert.equal(own.length, 1);
+		assert.equal(own[0].foster_profile_id, actor.id);
+		assert.equal(own[0].status, "pending");
+	}
+	const pending = await requests(lead);
+	assert.equal(pending.length, 2);
+	await staff.reload();
+	const chosen = staff.getByRole("listitem").filter({ hasText: "Room for six tonight" });
+	await chosen.getByText("Out of date · check first").waitFor();
+	await staff.getByRole("listitem").filter({ hasText: "Ready with supplies" }).getByText("Availability unknown").waitFor();
+	await button(chosen, "Accept").tap();
+	const review = staff.getByRole("dialog");
+	await review.getByRole("textbox").fill("Bring the large carrier");
+	await button(review, "Approve Request").tap();
+	await staff.getByText(/Request approved/).waitFor();
+	await placement(a.id, "in_foster", "not_visible");
+	const losing = pending.find(r => r.foster_profile_id === b.id);
+	const replay = await lead.client.rpc("review_placement_request", {
+		p_organization_id: org,
+		p_request_id: losing.id, p_coordinator_id: lead.id, p_approve: true, p_message: null,
+	});
+	assert.equal(replay.error?.code, "P0001");
+	assert.deepEqual((await requests(a)).map(r => r.status), ["approved"]);
+	assert.deepEqual((await requests(b)).map(r => r.status), ["denied"]);
+	await home.goto(origin + "/dashboard");
+	await home.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Group of 6").waitFor();
+	await other.goto(origin + "/dashboard");
+	await other.getByText("Group of 6 · Another home selected", { exact: true }).waitFor();
+	assert.doesNotMatch(await other.locator("body").innerText(), /Room for six tonight|Bring the large carrier/);
+	await button(staff, "Unassign").tap();
+	const release = staff.getByRole("dialog", { name: "Confirm unassignment" });
+	await release.getByRole("switch", { name: "Notify foster" }).tap();
+	const messages = async () => (await db.query("select count(*) from messages")).rows[0].count;
+	const before = await messages();
+	await button(release, "Confirm").tap();
+	await button(staff, "Assign Foster").waitFor();
+	await placement(null, "in_shelter", "available_now");
+	assert.equal(await messages(), before);
+	await home.reload();
+	await home.getByText("You have no current placements.").waitFor();
+	await home.getByText("Group of 6 · Approved", { exact: true }).waitFor();
+	assert.equal(await home.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Group of 6").count(), 0);
+	await openListing(other);
+	console.log("Litter placement passed intake, preview, two private offers, one placement, stale decision and silent return");
+}
+
 // Use the actual coordinator form and household responses. Only reassignment
 // itself is driven by the SDK so the three browsers can stay on their agendas.
 async function surgeryHandoff(origin, staff, home, next, a, b, lead, listing) {
@@ -293,6 +405,13 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		await Promise.all([home, next].map(page => page.waitForURL("**/login")));
 		assert.equal(await compose(home).count(), 0);
 		console.log("Production browser passed local sign-in, lost reply, tag recovery, account switch and logout");
+
+		// Fresh contexts keep chat fault injection and prior tab caches isolated.
+		const coordinator = await phone(), firstHome = await phone(), secondHome = await phone();
+		await login(coordinator, lead);
+		await login(firstHome, a);
+		await login(secondHome, b);
+		await litterPlacement(origin, coordinator, firstHome, secondHome, a, b, lead, db, listing.organization_id);
 	} finally {
 		await browser?.close();
 		await new Promise(resolve => server.httpServer.close(resolve));

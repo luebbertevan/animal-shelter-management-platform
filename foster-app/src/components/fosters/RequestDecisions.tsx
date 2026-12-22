@@ -66,14 +66,14 @@ export default function RequestDecisions({ name, memberGroupId, groupSize, rows,
 					<h3 className="mb-2 scroll-mt-20 font-semibold text-[#183D47]">Pending Requests ({rows.length})</h3>
 					{rows.length > 1 && (
 						<p className="mb-3 border-l-4 border-[#EAA977] pl-3 text-sm text-[#183D47]">
-							Choose one home. Accepting closes all other requests for this {groupSize === undefined ? "animal" : "group"}.
+							Choose one home. Accepting closes the other requests.
 						</p>
 					)}
 					<ul className="divide-y divide-[#D3DFDC] rounded-lg border border-[#D3DFDC] bg-[#FCFAF6]">
 						{rows.map(request => (
-							<li key={request.id} className="flex flex-wrap items-center gap-2 p-3">
+							<li key={request.id} className="flex flex-wrap items-center gap-2 p-2.5 sm:p-3">
 								<div className="min-w-0 flex-[1_1_17rem]">
-									<Link to={`/fosters/${request.foster_profile_id}`} className="font-medium text-[#183D47] underline underline-offset-2">
+									<Link to={`/fosters/${request.foster_profile_id}`} className="font-semibold text-[#175A56] underline underline-offset-2">
 										{request.foster_name}
 									</Link>
 									<p className="text-xs text-gray-600">Requested {formatDateForDisplay(request.created_at)}</p>
