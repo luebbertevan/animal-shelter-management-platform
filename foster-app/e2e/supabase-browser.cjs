@@ -14,6 +14,102 @@ async function checkPhoto(image) {
 	assert.ok((await image.getAttribute("src")).startsWith("blob:"));
 }
 
+// Exercise coordinator contact views with two actual Auth organizations.
+// The local CLI auto-confirms email. The SQL suite separately covers the
+// interval before confirmation and withdrawals of an unused approval.
+async function contactBoundaries(origin, api, phone, login, home, staff, a, b, lead, remote, db, org) {
+	const peer = await phone(), external = await phone(), join = await phone();
+	const otherRescue = "Valley Rescue";
+	await login(external, remote, otherRescue);
+	await login(peer, b);
+	const detail = origin + "/fosters/" + a.id;
+	await peer.goto(detail);
+	await peer.waitForURL("**/fosters-needed");
+	assert.equal(await peer.locator('a[href^="tel:"]').count(), 0);
+	await peer.context().close();
+
+	await join.goto(origin + "/signup");
+	const passphrase = require("node:crypto").randomUUID() + "Aa1!";
+	await join.getByLabel("Name").fill("Valley volunteer");
+	await join.getByLabel("Email").fill("valleyhome@example.invalid");
+	await join.getByLabel("Password", { exact: true }).fill(passphrase);
+	await join.getByLabel("Confirm Password").fill(passphrase);
+	await join.keyboard.press("Enter");
+	await join.waitForURL("**/dashboard");
+	await join.getByRole("heading", { name: otherRescue }).waitFor();
+	assert.equal(await join.getByRole("link", { name: "Add group" }).count(), 0);
+	const { rows: [member] } = await db.query(`select p.id, p.role, p.organization_id as org
+		from profiles p join pilot_foster_access a on p.id=a.claimed_by and p.organization_id=a.organization_id
+		where a.email='valleyhome@example.invalid'`);
+	assert.ok(member && member.role === "foster" && member.org !== org);
+	const visible = async (actor, id) => {
+		const { data, error } = await actor.client.from("profiles").select("id,phone_number").eq("id", id);
+		assert.ok(!error);
+		return data;
+	};
+	const edit = async (page, value) => {
+		await button(page, "My phone number").tap();
+		await page.getByLabel("Phone number (optional)").fill(value);
+		await button(page, "Save number").tap();
+		await page.getByText(value ? "Phone number saved." : "Phone number removed.").waitFor();
+	};
+	const original = "(303) 555-0100";
+	await edit(join, "3035550101");
+	assert.equal((await visible(remote, member.id))[0]?.phone_number, "3035550101");
+	assert.deepEqual(await visible(lead, member.id), []);
+	await join.context().close();
+
+	// Commit the real RPC but interrupt its acknowledgement. The browser
+	// must resolve uncertainty by reading the saved value exactly once.
+	let writes = 0;
+	await home.route(api + "/rest/v1/rpc/save_foster_phone", async route => {
+		if (route.request().method() !== "POST" || ++writes !== 1) return route.continue();
+		const committed = await route.fetch();
+		assert.ok(committed.ok());
+		await route.abort();
+	});
+	await edit(home, original);
+	assert.equal(writes, 1);
+	assert.equal((await visible(lead, a.id))[0]?.phone_number, original);
+	for (const actor of [remote, b]) assert.deepEqual(await visible(actor, a.id), []);
+	for (const actor of [remote, b, lead]) {
+		const { error } = await actor.client.rpc("save_foster_phone", {
+			p_id: a.id, p_org: org, p_previous: original, p_phone: null,
+		});
+		assert.equal(error?.code, "P0001");
+	}
+	await external.goto(detail);
+	await external.getByText("Could not verify this contact.").waitFor();
+	assert.equal(await external.locator('a[href^="tel:"]').count(), 0);
+	assert.doesNotMatch(await external.locator("body").innerText(), /555-0100|pilot@example/);
+	await external.context().close();
+
+	const directory = await staff.context().newPage();
+	await directory.goto(origin + "/fosters");
+	await staff.goto(detail);
+	const number = page => page.locator('a[href="tel:3035550100"]');
+	for (const page of [staff, directory]) {
+		await number(page).waitFor();
+		assert.equal(await number(page).innerText(), original);
+		assert.equal(await page.locator('input[type="tel"]').count(), 0);
+	}
+	await staff.context().setOffline(true);
+	for (const page of [staff, directory]) {
+		await page.getByText("Reconnect to verify contact details.").waitFor();
+		assert.equal(await number(page).count(), 0);
+	}
+	await edit(home, "");
+	assert.equal(writes, 2);
+	assert.equal((await visible(lead, a.id))[0]?.phone_number, null);
+	await staff.context().setOffline(false);
+	for (const page of [staff, directory]) {
+		await page.getByRole("heading", { name: "pilot", exact: true }).waitFor();
+		assert.equal(await number(page).count(), 0);
+	}
+	await directory.close();
+	console.log("Two rescues passed signup, scoped contact reads and writes, lost reply, removal and reconnect");
+}
+
 async function recordPhotos(origin, staff, home, next, b, lead, listing, db) {
 	const url = origin + "/animals/" + listing.id;
 	await home.goto(url);
@@ -254,7 +350,7 @@ async function surgeryHandoff(origin, staff, home, next, a, b, lead, listing) {
 	console.log("Surgery handoff passed with isolated agendas, cancellation, rebooking, change and confirmation");
 }
 
-module.exports = async function browserJourney(api, anon, a, b, lead, db, listing) {
+module.exports = async function browserJourney(api, anon, a, b, lead, db, listing, remote) {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	assert.equal(api, "http://127.0.0.1:54321");
 	const root = path.resolve(__dirname, "..");
@@ -287,13 +383,13 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 			});
 			return context.newPage();
 		};
-		async function login(page, actor) {
+		async function login(page, actor, rescue = "Pilot Rescue") {
 			await page.goto(origin + "/login");
 			await page.getByLabel("Email").fill(actor.email);
 			await page.getByLabel("Password").fill(actor.password);
 			await button(page, "Log in").click();
 			await page.waitForURL("**/dashboard", { timeout: 12000 });
-			await page.getByRole("heading", { name: "Pilot Rescue" }).waitFor({ timeout: 12000 });
+			await page.getByRole("heading", { name: rescue }).waitFor({ timeout: 12000 });
 		}
 		const home = await phone();
 		const staff = await phone();
@@ -301,6 +397,7 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		await login(staff, lead);
 		await staff.getByRole("link", { name: "Add animal" }).waitFor();
 		assert.equal(await home.getByRole("link", { name: "Add animal" }).count(), 0);
+		await contactBoundaries(origin, api, phone, login, home, staff, a, b, lead, remote, db, listing.organization_id);
 		const replacement = await phone();
 		await login(replacement, b);
 		const materials = await recordPhotos(origin, staff, home, replacement, b, lead, listing, db);

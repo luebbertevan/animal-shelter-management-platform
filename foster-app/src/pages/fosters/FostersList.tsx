@@ -1,3 +1,4 @@
+import ContactPhone, { ConnectedContacts } from "../../components/fosters/ContactPhone";
 import CapacityNote from "../../components/fosters/CapacityNote";
 import { useHouseholdCapacity } from "../../hooks/useHouseholdCapacity";
 import type { Capacity } from "../../lib/householdCapacity";
@@ -24,7 +25,7 @@ import {
 	filtersToQueryParams,
 } from "../../lib/filterUtils";
 import { getAssignmentBadgeText } from "../../lib/metadataUtils";
-import type { User, Foster } from "../../types";
+import type { User } from "../../types";
 
 async function fetchFosterConversation(userId: string, organizationId: string) {
 	const { data, error } = await supabase
@@ -36,8 +37,6 @@ async function fetchFosterConversation(userId: string, organizationId: string) {
 		.maybeSingle();
 
 	if (error) {
-		// Log error but don't fail - return null gracefully
-		console.error("Error fetching foster conversation:", error);
 		return null;
 	}
 
@@ -53,8 +52,6 @@ async function fetchCoordinatorGroupChat(organizationId: string) {
 		.maybeSingle();
 
 	if (error) {
-		// Log error but don't fail - return null gracefully
-		console.error("Error fetching coordinator group chat:", error);
 		return null;
 	}
 
@@ -111,9 +108,9 @@ function FosterCard({
 		: null;
 
 	return (
-		<div className="min-w-0 bg-white px-4 py-3 hover:bg-[#FCFAF6] relative">
-			<div className="flex flex-wrap items-start justify-between gap-2 mb-1">
-				<Link to={`/fosters/${foster.id}`} className="min-w-0 flex-1 basis-32 break-words">
+		<div className="relative min-w-0 bg-white px-3 py-2 hover:bg-[#FCFAF6] sm:px-4">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<Link to={`/fosters/${foster.id}`} className="flex min-h-11 min-w-0 flex-1 basis-32 items-center [overflow-wrap:anywhere] after:absolute after:inset-0">
 					<h2 className="text-base font-semibold text-[#183D47]">
 						{foster.full_name?.trim() || "Unnamed Foster"}
 					</h2>
@@ -143,8 +140,8 @@ function FosterCard({
 						<Link
 							to={`/chat/${conversationId}`}
 							onClick={(e) => e.stopPropagation()}
-							className="p-3 rounded-lg hover:bg-gray-100 transition-colors flex-shrink-0"
-							aria-label="Chat"
+							className="relative p-3 rounded-lg hover:bg-[#EDF5F2] transition-colors flex-shrink-0"
+							aria-label={`Chat with ${foster.full_name?.trim() || "foster"}`}
 						>
 							<ChatBubbleLeftIcon className="h-5 w-5 text-gray-700" />
 						</Link>
@@ -152,31 +149,20 @@ function FosterCard({
 				</div>
 			</div>
 
-			<Link to={`/fosters/${foster.id}`} className="block">
-				<div className="space-y-1 break-words text-sm">
-					{foster.email && (
-						<p>
-							<span className="text-gray-500">Email:</span>{" "}
-							<span className="font-medium">{foster.email}</span>
-						</p>
-					)}
-					{foster.role === "foster" &&
-						(foster as Foster).phone_number && (
-							<p>
-								<span className="text-gray-500">Phone:</span>{" "}
-								<span className="font-medium">
-									{(foster as Foster).phone_number}
-								</span>
-							</p>
-						)}
-					{foster.role === "foster" && <CapacityNote row={capacity} />}
-				</div>
-			</Link>
+			{foster.email && <p className="mb-1 text-sm text-[#49686D] [overflow-wrap:anywhere]">{foster.email}</p>}
+			{foster.role === "foster" && foster.phone_number && (
+				<ContactPhone value={foster.phone_number} name={foster.full_name?.trim() || "foster"} />
+			)}
+			{foster.role === "foster" && <CapacityNote row={capacity} />}
 		</div>
 	);
 }
 
 export default function FostersList() {
+	return <ConnectedContacts><VerifiedFostersList /></ConnectedContacts>;
+}
+
+function VerifiedFostersList() {
 	const { user, profile, isCoordinator } = useProtectedAuth();
 	const [searchParams] = useSearchParams();
 	const navigate = useNavigate();
@@ -195,9 +181,9 @@ export default function FostersList() {
 	const {
 		data: allFosters = [],
 		isLoading: isLoadingFosters,
+		isFetchedAfterMount,
 		isError: isErrorFosters,
 		isPaused: directoryPaused,
-		error: fostersError,
 		refetch: refetchFosters,
 		isRefetching: isRefetchingFosters,
 	} = useQuery({
@@ -227,6 +213,7 @@ export default function FostersList() {
 			return rows;
 		},
 		refetchInterval: 30_000,
+		refetchOnMount: "always",
 		gcTime: 0,
 		retry: false,
 		enabled: isCoordinator,
@@ -507,10 +494,9 @@ export default function FostersList() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [filters]);
 
-	const isLoading = isLoadingFosters;
+	const isLoading = isLoadingFosters || (!isFetchedAfterMount && !isErrorFosters && !directoryPaused);
 	const isRefetching = isRefetchingFosters;
 	const isError = isErrorFosters || directoryPaused;
-	const error = fostersError;
 
 	// Refetch function
 	const handleRefetch = async () => {
@@ -525,8 +511,8 @@ export default function FostersList() {
 	return (
 		<div className="min-h-screen p-4 bg-[#FCFAF6]">
 			<div className="max-w-5xl mx-auto">
-				<div className="mb-6">
-					<div className="flex items-center justify-between mb-4">
+				<div className="mb-3">
+					<div className="flex items-center justify-between">
 						<h1 className="text-2xl font-semibold text-[#183D47]">
 							Fosters
 						</h1>
@@ -561,7 +547,7 @@ export default function FostersList() {
 							</p>
 							<p className="text-sm mb-4">
 								{directoryPaused ? "Reconnect to refresh the directory." :
-									error instanceof Error ? error.message : "Please try again."}
+									"Check your connection and try again."}
 							</p>
 							<button
 								type="button"
@@ -618,6 +604,7 @@ export default function FostersList() {
 							<div className="flex items-center gap-2">
 								<SearchInput
 									label="Search fosters"
+									placeholder="Name"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}

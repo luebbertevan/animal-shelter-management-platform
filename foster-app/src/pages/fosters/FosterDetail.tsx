@@ -1,3 +1,4 @@
+import ContactPhone, { ConnectedContacts } from "../../components/fosters/ContactPhone";
 import CapacityNote from "../../components/fosters/CapacityNote";
 import { useHouseholdCapacity } from "../../hooks/useHouseholdCapacity";
 import { matchesContact } from "../../lib/fosterPhone";
@@ -22,7 +23,6 @@ import CurrentPlacements from "../../components/dashboard/CurrentPlacements";
 import { fetchMyPendingRequests } from "../../lib/fosterRequestQueries";
 import type { FosterRequest } from "../../types";
 import { isOffline, getErrorMessage } from "../../lib/errorUtils";
-import { DETAIL_HEADER_BOTTOM } from "../../constants/detailPageLayout";
 
 async function fetchFosterConversation(userId: string, organizationId: string) {
 	const { data, error } = await supabase
@@ -72,6 +72,10 @@ async function fetchCoordinatorGroupChat(organizationId: string) {
 }
 
 export default function FosterDetail() {
+	return <ConnectedContacts><VerifiedFosterDetail /></ConnectedContacts>;
+}
+
+function VerifiedFosterDetail() {
 	const { id } = useParams<{ id: string }>();
 	const { user, profile, isCoordinator } = useProtectedAuth();
 	const capacity = useHouseholdCapacity(id && isCoordinator ? [id] : []);
@@ -79,6 +83,7 @@ export default function FosterDetail() {
 	const {
 		data: foster,
 		isLoading: isLoadingFoster,
+		isFetchedAfterMount,
 		isError: isErrorFoster,
 		isPaused: contactPaused,
 		refetch: reloadContact,
@@ -88,11 +93,12 @@ export default function FosterDetail() {
 			if (!id) {
 				throw new Error("Foster ID is required");
 			}
-			const row = await fetchFosterById(id, profile.organization_id);
+			const row = await fetchFosterById(id, profile.organization_id, "contact");
 			if (!matchesContact(row, profile.organization_id, id)) throw new Error("Contact unavailable.");
 			return row;
 		},
 		refetchInterval: 30_000,
+		refetchOnMount: "always",
 		gcTime: 0,
 		retry: false,
 		enabled: !!id && isCoordinator,
@@ -242,9 +248,9 @@ export default function FosterDetail() {
 	// Determine if we should show the chat icon (don't show for current user)
 	const showChatIcon = foster && foster.id !== user.id && conversationId;
 
-	if (isLoadingFoster) {
+	if (isLoadingFoster || (!isFetchedAfterMount && !isError)) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen p-4 bg-[#FCFAF6]">
 				<div className="max-w-4xl mx-auto">
 					<div className="bg-white rounded-lg shadow-sm p-6">
 						<LoadingSpinner message="Loading foster details..." />
@@ -256,7 +262,7 @@ export default function FosterDetail() {
 
 	if (isError) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen p-4 bg-[#FCFAF6]">
 				<div className="max-w-4xl mx-auto">
 					<div className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
 						<div className="text-red-700">
@@ -275,7 +281,7 @@ export default function FosterDetail() {
 
 	if (!foster) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen p-4 bg-[#FCFAF6]">
 				<div className="max-w-4xl mx-auto">
 					<div className="bg-white rounded-lg shadow-sm p-6">
 						{isOffline() ? (
@@ -303,62 +309,31 @@ export default function FosterDetail() {
 	}
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
+		<div className="min-h-screen p-4 bg-[#FCFAF6]">
 			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-sm p-6 mb-6">
-					<div className={DETAIL_HEADER_BOTTOM}>
-						<div className="flex flex-wrap items-center gap-3 mb-2">
-							<h1 className="min-w-0 break-words text-2xl font-bold text-gray-900">
-								{foster.full_name?.trim() ||
-									foster.email ||
-									"Unnamed Foster"}
-							</h1>
-							{foster.role === "coordinator" && (
-								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800">
-									Coordinator
-								</span>
-							)}
-							{showChatIcon && (
-								<Link
-									to={`/chat/${conversationId}`}
-									className="ml-auto p-2 rounded-lg hover:bg-gray-100 transition-colors"
-									aria-label="Chat"
-								>
-									<ChatBubbleLeftIcon className="h-6 w-6 text-gray-700" />
-								</Link>
-							)}
-						</div>
+				<section className="mb-4 rounded-xl border border-[#C7D8D6] bg-white p-3 text-[#183D47] [overflow-wrap:anywhere] sm:p-5">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h1 className="min-w-0 flex-1 basis-36 border-l-4 border-[#EAA977] pl-2 text-xl font-semibold">
+							{foster.full_name?.trim() || foster.email || "Unnamed Foster"}
+						</h1>
+						{foster.role === "coordinator" && <span className="rounded-full bg-[#EDF5F2] px-2 py-1 text-xs">Coordinator</span>}
+						{showChatIcon && (
+							<Link to={`/chat/${conversationId}`} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#183D47] px-3 text-sm font-semibold text-white hover:bg-[#285965]">
+								<ChatBubbleLeftIcon className="size-5" aria-hidden="true" /> Chat
+							</Link>
+						)}
 					</div>
-
-					<div className="space-y-4">
-						{foster.email && (
-							<div>
-								<label className="block text-sm font-medium text-gray-500 mb-1">
-									Email
-								</label>
-								<p className="text-lg font-medium break-words">
-									{foster.email}
-								</p>
-							</div>
-						)}
-
-						{foster.phone_number && (
-							<div>
-								<label className="block text-sm font-medium text-gray-500 mb-1">
-									Phone Number
-								</label>
-								<p className="text-lg font-medium break-words">
-									{foster.phone_number}
-								</p>
-							</div>
-						)}
-
+					{foster.email && foster.full_name?.trim() && <p className="mt-1 text-sm text-[#49686D]">{foster.email}</p>}
+					{foster.phone_number && <div className="mt-2">
+						<ContactPhone value={foster.phone_number} name={foster.full_name?.trim() || "contact"} />
+					</div>}
+					<div className="mt-3 space-y-3 border-t border-[#D3DFDC] pt-3">
 						{foster.full_address && (
 							<div>
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Address
 								</label>
-								<p className="text-lg font-medium break-words">
+								<p className="text-base break-words">
 									{foster.full_address}
 								</p>
 							</div>
@@ -369,7 +344,7 @@ export default function FosterDetail() {
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Home Inspection
 								</label>
-								<p className="text-lg font-medium whitespace-pre-wrap">
+								<p className="text-base whitespace-pre-wrap">
 									{foster.home_inspection}
 								</p>
 							</div>
@@ -380,7 +355,7 @@ export default function FosterDetail() {
 								<label className="block text-sm font-medium text-gray-500 mb-1">
 									Experience Level
 								</label>
-								<p className="text-lg font-medium capitalize">
+								<p className="text-base capitalize">
 									{foster.experience_level}
 								</p>
 							</div>
@@ -393,7 +368,7 @@ export default function FosterDetail() {
 							</div>
 						)}
 					</div>
-				</div>
+				</section>
 
 				{/* Pending Requests */}
 				{showPendingSection && (

@@ -569,3 +569,71 @@ test("auth forms keep touch targets, password guidance and private error handlin
 	await page.getByText("Use at least 6 characters.").waitFor();
 	assert.equal(await page.getByLabel("Password", { exact: true }).getAttribute("aria-describedby"), "password-tip");
 });
+
+test("directory and detail hide private data offline and wait for fresh verification on reconnect", async t => {
+	const { page, context, state } = await fixture(t, 320);
+	const home = state.profiles.home;
+	Object.assign(home, { id: "home", organization_id: "one", full_name: "Poppy Home",
+		email: "poppy@example.invalid", phone_number: "+1 (303) 555-0100" });
+	await page.addInitScript(() => {
+		const original = window.fetch;
+		window.profileReads = [];
+		window.fetch = function(input, init) {
+			if (String(input).includes("/rest/v1/profiles?")) window.profileReads.push(init?.cache);
+			return original(input, init);
+		};
+	});
+	await login(page, "lead");
+	for (const path of ["/fosters", "/fosters/home"]) {
+		home.phone_number = "+1 (303) 555-0100";
+		await page.goto(origin + path);
+		const link = page.getByRole("link", { name: "Call Poppy Home at " + home.phone_number });
+		await link.waitFor();
+		assert.equal(await link.getAttribute("href"), "tel:+13035550100");
+		assert.ok((await link.boundingBox()).height >= 44);
+		const policies = await page.evaluate(() => window.profileReads);
+		assert.ok(policies.length >= 2 && policies.every(policy => policy === "no-store"));
+		await context.setOffline(true);
+		await page.getByText("Reconnect to verify contact details.").waitFor();
+		assert.doesNotMatch(await page.locator("body").innerText(), /555-0100|Poppy Home|poppy@/);
+		assert.equal(await page.locator('a[href^="tel:"]').count(), 0);
+		let release, received;
+		const hold = new Promise(resolve => { release = resolve; });
+		const checking = new Promise(resolve => { received = resolve; });
+		await page.route("**/rest/v1/profiles?**", async route => {
+			const fields = new URL(route.request().url()).searchParams.get("select");
+			if (fields?.includes("phone_number")) {
+				received();
+				await hold;
+			}
+			return route.fallback();
+		});
+		home.phone_number = null;
+		await context.setOffline(false);
+		await Promise.race([checking, page.waitForTimeout(5000).then(() => { throw new Error("Contact refresh missing"); })]);
+		try {
+			assert.equal(await link.count(), 0);
+			assert.doesNotMatch(await page.locator("body").innerText(), /Poppy Home|poppy@/);
+		} finally {
+			release();
+		}
+		await page.getByRole("heading", { name: "Poppy Home" }).waitFor();
+		assert.equal(await page.locator('a[href^="tel:"]').count(), 0);
+		await page.unroute("**/rest/v1/profiles?**");
+	}
+});
+
+test("invalid legacy numbers stay plain text and service errors never appear as directory copy", async t => {
+	const { page, state } = await fixture(t);
+	Object.assign(state.profiles.home, { id: "home", organization_id: "one", full_name: "Demo Home", phone_number: "3035550100;ext=2" });
+	await login(page, "lead");
+	await page.goto(origin + "/fosters");
+	await page.getByText(/3035550100/).waitFor();
+	assert.equal(await page.locator('a[href^="tel:"]').count(), 0);
+	await page.route("**/rest/v1/profiles?**", route =>
+		new URL(route.request().url()).searchParams.get("select")?.includes("phone_number")
+			? route.fulfill({ status: 400, json: { message: "Synthetic private details" } }) : route.fallback());
+	await page.getByRole("button", { name: "Refresh fosters" }).click();
+	await page.getByText("Unable to load fosters right now.").waitFor();
+	assert.doesNotMatch(await page.locator("body").innerText(), /Synthetic private details|3035550100/);
+});

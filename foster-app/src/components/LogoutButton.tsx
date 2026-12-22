@@ -35,7 +35,7 @@ export default function LogoutButton() {
 	return (
 		<>
 			<button type="button" disabled={busy} onClick={logOut}
-				className="min-h-11 px-2 text-pink-700 hover:underline font-medium">
+				className="min-h-11 px-2 font-semibold text-[#175A56] underline underline-offset-4">
 				{busy ? "Logging out…" : "Log out"}
 			</button>
 			{failed && <span role="alert">Could not log out. Reload and try again.</span>}

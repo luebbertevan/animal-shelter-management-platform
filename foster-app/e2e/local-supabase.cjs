@@ -20,7 +20,8 @@ function schema() {
 	assert.doesNotMatch(sql, /create (role|schema auth|table auth\.users|table storage\.objects|function auth\.uid)/i);
 	return sql + `
 		insert into pilot_foster_access(email,organization_id)
-			values ('second@example.invalid',md5('one')::uuid),('lead@example.invalid',md5('one')::uuid);
+			values ('second@example.invalid',md5('one')::uuid),('lead@example.invalid',md5('one')::uuid),
+				('valleystaff@example.invalid',md5('two')::uuid),('valleyhome@example.invalid',md5('two')::uuid);
 		insert into storage.buckets(id,name,public) values ('photos','photos',false);
 		create policy fixture_upload on storage.objects for insert to authenticated
 			with check (bucket_id='photos' and owner_id=auth.uid()::text);
@@ -61,7 +62,10 @@ function schema() {
 		-- Supply the legacy relationships used by the real PostgREST embeds.
 		alter table public.organizations add column name text default 'Pilot Rescue';
 		grant select on public.organizations to authenticated;
-		alter table public.profiles add foreign key (organization_id) references public.organizations(id);
+		update public.organizations set name='Valley Rescue' where id=md5('two')::uuid;
+		alter table public.profiles add foreign key (organization_id) references public.organizations(id),
+			add column created_at timestamptz default now(), add column full_address text,
+			add column home_inspection text, add column experience_level text;
 		alter table public.conversations add column created_at timestamptz default now(),
 			add column updated_at timestamptz default now(),
 			add foreign key (foster_profile_id) references public.profiles(id);
@@ -208,7 +212,7 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 			client.realtime.disconnect();
 		}
 	});
-	async function signup(name) {
+	async function signup(name, metadata = {}) {
 		const client = createClient(status.API_URL, status.ANON_KEY, {
 			auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 		});
@@ -216,15 +220,31 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 		const email = name + "@example.invalid";
 		const password = randomUUID() + "Aa1!";
 		const { session, user } = await ok(client.auth.signUp({
-			email, password, options: { data: { full_name: name } },
+			email, password, options: { data: { full_name: name, ...metadata } },
 		}));
 		assert.ok(session, "Use the CLI default local email auto-confirmation");
 		return { client, id: user.id, email, password };
 	}
-	const a = await signup("pilot");
+	const { rows: [orgs] } = await db.query("select md5('one')::uuid as first, md5('two')::uuid as second");
+	const a = await signup("pilot", { role: "coordinator", organization_id: orgs.second });
+	const me = await ok(a.client.from("profiles").select("role,organization_id").eq("id", a.id).single());
+	assert.equal(me.role, "foster");
+	assert.equal(me.organization_id, orgs.first);
+	assert.ok((await a.client.from("pilot_foster_access").select("organization_id")).error);
+	assert.ok((await a.client.from("profiles").update({ role: "coordinator" }).eq("id", a.id)).error);
+	assert.ok((await a.client.from("profiles").update({ phone_number: "3035550100" }).eq("id", a.id)).error);
+	const guest = createClient(status.API_URL, status.ANON_KEY, {
+		auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+	});
+	clients.push(guest);
+	assert.ok((await guest.from("profiles").select("id").eq("id", a.id)).error);
+	const blocked = await guest.auth.signUp({ email: "unlisted@example.invalid", password: randomUUID()+"Aa1!" });
+	assert.ok(blocked.error && !blocked.data.session);
+	assert.equal((await db.query("select from auth.users where email='unlisted@example.invalid'")).rowCount, 0);
 	const b = await signup("second");
 	const lead = await signup("lead");
-	await db.query("update profiles set role='coordinator' where id=$1", [lead.id]);
+	const remote = await signup("valleystaff");
+	await db.query("update profiles set role='coordinator' where id in ($1,$2)", [lead.id, remote.id]);
 	// Same coordinator RPC as the roster, via real local Auth and PostgREST.
 	const pair = (await db.query("select id,organization_id,updated_at::text stamp from animals where group_id=md5('group')::uuid order by id")).rows;
 	assert.equal(pair.length, 2);
@@ -311,7 +331,7 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	assert.equal(ambiguous.error?.code, "PGRST201");
 	const profile = await ok(a.client.from("profiles").select("role, organization_id, organizations!organization_id(name)").eq("id", a.id).single());
 	assert.equal(profile.organizations?.name, "Pilot Rescue");
-	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db, listing);
+	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db, listing, remote);
 	await ok(a.client.auth.signOut());
 	const history = await a.client.from("messages").select("id");
 	assert.ok(history.error || history.data.length === 0);

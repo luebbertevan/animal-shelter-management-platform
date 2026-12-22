@@ -68,8 +68,7 @@ export function useUserProfile(authState: AuthState): ProfileState {
 					organization_id: data.organization_id,
 					organization_name: organizationName,
 				} as UserProfile;
-			} catch (err) {
-				console.error("Error fetching profile:", err);
+			} catch {
 				return null;
 			}
 		},

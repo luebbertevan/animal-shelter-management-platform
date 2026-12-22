@@ -22,3 +22,13 @@ export function matchesContact(
 		(row.role === "foster" || row.role === "coordinator") &&
 		(row.phone_number == null || typeof row.phone_number === "string");
 }
+
+// Keep legacy display text separate from the dialer. Never pass extensions,
+// pauses, service codes or extra URI parameters through to the device.
+export function dialNumber(value: string) {
+	try {
+		return fosterPhone(value)?.replace(/[^+0-9]/g, "") ?? null;
+	} catch {
+		return null;
+	}
+}

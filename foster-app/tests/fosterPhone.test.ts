@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fosterPhone, matchesContact } from "../src/lib/fosterPhone";
+import { dialNumber, fosterPhone, matchesContact } from "../src/lib/fosterPhone";
 
 test("an empty phone removes the optional contact", () => {
 	for (const input of ["", "  ", "\t"]) expect(fosterPhone(input)).toBeNull();
@@ -27,4 +27,12 @@ test("a contact must match the active organization and any requested person", ()
 	expect(matchesContact({ ...row, role: "unknown" }, "one")).toBe(false);
 	expect(matchesContact({ ...row, phone_number: {} }, "one")).toBe(false);
 	expect(matchesContact(null, "one")).toBe(false);
+});
+
+test("phone links preserve country prefixes and exclude dialer control sequences", () => {
+	expect(dialNumber("+1 (303) 555-0100")).toBe("+13035550100");
+	expect(dialNumber(" 030.555.0100 ")).toBe("0305550100");
+	for (const text of ["", "5550100;ext=45", "*67#3035550100", "tel:3035550100", "3035550100,1", "5550100\n5550100"]) {
+		expect(dialNumber(text)).toBeNull();
+	}
 });

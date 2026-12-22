@@ -13,11 +13,13 @@ if (!supabaseUrl || !supabaseAnonKey) {
 export const authStorageKey = `sb-${new URL(supabaseUrl).hostname.split(".")[0]}-auth-token`;
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 	auth: { storageKey: authStorageKey },
-	// Never reuse a private image from the browser cache after an account switch.
+	// Never reuse private data from the browser cache after an account switch.
 	global: {
 		fetch: (input, init) => {
 			const url = input instanceof Request ? input.url : String(input);
-			return fetch(input, url.includes("/storage/v1/object/photos/") && (!init?.method || init.method === "GET")
+			const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+			const privateRead = url.includes("/storage/v1/object/photos/") || url.includes("/rest/v1/");
+			return fetch(input, privateRead && (method === "GET" || method === "HEAD")
 				? { ...init, cache: "no-store" } : init);
 		},
 	},

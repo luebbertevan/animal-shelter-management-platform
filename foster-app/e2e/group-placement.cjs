@@ -18,6 +18,7 @@ test("group assignment, rejected write, retry and return use one versioned RPC e
 		expires_at: Math.floor(Date.now() / 1000) + 3600,
 	})));
 	const writes = [];
+	const labels = [];
 	const initial = "2026-01-01T00:00:00Z";
 	const group = { id: "pair", name: "Kittens", animal_ids: ["a", "b"],
 		current_foster_id: null, updated_at: initial, created_at: initial };
@@ -53,6 +54,7 @@ test("group assignment, rejected write, retry and return use one versioned RPC e
 		}
 		if (target === "profiles") {
 			const id = url.searchParams.get("id");
+			if (id === "eq.home") labels.push(url.searchParams.get("select"));
 			if (id === "eq.lead") return reply({ organization_id: "rescue", role: "coordinator" });
 			return reply(id === "eq.home" ? foster : [foster]);
 		}
@@ -91,6 +93,7 @@ test("group assignment, rejected write, retry and return use one versioned RPC e
 	await button("Unassign").click();
 	assert.deepEqual(writes[0], writes[1]);
 	await checkDialog();
+	assert.ok(labels.length && labels.every(fields => fields === "id,full_name,email"));
 	const release = page.getByRole("dialog", { name: "Confirm unassignment" });
 	await release.getByText("Lists now on Fosters Needed · Sends chat").waitFor();
 	const link = release.getByRole("switch", { name: "Include link to group in message" });

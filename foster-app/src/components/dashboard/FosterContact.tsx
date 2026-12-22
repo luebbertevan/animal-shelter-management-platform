@@ -99,9 +99,9 @@ export default function FosterContact({ id, org }: { id: string; org: string }) 
 	}
 
 	return (
-		<section className="mx-auto mt-6 max-w-md rounded-xl border border-gray-200 bg-white px-4">
+		<section className="mx-auto mt-4 max-w-md rounded-xl border border-[#C7D8D6] bg-white px-3 text-[#183D47] sm:px-4">
 			<button type="button" ref={toggle} aria-expanded={open} aria-controls="phone-editor"
-				className="flex min-h-12 w-full items-center justify-between gap-2 text-left font-semibold text-gray-900"
+				className="flex min-h-12 w-full items-center justify-between gap-2 text-left font-semibold text-[#183D47]"
 				aria-disabled={busy} onClick={() => {
 					if (!busy) {
 						if (open) close();
@@ -109,27 +109,26 @@ export default function FosterContact({ id, org }: { id: string; org: string }) 
 					}
 				}}>
 				My phone number
-				<span aria-hidden="true" className="text-sm text-pink-700">{open ? "Close" : "Edit"}</span>
+				<span aria-hidden="true" className="text-sm text-[#175A56] underline underline-offset-4">{open ? "Close" : "Edit"}</span>
 			</button>
 			<div id="phone-editor" hidden={!open} className="pb-4">
-				<p id="phone-help" className="mb-3 text-sm text-gray-600">
-					Only you and your organization’s coordinators can see this number.
-					Leave it blank and save to remove it.
+				<p id="phone-help" className="mb-3 rounded-r-lg border-l-4 border-[#EAA977] bg-[#FCFAF6] px-2.5 py-2 text-sm">
+					Visible to you and your rescue’s coordinators. Clear the field and save to remove your number.
 				</p>
 				{error && <p role="alert" className="mb-3 text-sm text-red-800">{error}</p>}
 				{!contact && (busy ? <p role="status">Loading…</p> :
 					<Button type="button" variant="outline" className="min-h-11" onClick={read}>Try again</Button>)}
 				{contact && (
-					<form onSubmit={save} className="space-y-3">
+					<form onSubmit={save} className="space-y-2">
 						<label className="block text-sm font-medium" htmlFor="foster-phone">Phone number (optional)</label>
 						<input id="foster-phone" type="tel" autoComplete="tel" aria-describedby="phone-help"
-							className="min-h-11 w-full rounded-lg border border-gray-400 px-3 text-base"
+							className="min-h-11 w-full rounded-lg border border-[#92B2AE] px-3 text-base focus:outline-2 focus:outline-[#216960]"
 							value={contact.draft} readOnly={busy || stale || checking}
 							onChange={event => {
 								setContact({ ...contact, draft: event.target.value });
 								setError("");
 							}} />
-						<div className="flex flex-col gap-2 min-[400px]:flex-row">
+						<div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
 							{stale ? (
 								<Button type="button" className="min-h-11" disabled={busy} onClick={read}>Reload number</Button>
 							) : (
