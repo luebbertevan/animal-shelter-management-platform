@@ -429,9 +429,16 @@ for (const viewer of ["home", "lead"]) {
 		await retry.click();
 		await card.waitFor();
 		await page.context().setOffline(true);
-		await page.getByText("Reconnect to check current placements.").waitFor();
+		if (viewer === "lead") {
+			// The coordinator's entire contact, including placements, is hidden.
+			await page.getByText("Reconnect to verify contact details.").waitFor();
+			assert.equal(await page.getByText("Pilot Home", { exact: true }).count(), 0);
+			assert.equal(await retry.count(), 0);
+		} else {
+			await page.getByText("Reconnect to check current placements.").waitFor();
+			assert.ok(await retry.isDisabled());
+		}
 		assert.equal(await card.count(), 0);
-		assert.ok(await retry.isDisabled());
 		state.placements.animals = [];
 		await page.context().setOffline(false);
 		await retry.waitFor({ state: "detached" });
