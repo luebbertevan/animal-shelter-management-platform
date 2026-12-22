@@ -7,7 +7,89 @@ const path = require("node:path");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const compose = page => page.getByRole("textbox", { name: "Message" });
 
-module.exports = async function browserJourney(api, anon, a, b, lead, db) {
+// Use the actual coordinator form and household responses. Only reassignment
+// itself is driven by the SDK so the three browsers can stay on their agendas.
+async function surgeryHandoff(origin, staff, home, next, a, b, lead, listing) {
+	const open = async page => {
+		await page.goto(origin + "/schedule");
+		await button(page, "Upcoming").waitFor();
+	};
+	const book = async (id, location, time) => {
+		await button(staff, "New appointment").tap();
+		await staff.getByRole("combobox", { name: "Foster" }).selectOption(id);
+		await staff.getByRole("combobox", { name: "Animal" }).selectOption(listing.id);
+		await staff.getByLabel("Date and time (Mountain)").fill(time);
+		await staff.getByLabel("Location", { exact: true }).fill(location);
+		await button(staff, "Save appointment").tap();
+		await staff.getByText(location, { exact: true }).waitFor();
+	};
+	const agenda = async actor => {
+		const { data, error } = await actor.client.from("appointments").select("id,status,revision,placement_review");
+		assert.ok(!error);
+		return data;
+	};
+	await open(staff);
+	await book(a.id, "Original clinic", "2099-02-10T10:00");
+	await open(home);
+	await button(home, "Confirm").tap();
+	await home.getByText("Confirmed", { exact: true }).waitFor();
+	const [original] = await agenda(a);
+	assert.equal(original.status, "confirmed");
+	const { data: pet } = await lead.client.from("animals").select("updated_at,current_foster_id").eq("id", listing.id).single();
+	assert.equal(pet.current_foster_id, a.id);
+	const change = {
+		p_organization_id: listing.organization_id, p_animal_id: listing.id,
+		p_expected_foster: a.id, p_animal_version: pet.updated_at, p_foster_id: b.id,
+		p_status: "in_foster", p_visibility: "not_visible", p_notify: false, p_message: null, p_include_tag: false,
+	};
+	assert.ok((await a.client.rpc("change_animal_placement", change)).error);
+	assert.ok(!(await lead.client.rpc("change_animal_placement", change)).error);
+	assert.ok((await lead.client.rpc("change_animal_placement", change)).error);
+	assert.deepEqual(await agenda(b), []);
+	const [flagged] = await agenda(a);
+	assert.ok(flagged.placement_review && flagged.revision > original.revision);
+	for (const actor of [a,b]) {
+		assert.ok((await actor.client.rpc("respond_to_appointment", {
+			p_id: original.id, p_revision: flagged.revision, p_status: "change_requested",
+		})).error);
+	}
+	await open(home);
+	await home.getByText(/visit is on hold/).waitFor();
+	assert.equal(await button(home, "Request change").count(), 0);
+	assert.doesNotMatch(await home.locator("main").innerText(), /Original clinic|Bean/);
+	await open(staff);
+	await button(staff, "Needs review").tap();
+	await staff.getByText("Current foster · second").waitFor();
+	await staff.getByText("Originally booked with pilot").waitFor();
+	await button(staff, "Cancel appointment").tap();
+	await button(staff, "Confirm cancellation").tap();
+	await staff.getByText("No appointments need review.").waitFor();
+	await book(b.id, "Replacement clinic", "2099-02-11T10:00");
+	await open(next);
+	await next.getByText("Replacement clinic", { exact: true }).waitFor();
+	await button(next, "Request change").tap();
+	await next.getByText("Change requested", { exact: true }).waitFor();
+	await open(staff);
+	await button(staff, "Needs review").tap();
+	await button(staff, "Reschedule").tap();
+	await staff.getByLabel("Date and time (Mountain)").fill("2099-02-11T14:00");
+	await button(staff, "Save appointment").tap();
+	await staff.getByText("Awaiting confirmation", { exact: true }).waitFor();
+	await open(next);
+	await button(next, "Confirm").tap();
+	await next.getByText("Confirmed", { exact: true }).waitFor();
+	assert.doesNotMatch(await next.locator("main").innerText(), /Original clinic|Cancelled/);
+	await open(home);
+	await home.getByText("Cancelled", { exact: true }).waitFor();
+	assert.doesNotMatch(await home.locator("main").innerText(), /Original clinic|Replacement clinic/);
+	const old = await agenda(a), current = await agenda(b);
+	assert.deepEqual(old.map(row => row.status), ["cancelled"]);
+	assert.deepEqual(current.map(row => row.status), ["confirmed"]);
+	assert.notEqual(old[0].id, current[0].id);
+	console.log("Surgery handoff passed with isolated agendas, cancellation, rebooking, change and confirmation");
+}
+
+module.exports = async function browserJourney(api, anon, a, b, lead, db, listing) {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	assert.equal(api, "http://127.0.0.1:54321");
 	const root = path.resolve(__dirname, "..");
@@ -54,6 +136,11 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db) {
 		await login(staff, lead);
 		await staff.getByRole("link", { name: "Add animal" }).waitFor();
 		assert.equal(await home.getByRole("link", { name: "Add animal" }).count(), 0);
+		const replacement = await phone();
+		await login(replacement, b);
+		await surgeryHandoff(origin, staff, home, replacement, a, b, lead, listing);
+		await replacement.context().close();
+
 		await home.goto(origin + "/chat");
 		await compose(home).waitFor();
 		await home.getByText("Synthetic update", { exact: true }).first().waitFor();

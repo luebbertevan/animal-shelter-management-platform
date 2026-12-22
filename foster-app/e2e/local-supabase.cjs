@@ -272,7 +272,7 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	assert.equal(ambiguous.error?.code, "PGRST201");
 	const profile = await ok(a.client.from("profiles").select("role, organization_id, organizations!organization_id(name)").eq("id", a.id).single());
 	assert.equal(profile.organizations?.name, "Pilot Rescue");
-	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db);
+	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db, listing);
 	await ok(a.client.auth.signOut());
 	const history = await a.client.from("messages").select("id");
 	assert.ok(history.error || history.data.length === 0);
