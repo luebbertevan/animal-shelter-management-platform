@@ -1,3 +1,4 @@
+import RecordPhoto from "./RecordPhoto";
 import CardFrame from "./CardFrame";
 import RequestCard from "../fosters/RequestCard";
 import type {
@@ -13,9 +14,8 @@ import {
 	getLifeStageCounts,
 } from "../../lib/groupCardUtils";
 import {
-	getAnimalPhotoPublicUrl,
-	getGroupPhotoPublicUrl,
-	getThumbnailUrl,
+	animalPhotoKey,
+	groupPhotoKey,
 } from "../../lib/photoUtils";
 import { getFosterVisibilityBadge } from "../../lib/fosterVisibilityBadge";
 
@@ -55,8 +55,8 @@ interface GroupCardProps {
 	/** If provided, clicking the requestedBy badge navigates to the foster profile */
 	requestedByFosterId?: string;
 	/**
-	 * Organization ID used to normalize legacy photo values (filename/storage path → public URL).
-	 * If omitted, photos are used as-is.
+	 * Organization ID used to resolve stored photo references to record-scoped keys.
+	 * Required to load stored photos.
 	 */
 	organizationId?: string;
 }
@@ -155,26 +155,26 @@ export default function GroupCard({
 						{displayPhotos.map((photo, index) => {
 							const resolvedUrl =
 								organizationId && photo.kind === "group"
-									? getGroupPhotoPublicUrl(
+									? groupPhotoKey(
 											organizationId,
 											group.id,
 											photo.url
 									  )
 									: organizationId && photo.kind === "animal"
-									? getAnimalPhotoPublicUrl(
+									? animalPhotoKey(
 											organizationId,
 											photo.animalId,
 											photo.url
 									  )
-									: photo.url;
+									: "";
 
 							return (
 							<div
 								key={index}
 								className="relative w-full h-full overflow-hidden"
 							>
-								<img
-									src={getThumbnailUrl(resolvedUrl)}
+								<RecordPhoto
+									src={resolvedUrl}
 									alt={`Group photo ${index + 1}`}
 									loading="lazy"
 									decoding="async"

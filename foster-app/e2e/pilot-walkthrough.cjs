@@ -93,12 +93,7 @@ async function serve(route, sessions, admin) {
 		return reply({ access_token: "fixture-" + who, token_type: "bearer", refresh_token: "fixture",
 			expires_in: 3600, user: { id: sessions[who].id, email } });
 	}
-	const publicPhoto = "/storage/v1/object/public/photos/";
-	if (url.pathname.startsWith(publicPhoto)) {
-		const key = url.pathname.slice(publicPhoto.length);
-		const body = sessions.pilot.objects.get(key) ?? sessions.lead.objects.get(key);
-		return body ? route.fulfill({ body, contentType: "image/png" }) : route.fulfill({ status: 404 });
-	}
+	assert.ok(!url.pathname.startsWith("/storage/v1/object/public/"), "Public photo request");
 	const session = sessions[req.headers().authorization.replace(/^Bearer fixture-/, "")];
 	if (session.offline) return route.abort("internetdisconnected");
 	// Concurrent browser reads share one authenticated connection per actor.
@@ -109,6 +104,11 @@ async function serve(route, sessions, admin) {
 	};
 	const bucket = "/storage/v1/object/photos/";
 	if (url.pathname.startsWith(bucket)) {
+		if (req.method() === "GET") {
+			const key = decodeURIComponent(url.pathname.slice(bucket.length));
+			const body = sessions.pilot.objects.get(key) ?? sessions.lead.objects.get(key);
+			return body ? route.fulfill({ body, contentType: "image/png" }) : route.fulfill({ status: 404 });
+		}
 		assert.equal(req.method(), "POST");
 		const name = url.pathname.slice(bucket.length);
 		assert.equal(session, name.includes("/groups/") ? sessions.lead : sessions.pilot);
@@ -331,10 +331,23 @@ async function checkPreview(lead, card) {
 	if (card) {
 		const preview = dialog.getByRole("article");
 		await preview.waitFor();
-		const snapshot = locator => locator.evaluate(el => ({
-			text: el.innerText.replace(/\s+/g, " ").trim(),
-			photos: Array.from(el.querySelectorAll("img"), img => img.src),
-		}));
+		// Per-view blob URLs differ. Compare the decoded pixels, not the addresses.
+		const snapshot = async locator => {
+			for (const placeholder of await locator.locator('[aria-label="Loading photo"]').all()) {
+				if (await placeholder.count()) await placeholder.waitFor({ state: "detached" });
+			}
+			return locator.evaluate(async el => ({
+				text: el.innerText.replace(/\s+/g, " ").trim(),
+				photos: await Promise.all(Array.from(el.querySelectorAll("img"), async img => {
+					await img.decode();
+					const c = document.createElement("canvas");
+					c.width = img.naturalWidth;
+					c.height = img.naturalHeight;
+					c.getContext("2d").drawImage(img, 0, 0);
+					return c.toDataURL();
+				})),
+			}));
+		};
 		assert.deepEqual(await snapshot(preview), await snapshot(card));
 		assert.doesNotMatch(await dialog.innerText(), /Free tonight|Room for Bean|Pilot Home|neighbor|@|Current foster|Assign Foster/);
 		assert.equal(await dialog.locator("a, input, textarea").count(), 0);
@@ -719,6 +732,11 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 		mimeType: "image/png", buffer: Buffer.from(data, "base64") }));
 	await modal.locator('input[type="file"]').setInputFiles(files);
 	await modal.getByAltText(files[1].name).waitFor();
+	assert.ok(await bio.evaluate(field => {
+		const box = field.getBoundingClientRect();
+		const body = field.closest(".overflow-y-auto");
+		return body && box.top >= body.getBoundingClientRect().top && box.bottom <= body.getBoundingClientRect().bottom;
+	}), "The full bio field fits above the actions with two photos at 320 × 568");
 	await button(modal, "Save").click();
 	await modal.getByText(/Photo upload failed/).waitFor();
 	assert.equal(await bio.inputValue(), story);
@@ -748,9 +766,11 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 		assert.equal(photo.uploaded_by, sessions.pilot.id);
 		assert.deepEqual(objects.get(photo.url), files[index].buffer);
 		const image = lead.getByAltText("Photo " + (index + 1), { exact: true });
-		await image.scrollIntoViewIfNeeded();
+		await lead.getByRole("button", { name: "Open photo " + (index + 1) }).scrollIntoViewIfNeeded();
 		await image.evaluate(img => img.decode());
-		assert.ok((await image.getAttribute("src")).endsWith(photo.url));
+		assert.ok((await image.getAttribute("src")).startsWith("blob:"));
+		const bytes = await image.evaluate(async img => [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())]);
+		assert.deepEqual(Buffer.from(bytes), files[index].buffer);
 	}
 
 	// Keep the original editor open while the coordinator moves the pair.

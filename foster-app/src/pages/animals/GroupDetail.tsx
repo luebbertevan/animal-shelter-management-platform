@@ -1,3 +1,4 @@
+import RecordPhoto from "../../components/animals/RecordPhoto";
 import { GroupListing } from "../../components/fosters/ListingDetails";
 import FosterPreview from "../../components/fosters/FosterPreview";
 import RequestStatus from "../../components/fosters/RequestStatus";
@@ -38,7 +39,7 @@ import {
 } from "../../lib/metadataUtils";
 import { getGroupFosterVisibility } from "../../lib/groupUtils";
 import { fetchFosterById } from "../../lib/fosterQueries";
-import { getGroupPhotoPublicUrl, getThumbnailUrl } from "../../lib/photoUtils";
+import { groupPhotoKey } from "../../lib/photoUtils";
 
 // Defensive label helper: sometimes cached data can be unexpectedly a profile object
 // rather than a string. Rendering that object directly inside a <Link> crashes React.
@@ -238,7 +239,7 @@ export default function GroupDetail() {
 
 	const photoUrls =
 		group?.group_photos?.map((photo) =>
-			getGroupPhotoPublicUrl(profile.organization_id, group.id, photo.url)
+			groupPhotoKey(profile.organization_id, group.id, photo.url)
 		) || [];
 
 	// Compute group foster_visibility (should be same for all animals)
@@ -757,18 +758,18 @@ export default function GroupDetail() {
 								</label>
 								<div className="flex flex-wrap gap-2">
 									{photoUrls.map((url, index) => (
-										<div
+										<button type="button" aria-label={`Open group photo ${index + 1}`}
 											key={index}
 											className="relative group cursor-pointer"
 											onClick={() => handlePhotoClick(index)}
 										>
-										<img
-											src={getThumbnailUrl(url)}
+										<RecordPhoto
+											src={url}
 											alt={`Group photo ${index + 1}`}
 											loading="lazy"
 											className="w-24 h-24 object-cover rounded border border-gray-300 hover:opacity-80 transition-opacity"
 										/>
-										</div>
+										</button>
 									))}
 								</div>
 							</div>

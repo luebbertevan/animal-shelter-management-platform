@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { PhotoMetadata } from "../../types";
-import { getThumbnailUrl } from "../../lib/photoUtils";
+import { useMatch, useParams } from "react-router-dom";
+import { useProtectedAuth } from "../../hooks/useProtectedAuth";
+import RecordPhoto from "./RecordPhoto";
+import { animalPhotoKey, groupPhotoKey } from "../../lib/photoUtils";
 
 // Maximum file size: 8MB
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
@@ -49,11 +52,14 @@ export default function PhotoUpload({
 	existingPhotos = [],
 	onRemovePhoto,
 	canRemoveExistingPhoto,
-	viewOnlyHoverLabel = "View-only",
+	viewOnlyHoverLabel = "View only",
 	disabled = false,
 	error: externalError,
 	resetSignal,
 }: PhotoUploadProps) {
+	const { profile } = useProtectedAuth();
+	const { id } = useParams();
+	const keyFor = useMatch("/groups/:id/edit") ? groupPhotoKey : animalPhotoKey;
 	const [selectedPhotos, setSelectedPhotos] = useState<SelectedPhoto[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
@@ -314,8 +320,8 @@ export default function PhotoUpload({
 	const displayError = externalError || error;
 
 	return (
-		<div className="space-y-3">
-			<label className="block text-sm font-medium text-gray-700">
+		<div className="space-y-2">
+			<label className="block text-sm font-semibold text-[#183D47]">
 				Photos {totalPhotos > 0 && `(${totalPhotos}/${maxPhotos})`}
 			</label>
 
@@ -352,11 +358,11 @@ export default function PhotoUpload({
 								key={`existing-${index}`}
 								className="relative group"
 							>
-								<img
-									src={getThumbnailUrl(photo.url)}
+								<RecordPhoto
+									src={keyFor(profile.organization_id, id ?? "", photo.url)}
 									alt={`Photo ${index + 1}`}
 									loading="lazy"
-									className="w-20 h-20 object-cover rounded border border-gray-300"
+									className="w-20 h-20 object-cover rounded-lg border border-[#CFDED9]"
 								/>
 								{canRemove && (
 									<button
@@ -372,11 +378,11 @@ export default function PhotoUpload({
 									</button>
 								)}
 
-								{/* Foster view-only UX: show a subtle hover label when x is hidden */}
+								{/* Keep ownership clear on touch screens without hover */}
 								{onRemovePhoto &&
 									!canRemove &&
 									viewOnlyHoverLabel && (
-										<div className="absolute inset-x-0 bottom-1 px-1 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity">
+										<div className="absolute inset-x-0 bottom-1 px-1 pointer-events-none opacity-100">
 											<span className="block w-full truncate text-[10px] sm:text-xs bg-black/70 text-white px-1.5 py-0.5 rounded">
 												{viewOnlyHoverLabel}
 											</span>
@@ -393,7 +399,7 @@ export default function PhotoUpload({
 								src={photo.preview}
 								alt={photo.file.name}
 								loading="lazy"
-								className="w-20 h-20 object-cover rounded border border-gray-300"
+								className="w-20 h-20 object-cover rounded-lg border border-[#CFDED9]"
 							/>
 							<button
 								type="button"

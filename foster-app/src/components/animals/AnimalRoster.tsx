@@ -1,3 +1,4 @@
+import RecordPhoto from "./RecordPhoto";
 import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -7,7 +8,7 @@ import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import { animalStatusLabel } from "../../lib/animalStatusOptions";
 import { formatFosterVisibility } from "../../lib/metadataUtils";
 import { calculateAgeFromDOB } from "../../lib/ageUtils";
-import { getAnimalPhotoPublicUrl, getThumbnailUrl } from "../../lib/photoUtils";
+import { animalPhotoKey } from "../../lib/photoUtils";
 import { supabase } from "../../lib/supabase";
 import { exactReceipt, reviewedRows, rosterName, selectionLimit, type RosterRow } from "../../lib/roster";
 
@@ -155,8 +156,8 @@ export default function AnimalRoster({ rows, refreshing }: Props) {
 								<Link to={`/animals/${row.id}`} data-detail onClick={e => remember(e, row, false)}
 									className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md focus-visible:outline-2">
 									{!selected && (photo ? (
-										<img alt="" loading="lazy" className="size-11 shrink-0 rounded-lg object-cover"
-											src={getThumbnailUrl(getAnimalPhotoPublicUrl(org, row.id, photo))} />
+										<RecordPhoto alt="" loading="lazy" className="size-11 shrink-0 rounded-lg object-cover"
+											src={animalPhotoKey(org, row.id, photo)} />
 									) : <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-lg bg-[#FCE6D1] text-base font-bold text-[#743B1B]">
 										{row.name?.trim().slice(0, 1).toUpperCase() || index + 1}
 									</span>)}

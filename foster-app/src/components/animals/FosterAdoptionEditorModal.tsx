@@ -3,7 +3,7 @@ import { XMarkIcon } from "@heroicons/react/24/outline";
 import type { PhotoMetadata } from "../../types";
 import { supabase } from "../../lib/supabase";
 import { uploadAnimalPhoto, getStoragePathFromPublicUrl } from "../../lib/photoUtils";
-import { getErrorMessage, checkOfflineAndThrow } from "../../lib/errorUtils";
+import { checkOfflineAndThrow } from "../../lib/errorUtils";
 import { adoptionState, type AdoptionChanges, type AdoptionRow } from "../../lib/adoptionReceipt";
 import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import Button from "../ui/Button";
@@ -126,7 +126,8 @@ export default function FosterAdoptionEditorModal({
 			if (signal?.aborted) return;
 			if (error?.code === "P0001") {
 				if (error.message?.startsWith("Animal or placement changed")) return placementChanged();
-				throw new Error(error.message);
+				setSubmitError("Could not save these changes. Review the photos and try again.");
+				return;
 			}
 			if (error || data !== animalId) {
 				setPending(changes);
@@ -134,29 +135,29 @@ export default function FosterAdoptionEditorModal({
 				return;
 			}
 			close(true);
-		} catch (err) {
-			setSubmitError(getErrorMessage(err, "Could not update adoption details."));
+		} catch {
+			setSubmitError("Could not update adoption details. Check your connection and try again.");
 		} finally {
 			setIsSaving(false);
 		}
 	}
 
 	return (
-		<dialog ref={dialog} aria-label="Adoption details" className="m-auto w-[calc(100%-1.5rem)] max-w-md rounded-xl bg-white shadow-xl backdrop:bg-black/50"
+		<dialog ref={dialog} aria-label="Adoption details" className="m-auto w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-white text-[#183D47] shadow-xl backdrop:bg-[#12343D]/60"
 			onCancel={event => {
 				event.preventDefault();
 				if (!isSaving) close();
 			}}>
 			<div className="flex max-h-[90dvh] flex-col">
-				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-gray-200 pl-4 pr-2 py-2">
-					<h3 className="text-lg font-semibold text-gray-900">Update Adoption Photos &amp; Bio</h3>
+				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#CFDED9] bg-[#FCFAF6] pl-3 pr-2 py-1.5">
+					<h3 className="border-l-4 border-[#EAA977] pl-2 text-lg font-semibold">Adoption details</h3>
 					<button type="button" aria-label="Close" onClick={() => close()} disabled={isSaving}
-						className="grid size-11 shrink-0 place-items-center rounded-md text-gray-600 focus-visible:ring-2 focus-visible:ring-pink-500">
+						className="grid size-11 shrink-0 place-items-center rounded-md text-[#335861] focus-visible:ring-2 focus-visible:ring-[#216960]">
 						<XMarkIcon className="h-5 w-5" />
 					</button>
 				</div>
-				<div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4">
-					<p className="text-sm">You can remove your own photos from this profile. Existing files are kept.</p>
+				<div className="min-h-0 space-y-2.5 overflow-y-auto overscroll-contain p-3">
+					<p className="text-sm text-[#49686D]">You can remove your photos from the profile. The rescue keeps the files.</p>
 					<PhotoUpload
 						maxPhotos={10}
 						onPhotosChange={setSelectedPhotos}
@@ -167,9 +168,10 @@ export default function FosterAdoptionEditorModal({
 						disabled={locked}
 					/>
 					<Textarea label="Adoption Bio" value={bioDraft} onChange={e => setBioDraft(e.target.value)}
-						placeholder="Enter adoption bio (optional)" rows={4} readOnly={locked} />
+						className="border-[#96B1AE]! focus:ring-[#216960]! focus:border-[#216960]!"
+						placeholder="What makes this animal special?" rows={3} readOnly={locked} />
 				</div>
-				<div className="shrink-0 space-y-2 border-t border-gray-200 px-4 py-3">
+				<div className="shrink-0 space-y-2 border-t border-[#CFDED9] px-3 py-2">
 					{submitError && <div role="alert" className="max-h-[22dvh] overflow-y-auto"><ErrorMessage>{submitError}</ErrorMessage></div>}
 					<div className="flex gap-3">
 						<Button type="button" className="min-h-11" variant="outline" onClick={() => close()} disabled={isSaving}>

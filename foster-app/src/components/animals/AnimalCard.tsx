@@ -1,3 +1,4 @@
+import RecordPhoto from "./RecordPhoto";
 import CardFrame from "./CardFrame";
 import RequestCard from "../fosters/RequestCard";
 import { useNavigate } from "react-router-dom";
@@ -7,7 +8,7 @@ import type {
 	FosterVisibility,
 } from "../../types";
 import { calculateAgeFromDOB } from "../../lib/ageUtils";
-import { getAnimalPhotoPublicUrl, getThumbnailUrl } from "../../lib/photoUtils";
+import { animalPhotoKey } from "../../lib/photoUtils";
 import { getFosterVisibilityBadge } from "../../lib/fosterVisibilityBadge";
 
 // Helper function to create a URL-friendly slug from a name
@@ -105,8 +106,8 @@ interface AnimalCardProps {
 	/** If provided, clicking the requestedBy badge navigates to the foster profile */
 	requestedByFosterId?: string;
 	/**
-	 * Organization ID used to normalize legacy photo values (filename/storage path → public URL).
-	 * If omitted, photos are used as-is.
+	 * Organization ID used to resolve stored photo references to record-scoped keys.
+	 * Required to load stored photos.
 	 */
 	organizationId?: string;
 }
@@ -133,12 +134,12 @@ export default function AnimalCard({
 		animal.photos && animal.photos.length > 0 ? animal.photos[0] : null;
 	const firstPhotoUrl =
 		firstPhoto && organizationId
-			? getAnimalPhotoPublicUrl(
+			? animalPhotoKey(
 					organizationId,
 					animal.id,
 					firstPhoto.url
 			  )
-			: firstPhoto?.url;
+			: "";
 	const ageDisplay = formatAgeForDisplay(animal.date_of_birth);
 	const sexDisplay = animal.sex_spay_neuter_status
 		? formatSexSpayNeuterStatus(animal.sex_spay_neuter_status)
@@ -175,7 +176,7 @@ export default function AnimalCard({
 			<CardFrame preview={preview} to={`/animals/${animal.id}/${slug}`}>
 				<div className="flex items-center gap-3 p-2 text-[#183D47]">
 					{firstPhotoUrl ? (
-						<img src={getThumbnailUrl(firstPhotoUrl)} alt="" loading="lazy"
+						<RecordPhoto src={firstPhotoUrl} alt="" loading="lazy"
 							className="size-16 shrink-0 rounded-lg object-cover" />
 					) : (
 						<span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-lg bg-[#FCE6D1] font-bold text-[#743B1B]">
@@ -202,8 +203,8 @@ export default function AnimalCard({
 			{/* Photo - takes up most of the card */}
 			<div className="relative z-0 w-full aspect-[4/5] bg-gray-100 flex items-center justify-center">
 				{firstPhoto ? (
-					<img
-						src={getThumbnailUrl(firstPhotoUrl || "")}
+					<RecordPhoto
+						src={firstPhotoUrl || ""}
 						alt={animal.name || "Animal photo"}
 						loading="lazy"
 						decoding="async"

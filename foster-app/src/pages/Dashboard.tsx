@@ -1,3 +1,4 @@
+import RecordPhoto from "../components/animals/RecordPhoto";
 import MyCapacity from "../components/dashboard/MyCapacity";
 import RequestOutcomes from "../components/dashboard/RequestOutcomes";
 import FosterContact from "../components/dashboard/FosterContact";
@@ -20,9 +21,8 @@ import {
 import { formatDateForDisplay } from "../lib/metadataUtils";
 import { Link } from "react-router-dom";
 import {
-	getAnimalPhotoPublicUrl,
-	getGroupPhotoPublicUrl,
-	getThumbnailUrl,
+	animalPhotoKey,
+	groupPhotoKey,
 } from "../lib/photoUtils";
 import type {
 	Animal,
@@ -239,7 +239,7 @@ export default function Dashboard() {
 											request.animal.photos[0]?.url || undefined;
 										photo =
 											raw &&
-											getAnimalPhotoPublicUrl(
+											animalPhotoKey(
 												profile.organization_id,
 												request.animal.id,
 												raw
@@ -254,7 +254,7 @@ export default function Dashboard() {
 													?.url || undefined;
 											photo =
 												raw &&
-												getGroupPhotoPublicUrl(
+												groupPhotoKey(
 													profile.organization_id,
 													request.group.id,
 													raw
@@ -274,7 +274,7 @@ export default function Dashboard() {
 																.url
 														: undefined;
 												if (animalPhotoUrl) {
-													photo = getAnimalPhotoPublicUrl(
+													photo = animalPhotoKey(
 														profile.organization_id,
 														animalId,
 														animalPhotoUrl
@@ -296,8 +296,8 @@ export default function Dashboard() {
 												className="flex-shrink-0"
 											>
 												{photo ? (
-													<img
-														src={getThumbnailUrl(photo)}
+													<RecordPhoto
+														src={photo}
 														alt={entityName}
 														loading="lazy"
 														className="w-12 h-12 rounded-md object-cover"

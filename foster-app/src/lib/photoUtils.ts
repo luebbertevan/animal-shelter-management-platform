@@ -24,25 +24,6 @@ const ALLOWED_MIME_TYPES = [
 export const PHOTO_MAX_FILE_SIZE = MAX_FILE_SIZE;
 export const ALLOWED_PHOTO_MIME_TYPES: readonly string[] = ALLOWED_MIME_TYPES;
 
-function isNonHttpUrlScheme(url: string): boolean {
-	return (
-		url.startsWith("data:") ||
-		url.startsWith("blob:") ||
-		url.startsWith("file:")
-	);
-}
-
-function isAbsoluteUrl(url: string): boolean {
-	if (!url) return false;
-	if (isNonHttpUrlScheme(url)) return true;
-	try {
-		const parsed = new URL(url);
-		return parsed.protocol === "http:" || parsed.protocol === "https:";
-	} catch {
-		return false;
-	}
-}
-
 function stripQueryAndHash(value: string): string {
 	// Supabase public URLs may include transforms or cache-busting query params.
 	// For path inference, we only want the base path.
@@ -65,77 +46,28 @@ export function getStoragePathFromPublicUrl(photoUrl: string): string | null {
 	}
 }
 
-/**
- * Normalizes an animal photo URL.
- *
- * Some older records may store only a filename (e.g. `1773...jpg`) or a storage path
- * instead of a full public URL. This function converts those values into a public URL
- * so `<img src>` never becomes a broken relative request.
- */
-export function getAnimalPhotoPublicUrl(
-	organizationId: string,
-	animalId: string,
-	photoUrlOrPathOrFilename: string
-): string {
-	if (!photoUrlOrPathOrFilename) return photoUrlOrPathOrFilename;
-	if (isAbsoluteUrl(photoUrlOrPathOrFilename)) {
-		return photoUrlOrPathOrFilename;
+// Accept only the expected record folder, including legacy references from
+// this project. Never send the browser to a URL supplied in profile data.
+function recordPhotoKey(org: string, folder: "animals" | "groups", id: string, value: string) {
+	if (!org || !id || !/^[a-zA-Z0-9_-]+$/.test(org) || !/^[a-zA-Z0-9_-]+$/.test(id) ||
+		typeof value !== "string" || !value) return "";
+	const base = import.meta.env.VITE_SUPABASE_URL.replace(/\/$/, "") + "/storage/v1/";
+	const legacy = ["object/public/photos/", "render/image/public/photos/"]
+		.map(route => base + route).find(route => value.startsWith(route));
+	const raw = legacy ? stripQueryAndHash(value.slice(legacy.length)) : value;
+	const prefix = org + "/" + folder + "/" + id + "/";
+	if ((legacy || raw.includes("/")) && !raw.startsWith(prefix)) return "";
+	try {
+		const name = decodeURIComponent(raw.startsWith(prefix) ? raw.slice(prefix.length) : raw);
+		if (!name.trim() || /[/\\?#%:]/.test(name) || name === "." || name === "..") return "";
+		return prefix + encodeURIComponent(name);
+	} catch {
+		return "";
 	}
-
-	const fromPublicUrl = getStoragePathFromPublicUrl(photoUrlOrPathOrFilename);
-	if (fromPublicUrl) {
-		return (
-			supabase.storage.from("photos").getPublicUrl(fromPublicUrl).data
-				.publicUrl || photoUrlOrPathOrFilename
-		);
-	}
-
-	const raw = stripQueryAndHash(photoUrlOrPathOrFilename).trim();
-	if (!raw) return photoUrlOrPathOrFilename;
-
-	// If value already looks like a storage path (contains at least one slash),
-	// prefer it as-is.
-	const storagePath = raw.includes("/")
-		? raw
-		: `${organizationId}/animals/${animalId}/${raw}`;
-
-	return (
-		supabase.storage.from("photos").getPublicUrl(storagePath).data.publicUrl ||
-		photoUrlOrPathOrFilename
-	);
 }
 
-/**
- * Normalizes a group photo URL (group-level photos live under `{org}/groups/{groupId}/...`).
- */
-export function getGroupPhotoPublicUrl(
-	organizationId: string,
-	groupId: string,
-	photoUrlOrPathOrFilename: string
-): string {
-	if (!photoUrlOrPathOrFilename) return photoUrlOrPathOrFilename;
-	if (isAbsoluteUrl(photoUrlOrPathOrFilename)) return photoUrlOrPathOrFilename;
-
-	const fromPublicUrl = getStoragePathFromPublicUrl(photoUrlOrPathOrFilename);
-	if (fromPublicUrl) {
-		return (
-			supabase.storage.from("photos").getPublicUrl(fromPublicUrl).data
-				.publicUrl || photoUrlOrPathOrFilename
-		);
-	}
-
-	const raw = stripQueryAndHash(photoUrlOrPathOrFilename).trim();
-	if (!raw) return photoUrlOrPathOrFilename;
-
-	const storagePath = raw.includes("/")
-		? raw
-		: `${organizationId}/groups/${groupId}/${raw}`;
-
-	return (
-		supabase.storage.from("photos").getPublicUrl(storagePath).data.publicUrl ||
-		photoUrlOrPathOrFilename
-	);
-}
+export const animalPhotoKey = (org: string, id: string, value: string) => recordPhotoKey(org, "animals", id, value);
+export const groupPhotoKey = (org: string, id: string, value: string) => recordPhotoKey(org, "groups", id, value);
 
 /**
  * Validates a photo file for UI (returns error message or null). Use before adding to selection.
@@ -151,67 +83,6 @@ export function validatePhotoFile(file: File): string | null {
 	}
 	return null;
 }
-
-/**
- * Resolves `photoUrlOrPathOrFilename` to a plain Storage public URL (`.../storage/v1/object/public/photos/...`).
- * Supabase Image Transformations (`.../render/image/...`) require Pro + dashboard toggle; we always emit object URLs.
- */
-function getOptimizedPublicPhotoUrl(photoUrlOrPathOrFilename: string): string {
-	if (!photoUrlOrPathOrFilename) return photoUrlOrPathOrFilename;
-
-	const storagePath = isAbsoluteUrl(photoUrlOrPathOrFilename)
-		? getStoragePathFromPublicUrl(photoUrlOrPathOrFilename)
-		: stripQueryAndHash(photoUrlOrPathOrFilename).trim();
-
-	// If we can't infer a storage path, fall back to the original URL.
-	if (!storagePath) return photoUrlOrPathOrFilename;
-
-	const { data } = supabase.storage.from("photos").getPublicUrl(storagePath);
-	return data.publicUrl || photoUrlOrPathOrFilename;
-}
-
-// ============================================================================
-// IMAGE OPTIMIZATION UTILITIES
-// ============================================================================
-
-/**
- * Returns the canonical Storage public URL for a photo (`.../object/public/photos/...`).
- * Older DB values may store `.../render/image/public/photos/...` with transform query params — those resolve to the same object path.
- *
- * @param width - Ignored; retained for backward compatibility (transforms disabled without Pro).
- * @param quality - Ignored; default 80 retained for API compatibility only.
- * Use CSS (`object-cover`, max-width) or upload-time compression for display sizing.
- *
- * @param originalUrl - Public URL, render URL, or storage path fragment under `photos/`
- */
-export function getOptimizedImageUrl(
-	originalUrl: string,
-	width?: number,
-	quality: number = 80
-): string {
-	void width;
-	void quality;
-	return getOptimizedPublicPhotoUrl(originalUrl);
-}
-
-/** Card/list thumbnails (same canonical URL as other helpers; sizing is CSS/browser). */
-export function getThumbnailUrl(originalUrl: string): string {
-	return getOptimizedImageUrl(originalUrl, 400, 75);
-}
-
-/** Detail / messaging views (canonical URL). */
-export function getMediumImageUrl(originalUrl: string): string {
-	return getOptimizedImageUrl(originalUrl, 800, 80);
-}
-
-/** Lightbox full view (canonical URL). */
-export function getFullImageUrl(originalUrl: string): string {
-	return getOptimizedImageUrl(originalUrl, 1600, 85);
-}
-
-// ============================================================================
-// CLIENT-SIDE IMAGE COMPRESSION
-// ============================================================================
 
 /**
  * Compresses an image file before upload to reduce file size

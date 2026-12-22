@@ -7,6 +7,59 @@ const path = require("node:path");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const compose = page => page.getByRole("textbox", { name: "Message" });
 
+const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+
+async function checkPhoto(image) {
+	await image.evaluate(img => img.decode());
+	assert.ok((await image.getAttribute("src")).startsWith("blob:"));
+}
+
+async function recordPhotos(origin, staff, home, next, b, lead, listing, db) {
+	const url = origin + "/animals/" + listing.id;
+	await home.goto(url);
+	await button(home, "Update Adoption Photos & Bio").tap();
+	const dialog = home.getByRole("dialog", { name: "Adoption details" });
+	await checkPhoto(dialog.getByAltText("Photo 1", { exact: true }));
+	const story = "Bean likes climbing shelves";
+	await dialog.getByRole("textbox", { name: "Adoption Bio" }).fill(story);
+	await dialog.locator('input[type="file"]').setInputFiles({
+		name: "shelves.png", mimeType: "image/png", buffer: pixel,
+	});
+	await dialog.getByAltText("shelves.png").waitFor();
+	await button(dialog, "Save").tap();
+	await dialog.waitFor({ state: "hidden" });
+	await home.getByText(story, { exact: true }).waitFor();
+	const { rows: [record] } = await db.query("select photos from animals where id=$1", [listing.id]);
+	assert.equal(record.photos.length, 2);
+	const storage = actor => actor.client.storage.from("photos");
+	for (const { url: key } of record.photos) assert.ok((await storage(b).download(key)).error);
+	await staff.goto(url);
+	await staff.getByText(story, { exact: true }).waitFor();
+	const second = button(staff, "Open photo 2");
+	await second.scrollIntoViewIfNeeded();
+	await checkPhoto(second.locator("img"));
+	await second.tap();
+	await checkPhoto(staff.getByAltText("Photo 2 of 2"));
+	await button(staff, "Close lightbox").tap();
+
+	// Publish both members of the seeded pair, then withdraw one. A copied
+	// group object key must stop working on the next household download.
+	const { rows: [group] } = await db.query("select id from animal_groups where id=md5('group')::uuid");
+	const key = listing.organization_id + "/groups/" + group.id + "/shared.png";
+	assert.ok(!(await storage(lead).upload(key, pixel, { contentType: "image/png" })).error);
+	await db.query("update animal_groups set group_photos=$1::jsonb,current_foster_id=null where id=$2",
+		[JSON.stringify([{ url: storage(lead).getPublicUrl(key).data.publicUrl }]), group.id]);
+	assert.ok((await storage(b).download(key)).error);
+	await db.query("update animals set photos='[]'::jsonb,current_foster_id=null,status='in_shelter',foster_visibility='available_now' where group_id=$1", [group.id]);
+	assert.ok((await storage(b).download(key)).data?.size);
+	await next.goto(origin + "/groups/" + group.id);
+	await checkPhoto(next.getByRole("region", { name: "Group details" }).getByAltText("Photo 1 of 1"));
+	await db.query("update animals set foster_visibility='not_visible' where id=md5('a')::uuid");
+	assert.ok((await storage(b).download(key)).error);
+	assert.ok((await storage(lead).download(key)).data?.size);
+	return record.photos;
+}
+
 // Use the actual coordinator form and household responses. Only reassignment
 // itself is driven by the SDK so the three browsers can stay on their agendas.
 async function surgeryHandoff(origin, staff, home, next, a, b, lead, listing) {
@@ -138,7 +191,15 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		assert.equal(await home.getByRole("link", { name: "Add animal" }).count(), 0);
 		const replacement = await phone();
 		await login(replacement, b);
+		const materials = await recordPhotos(origin, staff, home, replacement, b, lead, listing, db);
 		await surgeryHandoff(origin, staff, home, replacement, a, b, lead, listing);
+		for (const { url: key } of materials) {
+			assert.ok((await a.client.storage.from("photos").download(key)).error);
+			assert.ok((await b.client.storage.from("photos").download(key)).data?.size);
+		}
+		await replacement.goto(origin + "/animals/" + listing.id);
+		await checkPhoto(replacement.getByRole("region", { name: "Animal details" }).getByAltText("Photo 1 of 2"));
+		console.log("Record photos passed with private adoption uploads, group visibility and reassignment");
 		await replacement.context().close();
 
 		await home.goto(origin + "/chat");
@@ -158,7 +219,6 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 			await route.abort();
 		});
 		// A synthetic one-pixel PNG. Interrupt the message, not the upload.
-		const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 		let uploads = 0;
 		home.on("request", request => {
 			if (request.method() === "POST" && request.url().startsWith(api + "/storage/v1/object/photos/")) uploads++;

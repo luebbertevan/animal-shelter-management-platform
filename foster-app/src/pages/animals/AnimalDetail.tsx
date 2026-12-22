@@ -1,3 +1,4 @@
+import RecordPhoto from "../../components/animals/RecordPhoto";
 import { AnimalListing } from "../../components/fosters/ListingDetails";
 import FosterPreview from "../../components/fosters/FosterPreview";
 import { fetchGroupById } from "../../lib/groupQueries";
@@ -38,7 +39,7 @@ import RequestDecisions from "../../components/fosters/RequestDecisions";
 import { isOffline } from "../../lib/errorUtils";
 import { DETAIL_HEADER_BOTTOM } from "../../constants/detailPageLayout";
 import { calculateAgeFromDOB, formatBirthday } from "../../lib/ageUtils";
-import { getAnimalPhotoPublicUrl, getThumbnailUrl } from "../../lib/photoUtils";
+import { animalPhotoKey } from "../../lib/photoUtils";
 import {
 	formatDateForDisplay,
 	hasMeaningfulUpdate,
@@ -356,7 +357,7 @@ export default function AnimalDetail() {
 	// Extract photo URLs for lightbox (normalize legacy filename/path values)
 	const photoUrls =
 		animal.photos?.map((photo) =>
-			getAnimalPhotoPublicUrl(
+			animalPhotoKey(
 				profile.organization_id,
 				animal.id,
 				photo.url
@@ -852,15 +853,15 @@ export default function AnimalDetail() {
 											key={index}
 											className="relative group"
 										>
-											<img
-												src={getThumbnailUrl(url)}
+											<button type="button" aria-label={`Open photo ${index + 1}`} onClick={() => handlePhotoClick(index)}
+												className="block rounded-lg focus-visible:outline-2 focus-visible:outline-[#216960]">
+											<RecordPhoto
+												src={url}
 												alt={`Photo ${index + 1}`}
 												loading="lazy"
 												className="w-20 h-20 object-cover rounded border border-gray-300 cursor-pointer hover:opacity-90 transition-opacity"
-												onClick={() =>
-													handlePhotoClick(index)
-												}
 											/>
+											</button>
 										</div>
 									))}
 								</div>

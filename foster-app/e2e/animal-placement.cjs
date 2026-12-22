@@ -372,3 +372,42 @@ test("read-only details hide stale care, recover with a fresh listing and disapp
 	assert.equal(await dialog.locator("img").count(), 0);
 	assert.deepEqual(writes, []);
 });
+
+test("record photos reject foreign references, retry privately and release the lightbox URL", async t => {
+	const { page, animal, button } = await openAnimal(t, "foster", false, false, "listing");
+	const requests = [];
+	let allow = false;
+	await page.route("**/storage/v1/**", route => {
+		const req = route.request();
+		requests.push([new URL(req.url()).pathname, !!req.headers().authorization]);
+		if (!allow) return route.fulfill({ status: 403, json: { message: "Private failure details" } });
+		return route.fulfill({ contentType: "image/png", body: Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") });
+	});
+	const detail = page.getByRole("region", { name: "Animal details" });
+	const base = "https://pilot.invalid/storage/v1/";
+	for (const url of ["other/animals/solo/a.png", "rescue/animals/other/a.png",
+		"https://else.invalid/storage/v1/object/public/photos/rescue/animals/solo/a.png",
+		"data:image/jpeg;base64,AAA", "rescue/animals/solo/%2E%2E%2Fa.png", "%ZZ"]) {
+		animal.photos = [{ url }];
+		await page.reload();
+		await detail.getByLabel("Photo unavailable").waitFor();
+	}
+	assert.deepEqual(requests, []);
+	animal.photos = [{ url: base + "render/image/public/photos/rescue/animals/solo/bean.png?width=120" }];
+	await page.reload();
+	await detail.getByLabel("Photo unavailable").click();
+	await button("Retry photo").waitFor();
+	assert.doesNotMatch(await page.locator("body").innerText(), /Private failure details/);
+	allow = true;
+	await button("Retry photo").click();
+	const url = await page.getByAltText("Photo 1 of 1").evaluate(async img => {
+		await img.decode();
+		return img.src;
+	});
+	assert.match(url, /^blob:/);
+	assert.deepEqual(requests, Array(3).fill(["/storage/v1/object/photos/rescue/animals/solo/bean.png", true]));
+	await page.keyboard.press("Escape");
+	await button("Close lightbox").waitFor({ state: "detached" });
+	assert.equal(await page.evaluate(src => fetch(src).then(() => true, () => false), url), false);
+});

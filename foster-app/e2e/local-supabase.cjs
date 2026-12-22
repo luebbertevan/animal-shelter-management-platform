@@ -24,8 +24,34 @@ function schema() {
 		insert into storage.buckets(id,name,public) values ('photos','photos',false);
 		create policy fixture_upload on storage.objects for insert to authenticated
 			with check (bucket_id='photos' and owner_id=auth.uid()::text);
-		create policy fixture_read on storage.objects for select to authenticated
-			using (bucket_id='photos' and owner_id=auth.uid()::text);
+		-- Disposable audiences only. Record photos require a saved reference,
+		-- even for the uploader. Storage checks access on every new request.
+		create policy fixture_record_photos on storage.objects for select to authenticated
+		using (bucket_id='photos' and exists (
+			select from public.profiles me where me.id=auth.uid() and (
+				exists (select from public.animals a
+					where a.organization_id=me.organization_id and a.archived_at is null
+					and storage.objects.name like a.organization_id::text || '/animals/' || a.id::text || '/%'
+					and exists (select from jsonb_array_elements(a.photos) item
+						where item->>'url' in (storage.objects.name,
+							'http://127.0.0.1:54321/storage/v1/object/public/photos/' || storage.objects.name))
+					and (me.role='coordinator' or a.current_foster_id=me.id
+						or a.foster_visibility in ('available_now','available_future')))
+				or exists (select from public.animal_groups g
+					where g.organization_id=me.organization_id and g.archived_at is null
+					and storage.objects.name like g.organization_id::text || '/groups/' || g.id::text || '/%'
+					and exists (select from jsonb_array_elements(g.group_photos) item
+						where item->>'url' in (storage.objects.name,
+							'http://127.0.0.1:54321/storage/v1/object/public/photos/' || storage.objects.name))
+					and (me.role='coordinator' or g.current_foster_id=me.id or (
+						cardinality(g.animal_ids)>0 and not exists (
+							select from unnest(g.animal_ids) member_id
+							where not exists (select from public.animals a
+								where a.id=member_id and a.organization_id=g.organization_id
+								and a.group_id=g.id and a.archived_at is null
+								and a.foster_visibility in ('available_now','available_future'))))))
+			)
+		));
 		-- The disposable fixture has no historical chat schema. Exercise the
 		-- intended audience without installing policies in a hosted project.
 		alter table public.messages add column created_at timestamptz default clock_timestamp(),
@@ -261,12 +287,17 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	}
 	const photo = listing.organization_id + "/animals/" + listing.id + "/demo.png";
 	const storage = home => home.client.storage.from("photos");
-	await ok(storage(a).upload(photo, Buffer.from("synthetic"), { contentType: "image/png" }));
-	assert.equal(await (await ok(storage(a).download(photo))).text(), "synthetic");
+	const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+	await ok(storage(a).upload(photo, pixel, { contentType: "image/png" }));
+	assert.ok((await storage(a).download(photo)).error, "Unlinked upload");
 	assert.ok((await storage(b).download(photo)).error);
 	const { stamp } = (await db.query("select updated_at::text stamp from animals where id=$1", [listing.id])).rows[0];
 	assert.equal(await ok(a.client.rpc("save_foster_materials", { p_org: listing.organization_id, p_id: listing.id,
 		p_version: stamp, p_bio: "Synthetic", p_remove: [], p_add: [photo] })), listing.id);
+	assert.deepEqual(Buffer.from(await (await ok(storage(a).download(photo))).arrayBuffer()), pixel);
+	assert.ok((await storage(b).download(photo)).error);
+	assert.ok((await ok(storage(lead).download(photo))).size);
+	assert.ok(!(await fetch(storage(a).getPublicUrl(photo).data.publicUrl)).ok);
 	for (let i = 0; i < 60 && !seen.some(row => row.status === "approved"); i++) await delay(250);
 	await delay(500);
 	assert.deepEqual(inserts, [chosen.id]);
