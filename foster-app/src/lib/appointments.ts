@@ -1,6 +1,6 @@
 import { supabase } from "./supabase";
 import { parseAppointmentTime } from "./appointmentTime";
-import { matchesAppointment, type Appointment } from "./appointmentReceipt";
+import { appointmentKinds, matchesAppointment, type Appointment } from "./appointmentReceipt";
 export { appointmentKinds, type Appointment } from "./appointmentReceipt";
 
 export async function loadAgenda(org: string, fosterId?: string) {
@@ -12,6 +12,11 @@ export async function loadAgenda(org: string, fosterId?: string) {
 	if (fosterId) query = query.eq("foster_id", fosterId);
 	const { data, error } = await query;
 	if (error || !Array.isArray(data) || data.some(row =>
+		!row || !row.id || !row.foster_id || !Number.isSafeInteger(row.revision) || row.revision < 1 ||
+		!Object.hasOwn(appointmentKinds, row.kind) ||
+		!["scheduled", "confirmed", "change_requested", "cancelled"].includes(row.status) ||
+		(row.kind === "surgery") !== !!row.animal_id ||
+		typeof row.location !== "string" || typeof row.starts_at !== "string" ||
 		typeof row.placement_review !== "boolean" || !Number.isFinite(Date.parse(row.starts_at)) ||
 		row.organization_id !== org || (fosterId && row.foster_id !== fosterId)
 	)) throw new Error("Unable to load appointments.");

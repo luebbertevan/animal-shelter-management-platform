@@ -157,6 +157,16 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 			committed = (await route.fetch()).ok();
 			await route.abort();
 		});
+		// A synthetic one-pixel PNG. Interrupt the message, not the upload.
+		const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+		let uploads = 0;
+		home.on("request", request => {
+			if (request.method() === "POST" && request.url().startsWith(api + "/storage/v1/object/photos/")) uploads++;
+		});
+		await home.locator('input[type="file"]').setInputFiles({
+			name: "synthetic-original.png", mimeType: "image/png", buffer: pixel,
+		});
+		await home.getByRole("button", { name: /^Remove/ }).waitFor();
 		await compose(home).fill(question);
 		await button(home, "Send").tap();
 		await button(home, "Retry").waitFor();
@@ -165,6 +175,23 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		await home.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value === "");
 		await staff.getByText(question, { exact: true }).waitFor();
 		assert.equal(posts, 2);
+		assert.equal(uploads, 1);
+		const image = page => button(page, "Open photo 1").locator("img");
+		await image(staff).waitFor();
+		await button(staff, "Open photo 1").tap();
+		const full = staff.getByRole("img", { name: "Photo 1 of 1" });
+		await full.waitFor();
+		assert.ok(await full.evaluate(async img => { await img.decode(); return img.src.startsWith("blob:") && img.naturalWidth === 1; }));
+		await button(staff, "Close lightbox").tap();
+		const key = (await db.query("select photo_urls[1] as key from messages where content=$1", [question])).rows[0].key;
+		assert.ok(key.startsWith(listing.organization_id + "/messages/" + thread.split("/").pop() + "/"));
+		assert.ok(!key.includes("synthetic-original"));
+		const photos = actor => actor.client.storage.from("photos");
+		assert.ok((await photos(b).download(key)).error);
+		assert.ok(!(await fetch(photos(a).getPublicUrl(key).data.publicUrl)).ok);
+		const originalURL = await image(home).getAttribute("src");
+		const readable = () => home.evaluate(url => fetch(url).then(r => r.ok).catch(() => false), originalURL);
+		assert.ok(await readable());
 
 		// Interrupt only the first tag write. All reads and subsequent writes
 		// use PostgREST with the coordinator's own access token.
@@ -194,6 +221,8 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		await login(next, b);
 		await home.getByRole("link", { name: "Open my chat" }).waitFor();
 		assert.equal(await compose(home).count(), 0);
+		assert.equal(await readable(), false);
+		console.log("Private chat photos passed authenticated access, interrupted send, denial and switch cleanup");
 		await home.getByRole("link", { name: "Open my chat" }).tap();
 		await compose(home).waitFor();
 		assert.notEqual(home.url(), thread);

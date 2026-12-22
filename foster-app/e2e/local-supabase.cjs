@@ -62,6 +62,14 @@ function schema() {
 			using (exists (select from public.messages m where m.id=message_links.message_id));
 		create policy fixture_attach on public.message_links for insert to authenticated
 			with check (exists (select from public.messages m where m.id=message_links.message_id and m.sender_id=auth.uid()));
+		-- A recipient only receives a chat object linked to a message they
+		-- can already read. This isolated fixture makes no hosted policy changes.
+		create policy fixture_chat_photo on storage.objects for select to authenticated
+			using (bucket_id='photos' and exists (
+				select from public.messages m join public.conversations c on c.id=m.conversation_id
+				where storage.objects.name = any(m.photo_urls)
+				and storage.objects.name like c.organization_id::text || '/messages/' || c.id::text || '/%'
+			));
 		alter publication supabase_realtime add table public.foster_requests, public.messages;
 		notify pgrst, 'reload schema';
 		commit;`;

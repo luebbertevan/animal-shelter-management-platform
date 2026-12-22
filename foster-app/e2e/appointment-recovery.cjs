@@ -210,6 +210,7 @@ test("failed polling marks the schedule unknown and blocks stale actions until r
 	await badge(home, "Schedule, status unavailable").waitFor();
 	await button(home, "Retry").waitFor();
 	assert.ok(await button(home, "Confirm").isDisabled());
+	assert.doesNotMatch(await home.locator("main").innerText(), /Clinic|Bean/);
 	state.failReads = false;
 	await button(home, "Retry").click();
 	await button(home, "Retry").waitFor({ state: "hidden" });
@@ -418,4 +419,25 @@ test("a malformed appointment time cannot leave an actionable or empty schedule"
 	await button(home, "Retry").click();
 	await button(home, "Confirm").waitFor();
 	assert.equal(state.writes.length, 0);
+});
+
+test("a pending change is distinct from a new time, including after reload", async t => {
+	const { session } = await setup(t);
+	const home = await session("home");
+	await button(home, "Request change").click();
+	const guidance = home.getByText(/The time hasn’t changed/);
+	await guidance.waitFor();
+	await home.reload();
+	await guidance.waitFor();
+	await button(home, "Confirm").click();
+	await home.getByText("Confirmed", { exact: true }).waitFor();
+	assert.equal(await guidance.count(), 0);
+});
+
+test("malformed appointment details never appear or offer actions", async t => {
+	const { session } = await setup(t, [{ ...slot, animal_id: null }]);
+	const page = await session("home");
+	await button(page, "Retry").waitFor();
+	assert.doesNotMatch(await page.locator("main").innerText(), /Clinic|Bean/);
+	assert.equal(await button(page, "Confirm").count(), 0);
 });

@@ -357,7 +357,7 @@ function uploadFile(image: File) {
  * @param file - The file to upload
  * @param organizationId - The organization ID (UUID string)
  * @param conversationId - The conversation ID (UUID string)
- * @returns Promise resolving to the public URL of the uploaded photo
+ * @returns Storage key for authenticated chat downloads
  * @throws Error if upload fails or file is invalid
  */
 export async function uploadPhoto(
@@ -380,7 +380,7 @@ export async function uploadPhoto(
 		const { data, error } = await supabase.storage
 			.from("photos")
 			.upload(storagePath, photo, {
-				cacheControl: CACHE_CONTROL_MAX_AGE, // Cache for 1 year (immutable)
+				cacheControl: "0",
 				upsert: false, // Don't overwrite existing files
 			});
 
@@ -421,16 +421,8 @@ export async function uploadPhoto(
 			throw new Error("Upload succeeded but no data returned");
 		}
 
-		// Get public URL for the uploaded file
-		const {
-			data: { publicUrl },
-		} = supabase.storage.from("photos").getPublicUrl(storagePath);
-
-		if (!publicUrl) {
-			throw new Error("Failed to get public URL for uploaded photo");
-		}
-
-		return publicUrl;
+		// The message stores no access token or public URL.
+		return storagePath;
 	} catch (error) {
 		// Re-throw validation errors as-is (from validateFile function)
 		if (

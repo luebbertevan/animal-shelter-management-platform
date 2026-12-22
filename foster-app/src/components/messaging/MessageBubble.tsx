@@ -1,10 +1,8 @@
-import { useState } from "react";
-import PhotoLightbox from "./PhotoLightbox";
+import ChatPhotos from "./ChatPhotos";
 import AnimalCard from "../animals/AnimalCard";
 import GroupCard from "../animals/GroupCard";
 import type { LifeStage, MessageTagWithEntity, PhotoMetadata } from "../../types";
 import { TAG_TYPES } from "../../types";
-import { getMediumImageUrl } from "../../lib/photoUtils";
 
 interface MessageBubbleProps {
 	message: {
@@ -29,7 +27,8 @@ interface MessageBubbleProps {
 		{ photos?: PhotoMetadata[]; life_stage?: LifeStage }
 	>;
 	/** Organization ID (used to normalize legacy animal photo values in tag cards). */
-	organizationId?: string;
+	organizationId: string;
+	conversationId: string;
 }
 
 /**
@@ -74,38 +73,15 @@ export default function MessageBubble({
 	isLastInGroup = true,
 	animalDataMap,
 	organizationId,
+	conversationId,
 }: MessageBubbleProps) {
-	const [imageErrors, setImageErrors] = useState<Set<string>>(new Set());
-	const [imageLoadStates, setImageLoadStates] = useState<
-		Map<string, boolean>
-	>(new Map());
-	const [lightboxOpen, setLightboxOpen] = useState(false);
-	const [lightboxIndex, setLightboxIndex] = useState(0);
-
 	const timestamp = formatTimestamp(message.created_at);
 
-	const photoUrls = message.photo_urls || [];
+	const photoUrls = Array.isArray(message.photo_urls) ? message.photo_urls : [];
 	const hasPhotos = photoUrls.length > 0;
 	const hasContent = message.content.trim().length > 0;
 	const tags = message.tags || [];
 	const hasTags = tags.length > 0;
-
-	const handleImageLoad = (url: string) => {
-		setImageLoadStates((prev: Map<string, boolean>) => {
-			const updated = new Map(prev);
-			updated.set(url, true);
-			return updated;
-		});
-	};
-
-	const handleImageError = (url: string) => {
-		setImageErrors((prev: Set<string>) => new Set(prev).add(url));
-	};
-
-	const handlePhotoClick = (index: number) => {
-		setLightboxIndex(index);
-		setLightboxOpen(true);
-	};
 
 	return (
 		<div
@@ -139,100 +115,8 @@ export default function MessageBubble({
 				</div>
 			)}
 
-			{/* Photos - outside message bubble to avoid width constraints */}
-			{hasPhotos && (
-				<div
-					className={`w-full mt-2 ${
-						isOwnMessage ? "flex justify-end" : "flex justify-start"
-					}`}
-				>
-					<div
-						className={`flex flex-wrap ${
-							isOwnMessage
-								? "max-w-[85%] sm:max-w-[75%] justify-end"
-								: "max-w-[85%] sm:max-w-[75%] justify-start"
-						}`}
-					>
-						{photoUrls.length > 1 && (
-							<div
-								className={`w-full text-xs mb-1 ${
-									isOwnMessage ? "text-right" : "text-left"
-								} text-gray-500`}
-							>
-								{photoUrls.length} photos
-							</div>
-						)}
-						<div
-							className={`grid gap-1.5 ${
-								photoUrls.length === 1
-									? "grid-cols-1"
-									: photoUrls.length === 2
-									? "grid-cols-2"
-									: photoUrls.length === 3
-									? "grid-cols-2 sm:grid-cols-3"
-									: photoUrls.length === 4
-									? "grid-cols-2 sm:grid-cols-4"
-									: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
-							}`}
-						>
-							{photoUrls.map((url, index) => {
-								const isLoading = !imageLoadStates.get(url);
-								const hasError = imageErrors.has(url);
-
-								return (
-									<div
-										key={`${url}-${index}`}
-										className="relative aspect-square rounded-xl overflow-hidden bg-gray-100 w-full max-w-[250px]"
-									>
-										{isLoading && !hasError && (
-											<div className="absolute inset-0 flex items-center justify-center">
-												<div className="animate-spin rounded-full h-6 w-6 border-2 border-gray-300 border-t-teal-500"></div>
-											</div>
-										)}
-										{hasError ? (
-											<div className="absolute inset-0 flex items-center justify-center bg-gray-200">
-												<svg
-													className="h-8 w-8 text-gray-400"
-													fill="none"
-													viewBox="0 0 24 24"
-													stroke="currentColor"
-												>
-													<path
-														strokeLinecap="round"
-														strokeLinejoin="round"
-														strokeWidth={2}
-														d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
-													/>
-												</svg>
-											</div>
-										) : (
-											<img
-												src={getMediumImageUrl(url)}
-												alt={`Photo ${index + 1}`}
-												loading="lazy"
-												className={`w-full h-full object-cover cursor-pointer ${
-													isLoading
-														? "opacity-0"
-														: "opacity-100"
-												} transition-opacity duration-200 hover:opacity-90`}
-												onLoad={() =>
-													handleImageLoad(url)
-												}
-												onError={() =>
-													handleImageError(url)
-												}
-												onClick={() =>
-													handlePhotoClick(index)
-												}
-											/>
-										)}
-									</div>
-								);
-							})}
-						</div>
-					</div>
-				</div>
-			)}
+			{hasPhotos && <ChatPhotos key={JSON.stringify([organizationId, conversationId, photoUrls])}
+				photos={photoUrls} organizationId={organizationId} conversationId={conversationId} />}
 
 			{/* Tags - outside message bubble to avoid width constraints */}
 			{hasTags && (
@@ -317,17 +201,6 @@ export default function MessageBubble({
 				>
 					{timestamp}
 				</div>
-			)}
-
-			{/* Photo Lightbox */}
-			{hasPhotos && (
-				<PhotoLightbox
-					key={`${lightboxIndex}-${lightboxOpen}`}
-					photos={photoUrls}
-					initialIndex={lightboxIndex}
-					isOpen={lightboxOpen}
-					onClose={() => setLightboxOpen(false)}
-				/>
 			)}
 		</div>
 	);

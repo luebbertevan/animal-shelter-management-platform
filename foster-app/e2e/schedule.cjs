@@ -123,6 +123,9 @@ async function check(browser, role) {
 		await page.getByLabel("Date and time (Mountain)").fill("2099-01-20T08:30");
 		await page.getByLabel("Location", { exact: true }).fill("Clinic");
 		await widths();
+		await page.setViewportSize({ width: 320, height: 568 });
+		const save = await button("Save appointment").boundingBox();
+		assert.ok(save.height >= 44 && save.y + save.height <= 568);
 		await button("Save appointment").click();
 	}
 	await page.getByText("Surgery · Bean").waitFor();

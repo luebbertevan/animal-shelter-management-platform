@@ -30,11 +30,11 @@ const statusLabel = {
 	cancelled: "Cancelled",
 };
 const button =
-	"min-h-11 rounded-lg px-3 text-sm font-semibold border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50";
+	"min-h-11 rounded-lg px-3 text-sm font-semibold border border-[#96B1AE] bg-white hover:bg-[#EFF6F4] disabled:opacity-50";
 const primary =
-	"min-h-11 rounded-lg px-4 text-sm font-semibold bg-pink-700 text-white hover:bg-pink-800 disabled:opacity-50";
+	"min-h-11 rounded-lg px-4 text-sm font-semibold bg-[#183D47] text-white hover:bg-[#285965] disabled:opacity-50";
 const field =
-	"block w-full min-w-0 min-h-11 mt-1 rounded-lg border border-gray-300 bg-white px-2 text-base font-normal";
+	"block w-full min-w-0 min-h-11 mt-1 rounded-lg border border-[#96B1AE] bg-white px-2 text-base font-normal focus-visible:outline-[#216960]";
 
 function BookingForm({
 	existing,
@@ -59,18 +59,18 @@ function BookingForm({
 	);
 	return (
 		<form
-			className="rounded-xl border border-gray-200 bg-white p-4 mb-6"
+			className="rounded-xl border border-[#CFDED9] bg-white p-3 mb-3 sm:p-4"
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!blocked && !pending) save(new FormData(event.currentTarget), bookingId);
 			}}
 		>
-			<h2 className="text-lg font-semibold mb-4">
+			<h2 className="text-lg font-semibold mb-2">
 				{existing ? "Reschedule appointment" : "New appointment"}
 			</h2>
 			<fieldset
 				disabled={pending}
-				className="grid sm:grid-cols-2 gap-4 text-sm font-medium min-w-0"
+				className="grid sm:grid-cols-2 gap-2 sm:gap-3 text-sm font-medium min-w-0"
 			>
 				<label>
 					Appointment type
@@ -124,7 +124,7 @@ function BookingForm({
 							</option>
 							{animals.map((a) => (
 								<option key={a.id} value={a.id}>
-									{a.name}
+									{a.name || "Unnamed animal"}
 								</option>
 							))}
 						</select>
@@ -174,7 +174,7 @@ function ScheduleError({ message }: { message: string }) {
 		notice.current?.focus({ preventScroll: true });
 		notice.current?.scrollIntoView({ block: "center" });
 	}, [message]);
-	return <p ref={notice} tabIndex={-1} role="alert" className="my-3 rounded-lg bg-red-50 p-3 text-red-800">{message}</p>;
+	return <p ref={notice} tabIndex={-1} role="alert" className="sm:col-span-2 my-3 rounded-lg bg-red-50 p-3 text-red-800">{message}</p>;
 }
 
 type ScheduleAction =
@@ -262,17 +262,15 @@ export default function Schedule() {
 	const handoffs = rows.filter(row => appointmentAction(row) === "placement").length;
 
 	return (
-		<main className="mx-auto max-w-3xl px-4 py-6 sm:py-10 text-gray-900">
-			<header className="flex flex-wrap items-center justify-between gap-3 mb-6">
-				<div>
-					<h1 className="text-2xl font-semibold tracking-tight">
-						{isCoordinator ? "Schedule" : "My schedule"}
-					</h1>
-					<p className="text-sm text-gray-600">All times are Mountain time.</p>
-				</div>
+		<main className="mx-auto min-h-[calc(100dvh-5rem)] max-w-4xl bg-[#FCFAF6] px-3 py-3 sm:p-5 text-[#183D47]">
+			<header className={editor ? "sr-only" : "grid grid-cols-[1fr_auto] items-center gap-x-1 mb-2"}>
+				<h1 className="border-l-4 border-[#EAA977] pl-2 text-xl sm:text-2xl font-semibold tracking-tight">
+					{isCoordinator ? "Schedule" : "My schedule"}
+				</h1>
+				<p className="col-span-2 row-start-2 text-sm text-[#49686D]">All times are Mountain time.</p>
 				{isCoordinator && !editor && (
 					<button
-						className={primary}
+						className={primary + " col-start-2 row-start-1 px-2! sm:px-4!"}
 						disabled={missingDetails || unavailable || action.isPending}
 						onClick={() => open("new")}
 					>
@@ -318,13 +316,13 @@ export default function Schedule() {
 				/>
 			)}
 			{action.error && !errorRow && <ScheduleError message={action.error.message} />}
-			<div role="group" aria-label="Schedule view" className="flex flex-wrap gap-x-4 border-b border-gray-200">
+			<div role="group" aria-label="Schedule view" className="grid grid-cols-[1fr_1.25fr_0.7fr] rounded-xl bg-[#E5EEEA] p-1 sm:flex sm:gap-1">
 				{views.map(([value, label]) => (
 					<button
 						key={value}
 						aria-pressed={view === value}
 						disabled={action.isPending}
-						className="min-h-11 min-w-11 font-semibold text-sm border-b-2 border-transparent aria-pressed:border-pink-700 aria-pressed:text-pink-700"
+						className="min-h-11 min-w-11 rounded-lg px-0.5 sm:px-4 font-semibold text-sm hover:bg-white/60 aria-pressed:bg-white aria-pressed:shadow-sm"
 						onClick={() => {
 							if (!editor) action.reset();
 							setView(value);
@@ -341,12 +339,12 @@ export default function Schedule() {
 				</p>
 			)}
 			{isCoordinator && !history && !unavailable && handoffs > 0 && (
-				<p role="status" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+				<p role="status" className="mt-2 border-l-4 border-[#EAA977] pl-2 text-sm font-semibold text-[#863B21]">
 					{handoffs === 1 ? "1 surgery needs" : `${handoffs} surgeries need`} placement review
 				</p>
 			)}
 			{!history && !unavailable && needsAction > 0 && (
-				<p role="status" className="mt-4 rounded-lg bg-pink-50 p-3 text-sm font-medium text-pink-900">
+				<p role="status" className="mt-2 border-l-4 border-[#EAA977] pl-2 text-sm font-semibold text-[#863B21]">
 					{isCoordinator
 						? `${needsAction} change request${needsAction === 1 ? "" : "s"} to review`
 						: `${needsAction} appointment${needsAction === 1 ? "" : "s"} awaiting your response`}
@@ -358,13 +356,13 @@ export default function Schedule() {
 				</p>
 			)}
 			{!unavailable && !rows.length && (
-				<p className="py-8 text-gray-600">
+				<p className="py-6 text-[#49686D]">
 					{view === "attention"
 						? (isCoordinator ? "No appointments need review." : "No appointments need confirmation.")
 						: history ? "No past appointments." : "No upcoming appointments."}
 				</p>
 			)}
-			<ul className="divide-y divide-gray-200">
+			<ul className="mt-2 divide-y divide-[#CFDED9] rounded-xl bg-white">
 				{rows.map((row) => {
 					const animal = participants.data?.animals.find(
 						(a) => a.id === row.animal_id
@@ -376,37 +374,43 @@ export default function Schedule() {
 					const currentFoster = participants.data?.fosters.find(f => f.id === animal?.current_foster_id);
 					const placementUnknown = row.kind === "surgery" &&
 						(missingDetails || animal?.current_foster_id !== row.foster_id);
-					const hideDetails = !isCoordinator && (row.placement_review || placementUnknown);
+					const hideDetails = !isCoordinator && (unavailable || row.placement_review || placementUnknown);
 					const title = appointmentKinds[row.kind] +
 						(row.animal_id && !hideDetails ? " · " + (animal?.name || "Animal unavailable") : "");
 					const time = timeFormat.format(new Date(row.starts_at));
 					return (
-						<li key={row.id + ":" + row.revision} className="py-5 [overflow-wrap:anywhere]">
-							<div className="flex flex-wrap items-baseline justify-between gap-2">
-								<h2 className="font-semibold text-lg">
+						<li key={row.id + ":" + row.revision} className="px-2 py-3 sm:px-4 [overflow-wrap:anywhere] sm:grid sm:grid-cols-[1fr_auto] sm:items-center sm:gap-x-3">
+							<div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-0.5 sm:justify-start sm:gap-x-3">
+								<h2 className="font-semibold text-base sm:text-lg">
 									{title}
 								</h2>
 								<span
-									className={
-										!review && row.status === "confirmed"
-											? "text-sm text-emerald-800"
-											: "text-sm font-medium text-pink-800"
-									}
+									className={"rounded-full px-2 py-0.5 text-xs font-semibold " + (
+										review || row.status === "change_requested" ? "bg-[#FCE6D1] text-[#803619]"
+											: row.status === "confirmed" ? "bg-[#DCEEE8] text-[#15534B]"
+											: row.status === "cancelled" ? "bg-gray-100 text-gray-700"
+											: "bg-[#EDF3F4] text-[#335861]"
+									)}
 								>
 									{review ? "Placement changed" : statusLabel[row.status]}
 								</span>
 							</div>
-							<time dateTime={row.starts_at}>
+							<time className="block font-medium tabular-nums sm:col-start-1" dateTime={row.starts_at}>
 								{time}
 							</time>
-							{!hideDetails && <p className="text-gray-600">{row.location}</p>}
+							{!hideDetails && <p className="text-sm text-[#49686D] sm:col-start-1">{row.location}</p>}
+							{!isCoordinator && !hideDetails && !history && row.status === "change_requested" && (
+								<p className="mt-1 text-sm text-[#803619] sm:col-start-1">
+									The time hasn’t changed. Confirm only if it works for you now.
+								</p>
+							)}
 							{isCoordinator && (
-								<p className="text-gray-600">
+								<p className="text-sm text-[#49686D] sm:col-start-1">
 									{review && "Originally booked with "}{foster?.full_name || "Foster name unavailable"}
 								</p>
 							)}
 							{review && !history && (
-								<div className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+								<div className="sm:col-span-2 mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
 									{isCoordinator ? (
 										<>
 											<p className="font-semibold">
@@ -424,13 +428,13 @@ export default function Schedule() {
 								</div>
 							)}
 							{!review && !history && row.status !== "cancelled" && placementUnknown && (
-								<p className="mt-2 text-sm text-amber-900">Placement could not be verified. Check with the coordinator.</p>
+								<p className="sm:col-span-2 mt-2 text-sm text-amber-900">Placement could not be verified. Check with the coordinator.</p>
 							)}
 							{action.error && errorRow?.id === row.id && <ScheduleError message={action.error.message} />}
 							{!history && row.status !== "cancelled" && !editor && (isCoordinator || (!review && !placementUnknown)) && (
 								<fieldset
 									aria-label={[title, time, foster?.full_name, !hideDetails && row.location].filter(Boolean).join(", ")}
-									className="flex min-w-0 flex-wrap gap-2 mt-3"
+									className="flex min-w-0 flex-wrap gap-1.5 mt-2 sm:col-start-2 sm:row-start-1 sm:row-span-3 sm:max-w-72 sm:justify-end sm:mt-0"
 									disabled={action.isPending || unavailable}
 								>
 									{isCoordinator ? (

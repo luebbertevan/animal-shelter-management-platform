@@ -387,6 +387,7 @@ export default function MessageList({
 
 				return (
 					<MessageBubble
+						conversationId={conversationId}
 						key={message.id}
 						message={{
 							id: message.id,

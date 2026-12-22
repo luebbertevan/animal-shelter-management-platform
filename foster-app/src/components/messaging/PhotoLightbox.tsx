@@ -151,7 +151,8 @@ export default function PhotoLightbox({
 
 	if (!isOpen || photos.length === 0) return null;
 
-	const currentPhoto = getFullImageUrl(photos[currentIndex]);
+	const source = photos[currentIndex];
+	const currentPhoto = source.startsWith("blob:") ? source : getFullImageUrl(source);
 
 	return (
 		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-90 transition-opacity duration-200">

@@ -658,3 +658,58 @@ test("message history failure hides server diagnostics", async t => {
 	await page.getByText(/Could not verify the messages/).waitFor();
 	assert.doesNotMatch(await page.locator("body").innerText(), /Private database detail/);
 });
+
+const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+
+async function withPhotos(t, paths) {
+	const { page } = await openChat(t, 320, "foster");
+	const reads = [];
+	let denied = true;
+	await page.route("**/rest/v1/messages?*", route => route.fulfill({ json: [{
+		id: "initial", conversation_id: "a", sender_id: "other", content: "Carrier",
+		created_at: "2026-01-01T12:00:00Z", photo_urls: paths, message_links: [],
+	}] }));
+	await page.route("**/storage/v1/**", route => {
+		const path = new URL(route.request().url()).pathname;
+		reads.push(path);
+		if (denied && path.endsWith("private.png")) return route.fulfill({ status: 403, json: { message: "Staff only" } });
+		return route.fulfill({ contentType: "image/png", body: pixel });
+	});
+	await page.reload();
+	await page.getByText("Carrier", { exact: true }).waitFor();
+	return { page, reads, allow: () => { denied = false; } };
+}
+
+test("chat uses authenticated object reads for new and legacy photos, with a private retry and keyboard viewer", async t => {
+	const { page, reads, allow } = await withPhotos(t, [
+		"rescue/messages/a/private.png",
+		"https://fixture.invalid/storage/v1/object/public/photos/rescue/messages/a/old.png",
+		"https://fixture.invalid/storage/v1/render/image/public/photos/rescue/messages/a/tiny.png?width=20",
+	]);
+	await page.getByText("Photo unavailable").waitFor();
+	assert.doesNotMatch(await page.locator("body").innerText(), /Staff only/);
+	assert.equal(reads.length, 3);
+	allow();
+	await page.getByRole("button", { name: "Retry photos" }).tap();
+	const first = page.getByRole("button", { name: "Open photo 1" });
+	await first.press("Enter");
+	await page.getByRole("img", { name: "Photo 1 of 3" }).waitFor();
+	await page.keyboard.press("ArrowRight");
+	await page.getByRole("img", { name: "Photo 2 of 3" }).waitFor();
+	await page.keyboard.press("Escape");
+	await page.getByRole("button", { name: "Close lightbox" }).waitFor({ state: "hidden" });
+	assert.ok(reads.every(path => path.startsWith("/storage/v1/object/photos/rescue/messages/a/")));
+	assert.ok(await first.locator("img").evaluate(img => img.src.startsWith("blob:") && img.naturalWidth === 1));
+});
+
+test("untrusted photo references cannot fetch another thread, organization or outside URL", async t => {
+	const { page, reads } = await withPhotos(t, [
+		"rescue/messages/b/other.png", "elsewhere/messages/a/private.png", "rescue/messages/a/%2e%2e%2Fb.png",
+		"rescue/messages/a/../outside.png", "https://outside.invalid/storage/v1/object/public/photos/rescue/messages/a/x.png",
+		"data:image/png,invalid", "rescue/messages/a/%invalid", "rescue/messages/a/%252fescape.png",
+	]);
+	await page.getByText("Photo unavailable").first().waitFor();
+	assert.equal(await page.getByText("Photo unavailable").count(), 8);
+	assert.equal(await page.locator("img[src*='outside.invalid']").count(), 0);
+	assert.deepEqual(reads, []);
+});
