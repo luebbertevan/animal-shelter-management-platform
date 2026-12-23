@@ -15,8 +15,6 @@ async function checkPhoto(image) {
 }
 
 // Exercise coordinator contact views with two actual Auth organizations.
-// The local CLI auto-confirms email. The SQL suite separately covers the
-// interval before confirmation and withdrawals of an unused approval.
 async function contactBoundaries(origin, api, phone, login, home, staff, a, b, lead, remote, db, org) {
 	const peer = await phone(), external = await phone(), join = await phone();
 	const otherRescue = "Valley Rescue";
@@ -35,7 +33,37 @@ async function contactBoundaries(origin, api, phone, login, home, staff, a, b, l
 	await join.getByLabel("Password", { exact: true }).fill(passphrase);
 	await join.getByLabel("Confirm Password").fill(passphrase);
 	await join.keyboard.press("Enter");
+	await join.getByRole("heading", { name: "Check your email" }).waitFor();
+	const email = "valleyhome@example.invalid";
+	const { rows: [pending] } = await db.query(`select u.email_confirmed_at, p.id, a.claimed_by
+		from auth.users u join pilot_foster_access a on a.email=u.email
+		left join profiles p on p.id=u.id where u.email=$1`, [email]);
+	assert.deepEqual(pending, { email_confirmed_at: null, id: null, claimed_by: null });
+	// Use a separate page with no session to check password login before confirmation.
+	const blocked = await phone();
+	await blocked.goto(origin + "/login");
+	await blocked.getByLabel("Email").fill(email);
+	await blocked.getByLabel("Password").fill(passphrase);
+	await button(blocked, "Log in").tap();
+	await blocked.getByRole("alert").getByText(/confirm your email first/).waitFor();
+	await blocked.context().close();
+
+	const href = await require("./local-mail.cjs").signupLink(email);
+	const follow = page => page.goto(href).catch(() => { throw new Error("Local confirmation navigation failed"); });
+	const inbox = await join.context().newPage();
+	await follow(inbox);
+	await inbox.getByRole("heading", { name: otherRescue }).waitFor();
+	assert.ok(inbox.url() === origin + "/dashboard");
+	await inbox.close();
 	await join.waitForURL("**/dashboard");
+	const replay = await phone();
+	await follow(replay);
+	await replay.getByRole("alert").getByText(/link is no longer valid/).waitFor();
+	assert.ok(replay.url() === origin + "/login");
+	await replay.goto(origin + "/dashboard");
+	await replay.waitForURL("**/login");
+	await replay.context().close();
+	console.log("Local confirmation passed pending access, mailbox link, tab handoff and reuse denial");
 	await join.getByRole("heading", { name: otherRescue }).waitFor();
 	assert.equal(await join.getByRole("link", { name: "Add group" }).count(), 0);
 	const { rows: [member] } = await db.query(`select p.id, p.role, p.organization_id as org

@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 import Login from "./pages/Login";
 import SignUp from "./pages/SignUp";
 import Schedule from "./pages/Schedule";
@@ -22,11 +22,22 @@ import CoordinatorOnlyRoute from "./components/CoordinatorOnlyRoute";
 import FostersNeeded from "./pages/fosters/FostersNeeded";
 import FosterRequests from "./pages/fosters/FosterRequests";
 
+function EntryRedirect() {
+	const { hash, search } = useLocation();
+	// Never forward or display raw Auth parameters.
+	const expired = [hash, search].some(value =>
+		new URLSearchParams(value.slice(1)).get("error_code") === "otp_expired"
+	);
+	return expired
+		? <Navigate to="/login" replace state={{ expiredLink: true }} />
+		: <Navigate to="/dashboard" replace />;
+}
+
 function App() {
 	return (
 		<BrowserRouter>
 			<Routes>
-				<Route path="/" element={<Navigate to="/dashboard" replace />} />
+				<Route path="/" element={<EntryRedirect />} />
 				<Route path="/login" element={<Login />} />
 				<Route path="/signup" element={<SignUp />} />
 				<Route element={

@@ -222,7 +222,11 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 		const { session, user } = await ok(client.auth.signUp({
 			email, password, options: { data: { full_name: name, ...metadata } },
 		}));
-		assert.ok(session, "Use the CLI default local email auto-confirmation");
+		assert.equal(session === null, true, "Local email confirmation must be enabled");
+		assert.equal((await db.query("select from profiles where id=$1", [user.id])).rowCount, 0);
+		await require("./local-mail.cjs").confirmFixture(email);
+		const signedIn = await ok(client.auth.signInWithPassword({ email, password }));
+		assert.ok(signedIn.session && signedIn.user.id === user.id);
 		return { client, id: user.id, email, password };
 	}
 	const { rows: [orgs] } = await db.query("select md5('one')::uuid as first, md5('two')::uuid as second");

@@ -77,5 +77,10 @@ jobs:
           # Never start from the repository's historical migration directory.
           cd "$(mktemp -d)"
           "$cli" init
+          # Capture only synthetic mail in the temporary project's local Mailpit.
+          sed -i -e 's|^site_url = .*|site_url = "http://127.0.0.1:4173"|' \
+            -e '/^\[auth.email\]$/,/^\[/s/^enable_confirmations = false/enable_confirmations = true/' \
+            -e 's/^email_sent = .*/email_sent = 30/' supabase/config.toml
+          grep -q '^enable_confirmations = true' supabase/config.toml
           "$cli" start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor > /dev/null
           "$cli" status -o json | FOSTY_DISPOSABLE=yes node "$GITHUB_WORKSPACE/foster-app/e2e/local-supabase.cjs"

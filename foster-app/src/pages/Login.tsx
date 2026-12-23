@@ -60,6 +60,12 @@ export default function Login() {
 				</div>
 			}
 		>
+			{state?.expiredLink && !error && (
+				<div role="alert" className="mb-3 rounded-xl bg-[#FCF4E9] px-3 py-2 text-sm leading-5">
+					<p className="font-semibold">This link is no longer valid.</p>
+					If you already confirmed, log in below. Otherwise, open your latest email or ask your coordinator for help.
+				</div>
+			)}
 			{state?.localLogout && (
 				<p role="status" className="mb-4 text-sm">
 					Signed out on this browser. We could not reach the server to revoke the session.

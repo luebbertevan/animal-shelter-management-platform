@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
@@ -17,6 +17,19 @@ export default function SignUp() {
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const navigate = useNavigate();
+
+	// Confirmation often opens another tab. Only continue for the address
+	// submitted here, never an unrelated sign-in on a shared device.
+	useEffect(() => {
+		if (!checkEmail) return;
+		const submitted = email.trim().toLowerCase();
+		const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+			if (event === "SIGNED_IN" && session?.user.email?.toLowerCase() === submitted) {
+				navigate("/dashboard", { replace: true });
+			}
+		});
+		return () => subscription.unsubscribe();
+	}, [checkEmail, email, navigate]);
 
 	const handleSignUp = async (e: FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
@@ -76,11 +89,17 @@ export default function SignUp() {
 	if (checkEmail) {
 		return (
 			<FormContainer title="Check your email">
-				<p role="status" className="mb-4 text-sm">
-					Follow the confirmation link in your email, then log in.
-					If it does not arrive, check your spam folder or ask your coordinator for help.
+				<p role="status" className="mb-3 text-sm leading-5">
+					Open the link in your email to finish joining. Your dashboard will open here if you confirm in this browser.
 				</p>
-				<Link to="/login" className="inline-flex min-h-11 min-w-11 items-center font-semibold underline underline-offset-4">Log in</Link>
+				<div className="rounded-xl bg-[#FCF4E9] px-3 py-2 text-sm leading-5">
+					<p className="font-semibold">No email yet?</p>
+					Check your spam folder or ask your coordinator to check your approved address.
+				</div>
+				<p className="mt-2 text-sm">
+					Confirmed elsewhere?{" "}
+					<Link to="/login" className="inline-flex min-h-11 min-w-11 items-center font-semibold underline underline-offset-4">Log in</Link>
+				</p>
 			</FormContainer>
 		);
 	}

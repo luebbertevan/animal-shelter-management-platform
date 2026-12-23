@@ -107,6 +107,39 @@ test("320px signup sends only a name, handles confirmation and supports keyboard
 	await page.waitForURL("**/login");
 });
 
+test("used email links give a safe way back to login without reflecting Auth details", async t => {
+	const { page, state } = await fixture(t, 320);
+	for (const separator of ["#", "?"]) {
+		await page.goto(origin + "/" + separator + "error=access_denied&error_code=otp_expired&error_description=private-marker");
+		await page.getByRole("alert").getByText("This link is no longer valid.").waitFor();
+		assert.equal(page.url(), origin + "/login");
+		assert.doesNotMatch(await page.locator("body").innerText(), /private-marker/);
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+		assert.equal(state.reads.length, 0);
+		await page.goto(origin + "/login");
+	}
+	await login(page, "home");
+	await page.getByText("Second Rescue", { exact: true }).first().waitFor();
+});
+
+test("pending signup follows only the matching sign-in in a second tab", async t => {
+	const { page, context } = await fixture(t, 320);
+	await page.goto(origin + "/signup");
+	await page.getByLabel("Name").fill("Home");
+	await page.getByLabel("Email").fill("Home@example.invalid");
+	await page.getByLabel("Password", { exact: true }).fill("fixture-only");
+	await page.getByLabel("Confirm Password").fill("fixture-only");
+	await page.keyboard.press("Enter");
+	await page.getByText("No email yet?").waitFor();
+	const second = await context.newPage();
+	await login(second, "lead");
+	await second.getByText("First Rescue", { exact: true }).first().waitFor();
+	assert.equal(page.url(), origin + "/signup");
+	await login(second, "home");
+	await page.waitForURL("**/dashboard");
+	await page.getByText("Second Rescue", { exact: true }).first().waitFor();
+});
+
 test("foster cannot open coordinator pages via direct URLs", async t => {
 	const { page } = await fixture(t);
 	await login(page, "home");
