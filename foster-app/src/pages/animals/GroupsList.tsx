@@ -5,7 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowPathIcon, PlusIcon } from "@heroicons/react/24/outline";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import type { AnimalGroup, LifeStage, PhotoMetadata } from "../../types";
-import Button from "../../components/ui/Button";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import GroupCard from "../../components/animals/GroupCard";
 import Pagination from "../../components/shared/Pagination";
@@ -51,7 +50,6 @@ export default function GroupsList() {
 		data: groupsData = [],
 		isLoading: isLoadingGroups,
 		isError: isErrorGroups,
-		error: groupsError,
 		refetch,
 		isRefetching: isRefetchingGroups,
 	} = useQuery({
@@ -224,7 +222,6 @@ export default function GroupsList() {
 	const isLoading = isLoadingGroups || isLoadingAnimals;
 	const isRefetching = isRefetchingGroups;
 	const isError = isErrorGroups;
-	const error = groupsError;
 
 	// Paginate after filtering when foster_visibility filter is active
 	// Otherwise, groupsData is already paginated from server
@@ -345,47 +342,23 @@ export default function GroupsList() {
 	const activeFilterCount = countActiveGroupFilters(filters);
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
-			<div className="max-w-5xl mx-auto">
-				<div className="mb-6">
-					<div className="flex flex-wrap gap-2 items-center justify-between mb-2">
-						<h1 className="text-2xl font-bold text-gray-900">
-							Groups
-						</h1>
-						<div className="flex items-center gap-2 sm:gap-3">
-							{isCoordinator && (
-								<Link to="/groups/new">
-									<Button
-										className="h-10 w-10 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 whitespace-nowrap text-sm"
-										aria-label="Add group"
-									>
-										<PlusIcon className="h-5 w-5 shrink-0" />
-										<span className="hidden sm:inline">
-											Add Group
-										</span>
-									</Button>
-								</Link>
-							)}
-							<button
-								type="button"
-								onClick={() => refetch()}
-								disabled={isLoading || isRefetching}
-								className="inline-flex items-center justify-center gap-2 h-10 w-10 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
-								aria-label="Refresh groups"
-							>
-								<ArrowPathIcon
-									className={`h-5 w-5 shrink-0 ${
-										isRefetching ? "animate-spin" : ""
-									}`}
-								/>
-								<span className="hidden sm:inline">
-									Refresh
-								</span>
-							</button>
-						</div>
+		<div className="min-h-screen bg-[#FCFAF6] px-3 py-3 text-[#183D47] sm:p-4">
+			<div className="mx-auto max-w-5xl">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<h1 className="border-l-4 border-[#EAA977] pl-2 text-xl font-bold sm:text-2xl">Groups</h1>
+					<div className="flex items-center gap-1.5">
+						{isCoordinator && (
+							<Link to="/groups/new" aria-label="Add group"
+								className="flex min-h-11 items-center gap-1 rounded-lg bg-[#183D47] px-2 text-sm font-semibold text-white hover:bg-[#255563]">
+								<PlusIcon className="size-5" aria-hidden />Add group
+							</Link>
+						)}
+						<button type="button" onClick={() => refetch()} disabled={isLoading || isRefetching}
+							className="grid size-11 place-items-center rounded-lg hover:bg-[#EDF5F2]" aria-label="Refresh groups">
+							<ArrowPathIcon className={isRefetching ? "size-5 animate-spin" : "size-5"} />
+						</button>
 					</div>
 				</div>
-
 				<ArchivePanel kind="group" />
 				{isLoading && (
 					<div className="bg-white rounded-lg shadow-sm p-6">
@@ -399,15 +372,10 @@ export default function GroupsList() {
 							<p className="font-medium mb-2">
 								Unable to load groups right now.
 							</p>
-							<p className="text-sm mb-4">
-								{error instanceof Error
-									? error.message
-									: "Unknown error"}
-							</p>
 							<button
 								type="button"
 								onClick={() => refetch()}
-								className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+								className="min-h-11 px-4 bg-[#183D47] text-white rounded-lg hover:bg-[#285965] text-sm font-semibold"
 							>
 								Try Again
 							</button>
@@ -433,7 +401,7 @@ export default function GroupsList() {
 									<button
 										type="button"
 										onClick={() => refetch()}
-										className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+										className="min-h-11 px-4 bg-[#183D47] text-white rounded-lg hover:bg-[#285965] text-sm font-semibold"
 									>
 										Try Again
 									</button>
@@ -461,6 +429,7 @@ export default function GroupsList() {
 							<div className="flex items-center gap-2">
 								<SearchInput
 									label="Search groups"
+									placeholder="Search"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}

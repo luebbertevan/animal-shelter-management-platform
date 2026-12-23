@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import type { FormEvent } from "react";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import type {
@@ -192,6 +192,13 @@ export default function GroupForm({
 	bulkMaxRows = 30,
 }: GroupFormProps) {
 	const { profile } = useProtectedAuth();
+
+	const archiveReview = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!showDeleteConfirm) return;
+		archiveReview.current?.focus({ preventScroll: true });
+		archiveReview.current?.scrollIntoView({ block: "center" });
+	}, [showDeleteConfirm]);
 
 	// Generate active filter chips
 	const activeFilterChips = useMemo(() => {
@@ -705,49 +712,41 @@ export default function GroupForm({
 			{deleteError && <div role="alert"><ErrorMessage>{deleteError}</ErrorMessage></div>}
 
 			{showDeleteConfirm && (
-				<div className="bg-red-50 border border-red-200 rounded-md p-4">
-					<p className="text-sm text-red-800 mb-2">
-						Archive this group? Photos and history are kept. Restoring creates an empty group. Unsaved edits will be discarded.
-						{groupHasAnimals &&
-							" The animals stay on the active list and leave the group."}
+				<div ref={archiveReview} role="group" aria-label="Review group archive" tabIndex={-1}
+					className="rounded-xl border border-[#CFDED9] bg-white p-3 text-sm text-[#183D47] focus:outline-[#216960]">
+					<h3 className="border-l-4 border-[#EAA977] pl-2 text-base font-bold">Archive this group?</h3>
+					{groupHasAnimals && (
+						<p className="mt-2 font-semibold" role="status">
+							{groupHasFoster && unassignBeforeDelete
+								? "Review the return before archiving."
+								: "Animals leave the group and keep their current placements."}
+						</p>
+					)}
+					<p className="mt-2 text-[#49686D]">
+						Photos and history stay. Restoring brings back an empty group. Unsaved edits will be lost.
 					</p>
 					{groupHasFoster && groupHasAnimals && onUnassignBeforeDeleteChange && (
-						<div className="mb-3">
-							<label className="flex items-center gap-3 min-h-11 text-sm">
-								<input type="checkbox" className="size-5 shrink-0"
-									checked={unassignBeforeDelete}
-									onChange={e => onUnassignBeforeDeleteChange(e.target.checked)}
-									disabled={deleting}
-								/>
-								Return all animals to shelter and make them available for fostering
-							</label>
-							{!unassignBeforeDelete && (
-								<p className="text-sm">Current foster assignments will stay in place.</p>
-							)}
-						</div>
+						<label className="mt-2 flex items-center gap-2 min-h-11 rounded-lg bg-[#FCF4E9] p-2">
+							<input type="checkbox" className="size-5 shrink-0 accent-[#183D47]"
+								checked={unassignBeforeDelete}
+								onChange={e => onUnassignBeforeDeleteChange(e.target.checked)}
+								disabled={deleting}
+							/>
+							Return all animals to the shelter instead
+						</label>
 					)}
-					<div className="flex flex-col sm:flex-row gap-2">
-						<Button
-							variant="outline"
-							type="button"
-							onClick={onDeleteCancel}
-							disabled={deleting}
-						>
-							Cancel
-						</Button>
-						<Button
-							variant="danger"
-							type="button"
-							onClick={onDeleteConfirm}
-							disabled={deleting}
-						>
+					<div className="mt-3 flex flex-wrap gap-2">
+						<button type="button" className="min-h-11 grow rounded-lg border border-[#93AEAE] px-2 font-semibold"
+							onClick={onDeleteCancel} disabled={deleting}>Cancel</button>
+						<button type="button" className="min-h-11 grow rounded-lg bg-[#913B24] px-2 font-semibold text-white"
+							onClick={onDeleteConfirm} disabled={deleting}>
 							{deleting ? "Archiving…" : "Archive Group"}
-						</Button>
+						</button>
 					</div>
 				</div>
 			)}
 
-			<div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#C7D8D6] pt-3">
+			<div className={showDeleteConfirm ? "hidden" : "flex flex-wrap items-center justify-between gap-3 border-t border-[#C7D8D6] pt-3"}>
 				{sharedStage && <p role="status" className="text-sm">
 					<strong>{bulkRowCount} new · {selectedAnimalIds.length} existing</strong>
 					{onlyBulkAdd && <span className="block">{({
@@ -772,7 +771,8 @@ export default function GroupForm({
 				{showDeleteButton && !showDeleteConfirm && (
 					<Button
 						type="button"
-						variant="danger"
+						variant="outline"
+						className="min-h-11 text-[#913B24]! border-[#BE917C]! rounded-lg!"
 						onClick={onDeleteClick}
 						disabled={loading || deleting}
 					>

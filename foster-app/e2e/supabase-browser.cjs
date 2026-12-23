@@ -305,6 +305,80 @@ async function litterPlacement(origin, staff, home, other, a, b, lead, db, org) 
 	assert.equal(await home.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Group of 6").count(), 0);
 	await openListing(other);
 	console.log("Litter placement passed intake, preview, two private offers, one placement, stale decision and silent return");
+	return id;
+}
+
+// Continue with the returned litter. Direct placement goes through the same
+// versioned RPC as the coordinator form. Archive and restore use the UI.
+async function archiveLitter(origin, staff, home, a, lead, remote, db, org, id) {
+	const snapshot = async () => {
+		const { rows: [group] } = await db.query(`select animal_ids, group_photos, current_foster_id,
+			updated_at::text stamp, archived_at::text archived from animal_groups where id=$1`, [id]);
+		return group;
+	};
+	const group = await snapshot();
+	const members = async () => (await db.query(`select id, updated_at::text stamp, group_id,
+		current_foster_id, status, foster_visibility from animals where id=any($1::uuid[]) order by id`,
+		[group.animal_ids])).rows;
+	const notices = async () => (await db.query("select id from messages order by id")).rows;
+	const before = await notices();
+	const versions = Object.fromEntries((await members()).map(row => [row.id, row.stamp]));
+	assert.equal(Object.keys(versions).length, 6);
+	assert.equal(group.group_photos.length, 1);
+	const { rows: [photo] } = await db.query("select name from storage.objects where bucket_id='photos' and name like $1",
+		[org + "/groups/" + id + "/%"]);
+	const download = actor => actor.client.storage.from("photos").download(photo.name);
+	assert.ok(!(await lead.client.rpc("change_group_placement", {
+		p_organization_id: org, p_group_id: id, p_expected_foster: null,
+		p_group_version: group.stamp, p_member_versions: versions, p_foster_id: a.id,
+		p_status: "in_foster", p_visibility: "not_visible", p_notify: false, p_message: "", p_include_tag: false,
+	})).error);
+	assert.ok((await download(a)).data?.size);
+	const stale = { p_org: org, p_id: id, p_version: group.stamp, p_versions: versions, p_return: null };
+	assert.equal((await lead.client.rpc("archive_animal_group", stale)).error?.code, "P0001");
+	assert.equal((await snapshot()).current_foster_id, a.id);
+
+	await staff.goto(origin + "/groups/" + id + "/edit");
+	await button(staff, "Archive Group").tap();
+	const review = staff.getByRole("group", { name: "Review group archive" });
+	assert.equal(await review.getByRole("checkbox", { name: /Return all animals/ }).isChecked(), false);
+	await button(review, "Archive Group").tap();
+	await staff.waitForURL("**/groups");
+	await button(staff, "Archived groups").tap();
+	const archived = await snapshot();
+	assert.ok(archived.archived && !archived.current_foster_id && !archived.animal_ids.length);
+	const kept = await members();
+	assert.equal(kept.length, 6);
+	assert.ok(kept.every(row => !row.group_id && row.current_foster_id === a.id &&
+		row.status === "in_foster" && row.foster_visibility === "not_visible"));
+	const scope = { p_org: org, p_kind: "group" };
+	const restore = { ...scope, p_id: id, p_archived_at: archived.archived };
+	for (const actor of [a, remote]) {
+		const archive = await actor.client.rpc("list_record_archive", scope);
+		assert.ok(!archive.error && archive.data.length === 0);
+		assert.ok((await actor.client.rpc("restore_archived_record", restore)).error);
+		assert.ok((await download(actor)).error);
+	}
+	assert.ok((await lead.client.rpc("restore_archived_record", {
+		...restore, p_archived_at: group.stamp,
+	})).error);
+	await button(staff.getByRole("group", { name: "Group of 6", exact: true }), "Restore").tap();
+	await staff.getByText("Restored to the active list.").waitFor();
+	await staff.getByText("No archived groups.").waitFor();
+	assert.ok((await lead.client.rpc("restore_archived_record", restore)).error);
+	assert.ok((await lead.client.rpc("archive_animal_group", stale)).error);
+	const restored = await snapshot();
+	assert.ok(!restored.archived && !restored.current_foster_id && !restored.animal_ids.length);
+	assert.deepEqual(restored.group_photos, group.group_photos);
+	assert.ok((await download(lead)).data?.size);
+	assert.ok((await download(a)).error);
+	assert.deepEqual(await members(), kept);
+	assert.deepEqual(await notices(), before);
+	await home.goto(origin + "/dashboard");
+	const current = home.getByRole("heading", { name: "Currently Fostering" }).locator("..");
+	for (const row of kept) await current.locator('a[href^="/animals/' + row.id + '"]').waitFor();
+	assert.equal(await current.locator('a[href="/groups/' + id + '"]').count(), 0);
+	console.log("Group archive passed six individual placements, stale versions, cross-rescue denial, private photo and silent restore");
 }
 
 // Use the actual coordinator form and household responses. Only reassignment
@@ -465,6 +539,54 @@ async function surgeryHandoff(origin, staff, home, next, a, b, lead, listing, re
 	console.log("Surgery handoff passed with isolated agendas, cancellation, rebooking, change and confirmation");
 }
 
+// Lose the replies after local PostgREST has committed. The app must
+// retrieve the exact booking and response without repeating either write.
+async function dropOff(origin, staff, home, a, b, remote) {
+	const lost = [];
+	const interrupt = async (page, rpc) => {
+		await page.route("**/rest/v1/rpc/" + rpc, async route => {
+			const response = await route.fetch();
+			assert.ok(response.ok());
+			lost.push(rpc);
+			await route.abort();
+		}, { times: 1 });
+	};
+	const delivery = page => page.locator("main li").filter({ hasText: "Supply drop-off" });
+	const bookings = async actor => {
+		const { data, error } = await actor.client.from("appointments")
+			.select("starts_at,status,revision,animal_id").eq("kind", "supply_dropoff");
+		assert.ok(!error);
+		return data;
+	};
+	await button(staff, "New appointment").tap();
+	await staff.getByLabel("Appointment type").selectOption("supply_dropoff");
+	await staff.getByRole("combobox", { name: "Foster" }).selectOption(a.id);
+	await staff.getByLabel("Date and time (Mountain)").fill("2099-07-12T16:30");
+	await staff.getByLabel("Location", { exact: true }).fill("South desk");
+	await interrupt(staff, "book_appointment");
+	await button(staff, "Save appointment").tap();
+	await delivery(staff).getByText("South desk").waitFor();
+	await home.goto(origin + "/schedule");
+	await button(home, "To confirm").tap();
+	await delivery(home).getByText("South desk").waitFor();
+	assert.match(await delivery(home).locator("time").innerText(), /4:30 PM MDT/);
+	await interrupt(home, "respond_to_appointment");
+	await button(delivery(home), "Request change").tap();
+	await home.getByRole("status").filter({ hasText: "Change requested · Supply drop-off" }).waitFor();
+	await staff.reload();
+	await button(staff, "Needs review").tap();
+	await delivery(staff).getByText("Change requested", { exact: true }).waitFor();
+	assert.deepEqual(lost, ["book_appointment", "respond_to_appointment"]);
+	const rows = await bookings(a);
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0].revision, 2);
+	assert.equal(rows[0].status, "change_requested");
+	assert.equal(rows[0].animal_id, null);
+	assert.equal(Date.parse(rows[0].starts_at), Date.parse("2099-07-12T22:30:00Z"));
+	for (const actor of [b, remote]) assert.deepEqual(await bookings(actor), []);
+	console.log("Supply drop-off passed lost booking and change replies, summer time and scoped agendas");
+}
+
 module.exports = async function browserJourney(api, anon, a, b, lead, db, listing, remote) {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	assert.equal(api, "http://127.0.0.1:54321");
@@ -517,6 +639,7 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		await login(replacement, b);
 		const materials = await recordPhotos(origin, staff, home, replacement, b, lead, listing, db);
 		await surgeryHandoff(origin, staff, home, replacement, a, b, lead, listing, remote);
+		await dropOff(origin, staff, home, a, b, remote);
 		for (const { url: key } of materials) {
 			assert.ok((await a.client.storage.from("photos").download(key)).error);
 			assert.ok((await b.client.storage.from("photos").download(key)).data?.size);
@@ -623,7 +746,8 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		await login(coordinator, lead);
 		await login(firstHome, a);
 		await login(secondHome, b);
-		await litterPlacement(origin, coordinator, firstHome, secondHome, a, b, lead, db, listing.organization_id);
+		const litter = await litterPlacement(origin, coordinator, firstHome, secondHome, a, b, lead, db, listing.organization_id);
+		await archiveLitter(origin, coordinator, firstHome, a, lead, remote, db, listing.organization_id, litter);
 	} finally {
 		await browser?.close();
 		await new Promise(resolve => server.httpServer.close(resolve));

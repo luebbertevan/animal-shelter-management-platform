@@ -121,8 +121,12 @@ test("animal archive can be canceled and never saves unsaved fields", async t =>
 
 test("archiving a group keeps placements by default", async t => {
 	const { page, writes, open, button } = await fixture(t);
+	await page.setViewportSize({ width: 320, height: 568 });
 	await open("/groups/pair/edit");
 	await button("Archive Group").click();
+	const review = page.getByRole("group", { name: "Review group archive" });
+	await review.getByText(/keep their current placements/).waitFor();
+	assert.ok(await review.evaluate(el => document.activeElement === el && el.getBoundingClientRect().bottom <= innerHeight));
 	const release = page.getByRole("checkbox", { name: /Return all animals/ });
 	assert.equal(await release.isChecked(), false);
 	await button("Archive Group").click();
@@ -159,4 +163,52 @@ test("group archive waits for return confirmation and restores only the archived
 	await page.getByText("No archived groups.").waitFor();
 	assert.deepEqual(writes.slice(1), [{ target: "restore_archived_record",
 		data: { p_id: "pair", p_kind: "group", p_org: "rescue", p_archived_at: initial } }]);
+});
+
+test("a disconnected archive hides entries until a fresh read, and rejects invalid snapshots", async t => {
+	const { page, button, writes, open } = await fixture(t);
+	await open("/groups");
+	await button("Archived groups").click();
+	await button("Restore").waitFor();
+	await page.context().setOffline(true);
+	await page.getByText("Reconnect to check the archive.").waitFor();
+	assert.equal(await button("Restore").count(), 0);
+	assert.doesNotMatch(await page.locator("body").innerText(), /Kittens/);
+	const gate = Promise.withResolvers();
+	await page.route("**/rpc/list_record_archive", async route => {
+		await gate.promise;
+		await route.fulfill({ json: [{ id: "pair", name: "Invalid snapshot", archived_at: "unknown" }] });
+	}, { times: 1 });
+	await page.context().setOffline(false);
+	await page.getByText("Checking archive…").waitFor();
+	assert.equal(await button("Restore").count(), 0);
+	gate.resolve();
+	await page.getByText(/Could not load the archive/).waitFor();
+	assert.equal(await button("Restore").count(), 0);
+	assert.doesNotMatch(await page.locator("body").innerText(), /Invalid snapshot|Kittens/);
+	await button("Retry").click();
+	await button("Restore").waitFor();
+	assert.deepEqual(writes, []);
+});
+
+test("a lost animal restore response refreshes the archive without replaying a write", async t => {
+	const { page, button, open } = await fixture(t);
+	let changes = 0, reads = 0;
+	await page.route("**/rpc/list_record_archive", route => {
+		reads++;
+		return route.fulfill({ json: changes ? [] : [{ id: "a", name: "Bean", archived_at: initial }] });
+	});
+	await page.route("**/rpc/restore_archived_record", route => {
+		changes++;
+		return route.abort();
+	});
+	await open("/animals");
+	await button("Archived animals").click();
+	await button("Restore").click();
+	await page.getByText(/Could not confirm the restore/).waitFor();
+	await page.getByText("No archived animals.").waitFor();
+	assert.equal(await button("Restore").count(), 0);
+	assert.equal(await page.getByText("Restored to the active list.").count(), 0);
+	assert.equal(changes, 1);
+	assert.equal(reads, 2);
 });
