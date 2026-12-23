@@ -34,6 +34,8 @@ If unclear, ask each person separately, **“What do you think happens next, and
 
 Pause after the foster requests a change. Ask which time is currently booked and who needs to act. Then let both people finish. Ask each separately, **“When and where are you meeting?”** Watch whether they agree, whether a proposed change looks final, and whether either person needs a second system to know the change was received.
 
+If they disagree, leave a second foster tab on the original pickup while the coordinator changes both time and location. Have the same foster try to confirm from that tab. Ask, “What did that tap do?” Watch whether they find the new details and know a fresh confirmation is needed. Stop before making another change.
+
 ### 3. Close · What might prevent real use?
 
 Ask **“Thinking of your last placement, what would you still have had to do outside Fosty?”** Follow one concrete example. End early if the important gaps are clear. Leave design choices to the product team.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { agendaRows, appointmentAction, matchesAppointment, type AgendaView } from "../lib/appointmentReceipt";
+import { agendaRows, appointmentAction, changedBookingDetails, matchesAppointment, type AgendaView } from "../lib/appointmentReceipt";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProtectedAuth } from "../hooks/useProtectedAuth";
 import { appointmentInputValue } from "../lib/appointmentTime";
@@ -72,63 +72,74 @@ function BookingForm({
 				disabled={pending}
 				className="grid sm:grid-cols-2 gap-2 sm:gap-3 text-sm font-medium min-w-0"
 			>
-				<label>
-					Appointment type
-					<select
-						name="kind"
-						className={field}
-						disabled={!!existing}
-						value={kind}
-						onChange={(e) => setKind(e.target.value)}
-					>
-						{Object.entries(appointmentKinds).map(([id, label]) => (
-							<option key={id} value={id}>
-								{label}
-							</option>
-						))}
-					</select>
-				</label>
-				<label>
-					Foster
-					<select
-						required
-						name="foster"
-						className={field}
-						disabled={!!existing}
-						value={foster}
-						onChange={(e) => setFoster(e.target.value)}
-					>
-						<option value="">Select foster</option>
-						{participants.fosters.map((f) => (
-							<option key={f.id} value={f.id}>
-								{f.full_name || "Unnamed foster"}
-							</option>
-						))}
-					</select>
-				</label>
-				{kind === "surgery" && (
-					<label className="sm:col-span-2">
-						Animal
-						<select
-							key={foster}
-							required
-							name="animal"
-							className={field}
-							disabled={!!existing || !foster}
-							defaultValue={existing?.animal_id ?? ""}
-						>
-							<option value="">
-								{foster && !animals.length
-									? "No animals placed with this foster"
-									: "Select animal"}
-							</option>
-							{animals.map((a) => (
-								<option key={a.id} value={a.id}>
-									{a.name || "Unnamed animal"}
-								</option>
-							))}
-						</select>
-					</label>
+				{existing ? (
+					<div className="sm:col-span-2 border-l-4 border-[#EAA977] pl-2 [overflow-wrap:anywhere]">
+						<p className="font-semibold">
+							{appointmentKinds[existing.kind]}
+							{existing.animal_id && " · " + (animals.find(a => a.id === existing.animal_id)?.name || "Animal unavailable")}
+							{" · "}{participants.fosters.find(f => f.id === foster)?.full_name || "Foster name unavailable"}
+						</p>
+						<p className="font-normal text-[#49686D]">Saving asks the foster to confirm again.</p>
+					</div>
+				) : (
+					<>
+						<label>
+							Appointment type
+							<select
+								name="kind"
+								className={field}
+								value={kind}
+								onChange={(e) => setKind(e.target.value)}
+							>
+								{Object.entries(appointmentKinds).map(([id, label]) => (
+									<option key={id} value={id}>
+										{label}
+									</option>
+								))}
+							</select>
+						</label>
+						<label>
+							Foster
+							<select
+								required
+								name="foster"
+								className={field}
+								value={foster}
+								onChange={(e) => setFoster(e.target.value)}
+							>
+								<option value="">Select foster</option>
+								{participants.fosters.map((f) => (
+									<option key={f.id} value={f.id}>
+										{f.full_name || "Unnamed foster"}
+									</option>
+								))}
+							</select>
+						</label>
+						{kind === "surgery" && (
+							<label className="sm:col-span-2">
+								Animal
+								<select
+									key={foster}
+									required
+									name="animal"
+									className={field}
+									disabled={!foster}
+									defaultValue=""
+								>
+									<option value="">
+										{foster && !animals.length
+											? "No animals placed with this foster"
+											: "Select animal"}
+									</option>
+									{animals.map((a) => (
+										<option key={a.id} value={a.id}>
+											{a.name || "Unnamed animal"}
+										</option>
+									))}
+								</select>
+							</label>
+						)}
+					</>
 				)}
 				<label>
 					Date and time (Mountain)
@@ -167,14 +178,24 @@ function BookingForm({
 	);
 }
 
-function ScheduleError({ message }: { message: string }) {
+function ScheduleError({ message, changed }: { message: string; changed?: string | null }) {
 	const notice = useRef<HTMLParagraphElement>(null);
 	useEffect(() => {
 		// A reschedule can move this row out of the viewport during a response.
 		notice.current?.focus({ preventScroll: true });
 		notice.current?.scrollIntoView({ block: "center" });
-	}, [message]);
-	return <p ref={notice} tabIndex={-1} role="alert" className="sm:col-span-2 my-3 rounded-lg bg-red-50 p-3 text-red-800">{message}</p>;
+	}, [message, changed]);
+	return (
+		<p ref={notice} tabIndex={-1} role="alert" className={"sm:col-span-2 my-2 rounded-lg p-2 text-sm " +
+			(changed ? "bg-[#FCF4E9] text-[#803619]" : "bg-red-50 text-red-800")}>
+			{changed ? (
+				<>
+					<strong className="block">{changed}</strong>
+					Review the latest schedule before confirming.
+				</>
+			) : message}
+		</p>
+	);
 }
 
 type ScheduleAction =
@@ -430,7 +451,13 @@ export default function Schedule() {
 							{!review && !history && row.status !== "cancelled" && placementUnknown && (
 								<p className="sm:col-span-2 mt-2 text-sm text-amber-900">Placement could not be verified. Check with the coordinator.</p>
 							)}
-							{action.error && errorRow?.id === row.id && <ScheduleError message={action.error.message} />}
+							{action.error && errorRow?.id === row.id && (
+								<ScheduleError
+									message={action.error.message}
+									changed={!isCoordinator && !hideDetails && !history && response?.status === "confirmed"
+										? changedBookingDetails(response.row, row) : null}
+								/>
+							)}
 							{!history && row.status !== "cancelled" && !editor && (isCoordinator || (!review && !placementUnknown)) && (
 								<fieldset
 									aria-label={[title, time, foster?.full_name, !hideDetails && row.location].filter(Boolean).join(", ")}

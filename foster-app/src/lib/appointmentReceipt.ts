@@ -28,6 +28,20 @@ export function matchesAppointment(row: Appointment | null, expected: Appointmen
 		Date.parse(row.starts_at) === Date.parse(expected.starts_at);
 }
 
+// Compare only the same household's actionable booking. Never copy an old
+// location into the conflict notice or treat an equivalent offset as a move.
+export function changedBookingDetails(previous: Appointment, latest: Appointment) {
+	if (previous.id !== latest.id || previous.organization_id !== latest.organization_id ||
+		previous.foster_id !== latest.foster_id || previous.kind !== latest.kind ||
+		previous.animal_id !== latest.animal_id || latest.revision <= previous.revision ||
+		latest.placement_review || latest.status !== "scheduled") return null;
+	const time = Date.parse(previous.starts_at) !== Date.parse(latest.starts_at);
+	const place = previous.location !== latest.location;
+	if (time && place) return "Time and location changed.";
+	if (time) return "Time changed.";
+	return place ? "Location changed." : null;
+}
+
 // A placement change supersedes both a prior confirmation and a pending
 // change request. Only a coordinator can act on the original booking.
 export function appointmentAction(row: Appointment) {

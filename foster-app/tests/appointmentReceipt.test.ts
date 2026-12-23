@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agendaRows, appointmentAction, matchesAppointment, type Appointment } from "../src/lib/appointmentReceipt";
+import { agendaRows, appointmentAction, changedBookingDetails, matchesAppointment, type Appointment } from "../src/lib/appointmentReceipt";
 
 const slot: Appointment = {
 	id: "booking", organization_id: "one", foster_id: "home", animal_id: "bean",
@@ -62,4 +62,23 @@ test("an appointment at its start time cannot be confirmed and history leaves th
 	expect(agendaRows(rows, now, "past", false)).toEqual([started, past]);
 	expect(agendaRows(rows, now, "attention", false)).toEqual([pickup]);
 	expect(rows).toEqual([past, started, pickup]);
+});
+
+test("a fresh schedule distinguishes changed pickup details without echoing the address", () => {
+	const newer = { ...pickup, revision: 3, starts_at: "2099-02-10T10:00:00-07:00" };
+	expect(changedBookingDetails(pickup, newer)).toBeNull();
+	expect(changedBookingDetails(pickup, { ...newer, location: "West" })).toBe("Location changed.");
+	const later = { ...newer, starts_at: "2099-02-10T15:30:00-07:00" };
+	expect(changedBookingDetails(pickup, later)).toBe("Time changed.");
+	expect(changedBookingDetails(pickup, { ...later, location: "West" })).toBe("Time and location changed.");
+});
+
+test("do not suggest confirmation for an unrelated, superseded or held visit", () => {
+	const newer: Appointment = { ...slot, revision: 3, status: "scheduled", location: "West" };
+	for (const row of [
+		{ ...newer, id: "other" }, { ...newer, organization_id: "other" },
+		{ ...newer, foster_id: "other" }, { ...newer, animal_id: "other" },
+		{ ...newer, revision: 2 }, { ...newer, placement_review: true },
+		{ ...newer, status: "cancelled" as const }, { ...newer, status: "confirmed" as const },
+	]) expect(changedBookingDetails(slot, row)).toBeNull();
 });

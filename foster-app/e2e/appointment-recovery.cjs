@@ -128,6 +128,8 @@ test("a stale foster confirmation fails and the new time requires a fresh respon
 	await button(home, "Confirm").click();
 	await home.getByText(/Review the latest schedule/).waitFor();
 	await home.getByText("Updated location").waitFor();
+	await home.getByRole("alert").getByText("Time and location changed.").waitFor();
+	assert.doesNotMatch(await home.locator("main").innerText(), /Clinic/);
 	assert.equal(state.appointments[0].status, "scheduled");
 	state.lost = true;
 	await button(home, "Confirm").click();
@@ -181,6 +183,28 @@ for (const kind of ["supply_pickup", "supply_dropoff"]) {
 		assert.ok(await lead.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 	});
 }
+
+test("a pickup edit keeps the household visible and only offers time and location", async t => {
+	const { session, state } = await setup(t, [{ ...slot, kind: "supply_pickup", animal_id: null }]);
+	const lead = await session("lead");
+	await button(lead, "Reschedule").press("Enter");
+	const form = lead.locator("form");
+	await form.getByText("Supply pickup · Test Foster").waitFor();
+	assert.equal(await form.getByRole("combobox").count(), 0);
+	for (const width of [320, 390, 768, 1280]) {
+		await lead.setViewportSize({ width, height: 568 });
+		assert.ok(await lead.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+		const save = await button(form, "Save appointment").boundingBox();
+		assert.ok(save.height >= 44 && save.y + save.height < 400);
+	}
+	await form.getByLabel("Location", { exact: true }).fill("West desk");
+	await button(form, "Save appointment").click();
+	await lead.getByText("West desk", { exact: true }).waitFor();
+	assert.equal(state.writes.length, 1);
+	assert.equal(state.writes[0].data.p_foster_id, "home");
+	assert.equal(state.writes[0].data.p_kind, "supply_pickup");
+	assert.equal(state.writes[0].data.p_animal_id, null);
+});
 
 test("a changed appointment blocks stale edits but preserves the location draft", async t => {
 	const { session, state } = await setup(t);
@@ -364,7 +388,7 @@ test("a mixed agenda separates review from confirmation and keeps a conflict wit
 	const row = home.locator("main li").filter({ hasText: "Supply pickup" });
 	await button(row, "Confirm").click();
 	const conflict = row.getByRole("alert");
-	await conflict.waitFor();
+	await conflict.getByText("Location changed.").waitFor();
 	await row.getByText("North entrance").waitFor();
 	assert.ok(await conflict.evaluate(el => document.activeElement === el));
 	assert.equal(await home.getByRole("alert").count(), 1);
