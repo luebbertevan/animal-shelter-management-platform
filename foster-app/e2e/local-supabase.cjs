@@ -231,6 +231,9 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	}
 	const { rows: [orgs] } = await db.query("select md5('one')::uuid as first, md5('two')::uuid as second");
 	const a = await signup("pilot", { role: "coordinator", organization_id: orgs.second });
+	// Re-check the effective identity and RLS after a real token refresh.
+	const refreshed = await ok(a.client.auth.refreshSession());
+	assert.ok(refreshed.session && refreshed.user.id === a.id);
 	const me = await ok(a.client.from("profiles").select("role,organization_id").eq("id", a.id).single());
 	assert.equal(me.role, "foster");
 	assert.equal(me.organization_id, orgs.first);

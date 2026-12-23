@@ -52,7 +52,12 @@ async function contactBoundaries(origin, api, phone, login, home, staff, a, b, l
 	const follow = page => page.goto(href).catch(() => { throw new Error("Local confirmation navigation failed"); });
 	const inbox = await join.context().newPage();
 	await follow(inbox);
-	await inbox.getByRole("heading", { name: otherRescue }).waitFor();
+	// Only report named states if the callback fails, never its URL.
+	await inbox.getByRole("heading", { name: otherRescue }).waitFor({ timeout: 15000 }).catch(() => {
+		const { pathname } = new URL(inbox.url());
+		const view = ["/login", "/signup", "/dashboard", "/"].includes(pathname) ? pathname : "unexpected";
+		throw new Error("Confirmation did not reach the rescue dashboard. Last view " + view);
+	});
 	assert.ok(inbox.url() === origin + "/dashboard");
 	await inbox.close();
 	await join.waitForURL("**/dashboard");
@@ -63,8 +68,14 @@ async function contactBoundaries(origin, api, phone, login, home, staff, a, b, l
 	await replay.goto(origin + "/dashboard");
 	await replay.waitForURL("**/login");
 	await replay.context().close();
-	console.log("Local confirmation passed pending access, mailbox link, tab handoff and reuse denial");
+	// Tapping the same mail again must not clear this browser's valid session.
+	const repeat = await join.context().newPage();
+	await follow(repeat);
+	await repeat.getByRole("alert").getByText(/link is no longer valid/).waitFor();
+	await repeat.close();
+	await join.reload();
 	await join.getByRole("heading", { name: otherRescue }).waitFor();
+	console.log("Local confirmation passed pending access, mailbox link, tab handoff and reuse denial");
 	assert.equal(await join.getByRole("link", { name: "Add group" }).count(), 0);
 	const { rows: [member] } = await db.query(`select p.id, p.role, p.organization_id as org
 		from profiles p join pilot_foster_access a on p.id=a.claimed_by and p.organization_id=a.organization_id

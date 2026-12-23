@@ -28,8 +28,11 @@ async function fixture(t, width = 390) {
 		if (url.origin !== "https://pilot.invalid") return route.abort();
 		const reply = (json, status = 200) => route.fulfill({ json, status });
 		switch (url.pathname) {
+			case "/auth/v1/user":
+				return reply({ id: "home", email: "home@example.invalid" });
 			case "/auth/v1/signup": {
 				const { email, data } = req.postDataJSON();
+				state.confirmationTarget = url.searchParams.get("redirect_to");
 				state.registration = { email, data };
 				return reply({ id: "home", email, identities: [] });
 			}
@@ -101,10 +104,41 @@ test("320px signup sends only a name, handles confirmation and supports keyboard
 	await page.getByLabel("Name").fill(" Demo Home ");
 	await page.keyboard.press("Enter");
 	await page.getByRole("heading", { name: "Check your email" }).waitFor();
+	assert.equal(state.confirmationTarget, origin + "/");
 	assert.deepEqual(state.registration, { email: "home@example.invalid", data: { full_name: "Demo Home" } });
 	assert.equal(state.reads.length, 0);
 	await page.getByRole("link", { name: "Log in" }).click();
 	await page.waitForURL("**/login");
+});
+
+test("confirmation waits for the browser Auth lock before navigating", async t => {
+	const { page, context, state } = await fixture(t, 320);
+	await page.goto(origin + "/login");
+	await page.evaluate(key => new Promise(resolve => {
+		navigator.locks.request("lock:" + key, () => new Promise(release => {
+			window.releaseAuth = release;
+			resolve();
+		}));
+	}), sessionKey);
+	const inbox = await context.newPage();
+	await inbox.goto(origin + "/#access_token=fixture&refresh_token=fixture&token_type=bearer&expires_in=3600&type=signup");
+	await inbox.locator("#root > *").first().waitFor();
+	assert.equal(state.reads.length, 0);
+	await page.evaluate(() => window.releaseAuth());
+	await inbox.getByText("Second Rescue", { exact: true }).first().waitFor();
+	assert.ok(inbox.url() === origin + "/dashboard");
+});
+
+test("a spent link cannot sign out a confirmed foster in another tab", async t => {
+	const { page, context } = await fixture(t, 320);
+	await login(page, "home");
+	await page.getByText("Second Rescue", { exact: true }).first().waitFor();
+	const replay = await context.newPage();
+	await replay.goto(origin + "/#error=access_denied&error_code=otp_expired&error_description=fixture");
+	await replay.getByRole("alert").getByText("This link is no longer valid.").waitFor();
+	await page.reload();
+	await page.getByText("Second Rescue", { exact: true }).first().waitFor();
+	assert.ok(replay.url() === origin + "/login");
 });
 
 test("used email links give a safe way back to login without reflecting Auth details", async t => {

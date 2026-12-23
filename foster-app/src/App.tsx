@@ -1,4 +1,7 @@
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
+import { useAuth } from "./hooks/useAuth";
+import { expiredLink } from "./lib/supabase";
+import FormContainer from "./components/ui/FormContainer";
 import Login from "./pages/Login";
 import SignUp from "./pages/SignUp";
 import Schedule from "./pages/Schedule";
@@ -23,14 +26,18 @@ import FostersNeeded from "./pages/fosters/FostersNeeded";
 import FosterRequests from "./pages/fosters/FosterRequests";
 
 function EntryRedirect() {
-	const { hash, search } = useLocation();
-	// Never forward or display raw Auth parameters.
-	const expired = [hash, search].some(value =>
-		new URLSearchParams(value.slice(1)).get("error_code") === "otp_expired"
-	);
-	return expired
-		? <Navigate to="/login" replace state={{ expiredLink: true }} />
-		: <Navigate to="/dashboard" replace />;
+	const auth = useAuth();
+	if (expiredLink) return <Navigate to="/login" replace state={{ expiredLink: true }} />;
+	// Another tab can hold the SDK lock. Keep the confirmation URL intact
+	// until Auth has read it and finished restoring the session.
+	if (auth.status === "loading") {
+		return (
+			<FormContainer title="Opening Fosty">
+				<p role="status" className="text-sm leading-5">Checking your sign-in…</p>
+			</FormContainer>
+		);
+	}
+	return <Navigate to={auth.status === "authenticated" ? "/dashboard" : "/login"} replace />;
 }
 
 function App() {

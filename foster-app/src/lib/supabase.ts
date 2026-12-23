@@ -9,10 +9,17 @@ if (!supabaseUrl || !supabaseAnonKey) {
 	);
 }
 
+// A reused confirmation link must not clear an existing session in other tabs.
+// Ignore the complete error callback, including any untrusted description.
+export const expiredLink = typeof window !== "undefined" && window.location.pathname === "/" &&
+	[window.location.hash, window.location.search].some(value =>
+		new URLSearchParams(value.slice(1)).get("error_code") === "otp_expired"
+	);
+
 // Keep the SDK default key so existing sessions survive the update.
 export const authStorageKey = `sb-${new URL(supabaseUrl).hostname.split(".")[0]}-auth-token`;
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-	auth: { storageKey: authStorageKey },
+	auth: { storageKey: authStorageKey, detectSessionInUrl: !expiredLink },
 	// Never reuse private data from the browser cache after an account switch.
 	global: {
 		fetch: (input, init) => {
