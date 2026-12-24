@@ -338,7 +338,15 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	assert.equal(ambiguous.error?.code, "PGRST201");
 	const profile = await ok(a.client.from("profiles").select("role, organization_id, organizations!organization_id(name)").eq("id", a.id).single());
 	assert.equal(profile.organizations?.name, "Pilot Rescue");
-	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db, listing, remote);
+	// Introduce a second local coordinator after the single-coordinator journeys.
+	const secondCoordinator = async () => {
+		await db.query("insert into pilot_foster_access(email,organization_id) values ($1,$2)",
+			["roster@example.invalid", listing.organization_id]);
+		const actor = await signup("roster");
+		await db.query("update profiles set role='coordinator' where id=$1", [actor.id]);
+		return actor;
+	};
+	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db, listing, remote, secondCoordinator);
 	await ok(a.client.auth.signOut());
 	const history = await a.client.from("messages").select("id");
 	assert.ok(history.error || history.data.length === 0);

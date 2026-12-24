@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { exactReceipt, reviewedRows, rosterName, verifiedRows, type RosterRow } from "../src/lib/roster";
+import { exactReceipt, latestSelection, reviewedRows, rosterName, verifiedRows, type RosterRow } from "../src/lib/roster";
 
 const a = { id: "aaaaaaaa", organization_id: "one", updated_at: "2026-01-01T00:00:00.000001Z" } as RosterRow;
 const b = { ...a, id: "bbbbbbbb" };
@@ -26,4 +26,14 @@ test("bulk confirmation requires the exact set, independent of storage order", (
 	for (const result of [null, [], [a.id], [a.id, a.id], [a.id, "other"], [b.id, a.id, "other"]]) {
 		expect(exactReceipt([a, b], result)).toBe(false);
 	}
+});
+
+test("a fresh review matches the original identities in order or refuses the whole selection", () => {
+	const changed = { ...a, updated_at: "2026-01-01T00:00:00.000002Z", group_id: "pair" };
+	const other = { ...a, id: "other" };
+	expect(latestSelection([b, a], [changed, other, b])).toEqual([b, changed]);
+	expect(reviewedRows([b, a], [changed, b])).toBe(false);
+	for (const rows of [[changed, other], [a, a, b], [a, { ...b, organization_id: "two" }],
+		[a, { ...b, updated_at: "" }]]) expect(latestSelection([a, b], rows)).toBeNull();
+	expect(latestSelection([a, a], [a, b])).toBeNull();
 });

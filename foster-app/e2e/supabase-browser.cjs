@@ -532,6 +532,77 @@ async function silentReturn(origin, staff, home, other, a, b, lead, org, { kept,
 	console.log("Individual placement passed offline return, silent reassignment, stale return and sibling isolation");
 }
 
+// Use two independent local Auth sessions. One coordinator is reviewing
+// two littermates while another adds the returned kitten to the restored group.
+async function rosterHandoff(origin, staff, peer, foster, remote, db, org, groupId, { kept, notices }) {
+	const ids = kept.map(row => row.id);
+	const animals = async () => (await db.query(`select id, updated_at::text stamp, group_id, current_foster_id,
+		status, foster_visibility, life_stage, priority from animals where id=any($1::uuid[]) order by id`, [ids])).rows;
+	const group = async () => (await db.query(`select name, description, priority, animal_ids, group_photos,
+		updated_at::text stamp from animal_groups where id=$1`, [groupId])).rows[0];
+	const before = await animals();
+	const messages = await notices();
+	const empty = await group();
+	assert.equal(empty.animal_ids.length, 0);
+	assert.equal(before[0].current_foster_id, null);
+	assert.equal(before[1].current_foster_id, foster.id);
+	await staff.goto(origin + "/animals");
+	await button(staff, "Bulk edit").tap();
+	for (const id of ids.slice(0, 2)) {
+		await staff.locator('[data-animal="' + id + '"]').getByRole("checkbox").check();
+	}
+	await button(staff, "Review (2)").tap();
+	const dialog = staff.getByRole("dialog", { name: "Review animal edits" });
+	const stage = dialog.getByLabel("Life stage");
+	await stage.selectOption("adult");
+	await dialog.getByLabel("Priority").selectOption("high");
+
+	const membership = (row, stamp, members) => ({
+		p_organization_id: org, p_group_id: groupId, p_save_id: require("node:crypto").randomUUID(),
+		p_draft: {
+			name: "Window kittens", description: row.description, priority: !!row.priority, photos: row.group_photos,
+			updated_at: row.stamp, animal_ids: members, versions: { [ids[0]]: stamp }, releases: [], intake: [],
+		},
+	});
+	const move = membership(empty, before[0].stamp, [ids[0]]);
+	const save = (actor, args) => actor.client.rpc("save_group_membership", args);
+	for (const actor of [foster, remote]) assert.equal((await save(actor, move)).error?.code, "P0001");
+	assert.deepEqual(await group(), empty);
+	assert.equal((await save(peer, move)).data, groupId);
+	const moved = await animals();
+	const grouped = await group();
+	assert.deepEqual(grouped.animal_ids, [ids[0]]);
+	assert.deepEqual(grouped.group_photos, empty.group_photos);
+	assert.deepEqual(moved[0], { ...before[0], group_id: groupId, stamp: moved[0].stamp });
+	assert.notEqual(moved[0].stamp, before[0].stamp);
+	assert.deepEqual(moved.slice(1), before.slice(1));
+	const remove = membership(grouped, moved[0].stamp, []);
+
+	await button(dialog, "Save changes").tap();
+	await dialog.getByRole("alert").filter({ hasText: /Nothing was saved/ }).waitFor();
+	await dialog.getByRole("listitem").filter({ hasText: "Window kittens" }).getByText(/Updated/).waitFor();
+	assert.deepEqual(await animals(), moved);
+	await button(dialog, "Review latest").tap();
+	assert.equal(await stage.inputValue(), "");
+	assert.equal(await dialog.getByLabel("Priority").inputValue(), "");
+	assert.ok(await button(dialog, "Save changes").isDisabled());
+	await stage.selectOption("adult");
+	await button(dialog, "Save changes").tap();
+	await staff.getByText("Updated 2 animals.", { exact: true }).waitFor();
+
+	const corrected = await animals();
+	for (const i of [0, 1]) {
+		assert.notEqual(corrected[i].stamp, moved[i].stamp);
+		assert.deepEqual(corrected[i], { ...moved[i], life_stage: "adult", stamp: corrected[i].stamp });
+	}
+	assert.deepEqual(corrected.slice(2), before.slice(2));
+	assert.equal((await save(peer, remove)).error?.code, "P0001");
+	assert.deepEqual(await group(), grouped);
+	assert.deepEqual(await animals(), corrected);
+	assert.deepEqual(await notices(), messages);
+	console.log("Roster handoff passed two coordinator sessions, fresh review, stale removal and four unchanged siblings");
+}
+
 // Use the actual coordinator form and household responses. Only reassignment
 // itself is driven by the SDK so the three browsers can stay on their agendas.
 async function surgeryHandoff(origin, staff, home, next, a, b, lead, listing, remote) {
@@ -768,7 +839,7 @@ async function dropOff(origin, staff, home, a, b, remote) {
 	console.log("Supply drop-off passed lost booking and change replies, summer time and scoped agendas");
 }
 
-module.exports = async function browserJourney(api, anon, a, b, lead, db, listing, remote) {
+module.exports = async function browserJourney(api, anon, a, b, lead, db, listing, remote, secondCoordinator) {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	assert.equal(api, "http://127.0.0.1:54321");
 	const root = path.resolve(__dirname, "..");
@@ -930,6 +1001,7 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		const litter = await litterPlacement(origin, coordinator, firstHome, secondHome, a, b, lead, db, listing.organization_id);
 		const preserved = await archiveLitter(origin, coordinator, firstHome, a, lead, remote, db, listing.organization_id, litter);
 		await silentReturn(origin, coordinator, firstHome, secondHome, a, b, lead, listing.organization_id, preserved);
+		await rosterHandoff(origin, coordinator, await secondCoordinator(), a, remote, db, listing.organization_id, litter, preserved);
 	} finally {
 		await browser?.close();
 		await new Promise(resolve => server.httpServer.close(resolve));

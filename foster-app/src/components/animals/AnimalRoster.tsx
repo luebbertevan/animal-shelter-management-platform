@@ -10,7 +10,7 @@ import { formatFosterVisibility } from "../../lib/metadataUtils";
 import { calculateAgeFromDOB } from "../../lib/ageUtils";
 import { animalPhotoKey } from "../../lib/photoUtils";
 import { supabase } from "../../lib/supabase";
-import { exactReceipt, reviewedRows, rosterName, selectionLimit, type RosterRow } from "../../lib/roster";
+import { exactReceipt, latestSelection, reviewedRows, rosterName, selectionLimit, type RosterRow } from "../../lib/roster";
 
 const action = "min-h-11 rounded-lg bg-[#183D47] px-3 text-sm font-semibold text-white hover:bg-[#255563] disabled:opacity-50";
 const field = "mt-1 block min-h-11 w-full rounded-lg border border-[#92ACAB] bg-white px-2 text-base font-normal";
@@ -53,10 +53,17 @@ export default function AnimalRoster({ rows, refreshing }: Props) {
 	const [stage, setStage] = useState("");
 	const [priority, setPriority] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [failure, setFailure] = useState("");
+	const [failure, setFailure] = useState<"conflict" | "unknown" | null>(null);
 	const [notice, setNotice] = useState("");
 	const valid = selected && reviewedRows(selected, rows);
 	const stale = !!selected?.length && !valid;
+	const latest = stale && selected && failure !== "unknown" ? latestSelection(selected, rows) : null;
+	const review = selected?.map((original, index) => {
+		const row = latest?.[index] ?? original;
+		return { original, row, changed: row.updated_at !== original.updated_at };
+	});
+	// Bring conflicts into view even when the last animal on a long page changed.
+	if (latest) review?.sort((a, b) => Number(b.changed) - Number(a.changed));
 	const all = rows.length <= selectionLimit && selected?.length === rows.length;
 
 	function remember(event: MouseEvent, row: RosterRow, edit: boolean) {
@@ -81,10 +88,19 @@ export default function AnimalRoster({ rows, refreshing }: Props) {
 
 	function reset() {
 		setSelected(null);
-		setFailure("");
+		setFailure(null);
 		setStage("");
 		setPriority("");
 		dialog.current?.close();
+	}
+
+	function reviewLatest() {
+		if (!latest || refreshing || busy) return;
+		setSelected(latest);
+		setFailure(null);
+		setStage("");
+		setPriority("");
+		requestAnimationFrame(() => dialog.current?.querySelector("select")?.focus());
 	}
 
 	async function apply() {
@@ -99,16 +115,16 @@ export default function AnimalRoster({ rows, refreshing }: Props) {
 			});
 			if (signal?.aborted) return;
 			if (error?.code === "PT409") {
-				setFailure("An animal changed. Nothing was saved. Refresh and select again.");
+				setFailure("conflict");
 			} else if (error || !exactReceipt(selected, data)) {
-				setFailure("Save unconfirmed. Refresh and check the list before another edit.");
+				setFailure("unknown");
 			} else {
 				setNotice(`Updated ${selected.length} ${selected.length === 1 ? "animal" : "animals"}.`);
 				reset();
 				requestAnimationFrame(() => start.current?.focus());
 			}
 		} catch {
-			setFailure("Save unconfirmed. Refresh and check the list before another edit.");
+			setFailure("unknown");
 		} finally {
 			setBusy(false);
 			for (const prefix of ["animals", "animals-count", "group-animals", "membership-candidates",
@@ -129,7 +145,10 @@ export default function AnimalRoster({ rows, refreshing }: Props) {
 						</button>
 					)}
 					<button type="button" className={action} disabled={!valid || refreshing}
-						onClick={() => dialog.current?.showModal()}>Review ({selected.length})</button>
+						onClick={() => {
+							dialog.current?.showModal();
+							dialog.current?.querySelector("ul")?.scrollTo(0, 0);
+						}}>Review ({selected.length})</button>
 					{stale && <p className="w-full pb-2 text-red-800" role="alert">Selection changed. Cancel and select again.</p>}
 				</> : <>
 					<span role="status" className="px-1">{notice || `${rows.length} on this page`}</span>
@@ -189,30 +208,55 @@ export default function AnimalRoster({ rows, refreshing }: Props) {
 				})}
 			</ul>
 			<dialog ref={dialog} aria-label="Review animal edits" onCancel={e => { if (busy) e.preventDefault(); else if (failure || stale) reset(); }}
-				className="m-auto max-h-[90dvh] w-[min(26rem,94vw)] rounded-xl bg-[#FCFAF6] p-4 text-[#183D47] backdrop:bg-slate-950/60">
-				<h2 className="border-l-4 border-[#EAA977] pl-2 text-xl font-bold">Edit {selected?.length} selected</h2>
-				<p className="my-2 text-sm">Changes apply only to these animals. Group priority, placements and visibility stay the same.</p>
-				<ul className="mb-3 max-h-36 divide-y overflow-auto rounded-lg bg-white p-2 text-sm" tabIndex={0}>
-					{selected?.map(row => <li key={row.id} className="py-1 [overflow-wrap:anywhere]">
-						<strong>{rosterName(row)}</strong> · {row.life_stage || "unknown"} · {row.priority ? "high" : "normal"} priority
-					</li>)}
-				</ul>
-				<fieldset disabled={busy || stale || !!failure} className="grid gap-3 text-sm font-semibold">
-					<label>Life stage<select className={field} value={stage} onChange={e => setStage(e.target.value)}>
-						<option value="">Keep each value</option>
-						<option value="kitten">Kitten</option><option value="adult">Adult</option>
-						<option value="senior">Senior</option><option value="unknown">Unknown</option>
-					</select></label>
-					<label>Priority<select className={field} value={priority} onChange={e => setPriority(e.target.value)}>
-						<option value="">Keep each value</option><option value="high">High</option><option value="normal">Normal</option>
-					</select></label>
-				</fieldset>
-				{(failure || stale) && <p role="alert" className="mt-3 text-red-800">{failure || "Selection changed. Close and select again."}</p>}
-				<div className="mt-4 flex justify-between gap-2">
-					<button type="button" disabled={busy} className="min-h-11 px-2 underline"
-						onClick={() => failure || stale ? reset() : dialog.current?.close()}>{failure || stale ? "Close" : "Back"}</button>
-					<button type="button" disabled={!valid || !!failure || refreshing || busy || (!stage && !priority)}
-						onClick={apply} className={action}>{busy ? "Saving…" : "Save changes"}</button>
+				className="m-auto max-h-[94dvh] w-[min(28rem,95vw)] rounded-2xl bg-[#FCFAF6] text-[#183D47] backdrop:bg-[#12343D]/60">
+				<div className="flex max-h-[94dvh] flex-col">
+					<div className="min-h-0 overflow-y-auto p-3">
+						<h2 className="border-l-4 border-[#EAA977] pl-2 text-xl font-bold">Edit {selected?.length} selected</h2>
+						{!busy && (failure || stale) ? (
+							<p role="alert" className="my-2 rounded-lg bg-[#FCEAD8] p-2 text-sm text-[#803619]">
+								{failure === "unknown" ? "Save unconfirmed. Close and check the list before another edit." :
+									latest ? "Selection changed. Nothing was saved. Review the latest details and choose your edits again." :
+									"Selection changed. Nothing was saved. Close and check the list."}
+							</p>
+						) : (
+							<p className="my-2 text-sm">Group priority, placements and visibility stay the same.</p>
+						)}
+						<ul key={latest ? "changed" : "review"} aria-label="Selected animals" className="mb-2 max-h-40 divide-y divide-[#CADAD6] overflow-auto rounded-lg bg-white text-sm" tabIndex={0}>
+							{review?.map(({ original, row, changed }) => (
+								<li key={row.id} className={"p-2 [overflow-wrap:anywhere] " + (changed ? "bg-[#EDF5F2]" : "")}>
+									{changed && <strong className="text-[#175A56]">Updated · </strong>}
+									<strong>{rosterName(row)}</strong>
+									{changed && rosterName(original) !== rosterName(row) && <> (was {rosterName(original)})</>}
+									<div>{row.life_stage || "unknown"} · {row.priority ? "high" : "normal"} priority
+										{row.group_id && <> · {row.group_name || "Grouped"}</>}
+										{changed && !row.group_id && original.group_id && <> · Ungrouped</>}
+									</div>
+								</li>
+							))}
+						</ul>
+						{!latest && (
+							<fieldset disabled={busy || stale || !!failure} className="grid gap-3 text-sm font-semibold">
+								<label>Life stage<select className={field} value={stage} onChange={e => setStage(e.target.value)}>
+									<option value="">Keep each value</option>
+									<option value="kitten">Kitten</option><option value="adult">Adult</option>
+									<option value="senior">Senior</option><option value="unknown">Unknown</option>
+								</select></label>
+								<label>Priority<select className={field} value={priority} onChange={e => setPriority(e.target.value)}>
+									<option value="">Keep each value</option><option value="high">High</option><option value="normal">Normal</option>
+								</select></label>
+							</fieldset>
+						)}
+					</div>
+					<div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#CADAD6] bg-white px-3 py-2">
+						<button type="button" disabled={busy} className="min-h-11 px-2 underline"
+							onClick={() => failure || stale ? reset() : dialog.current?.close()}>{failure || stale ? "Close" : "Back"}</button>
+						{latest ? (
+							<button type="button" disabled={refreshing || busy} className={action} onClick={reviewLatest}>Review latest</button>
+						) : (
+							<button type="button" disabled={!valid || !!failure || refreshing || busy || (!stage && !priority)}
+								onClick={apply} className={action}>{busy ? "Saving…" : "Save changes"}</button>
+						)}
+					</div>
 				</div>
 			</dialog>
 		</div>

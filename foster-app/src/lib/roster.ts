@@ -14,16 +14,26 @@ export function verifiedRows(rows: Animal[], org: string): RosterRow[] {
 	});
 }
 
-// Do not replace a reviewed timestamp with a newer version after a background read.
-export function reviewedRows(selected: RosterRow[], current: RosterRow[]) {
+// Match the entire selection in its original order. Never substitute a row
+// at the same list position if a filter, transfer or archive removed one.
+export function latestSelection(selected: RosterRow[], current: RosterRow[]) {
+	if (!selected.length || selected.length > selectionLimit ||
+		new Set(selected.map(row => row.id)).size !== selected.length) return null;
 	const byId = new Map(current.map(row => [row.id, row]));
-	return selected.length > 0 && selected.length <= selectionLimit &&
-		new Set(selected.map(row => row.id)).size === selected.length &&
-		selected.every(row => {
-			const found = byId.get(row.id);
-			return !!found && found.organization_id === row.organization_id &&
-				!!row.updated_at && row.updated_at === found.updated_at;
-		});
+	if (byId.size !== current.length) return null;
+	const latest: RosterRow[] = [];
+	for (const row of selected) {
+		const found = byId.get(row.id);
+		if (!row.id || !row.updated_at || !found?.updated_at ||
+			found.organization_id !== row.organization_id) return null;
+		latest.push(found);
+	}
+	return latest;
+}
+
+export function reviewedRows(selected: RosterRow[], current: RosterRow[]) {
+	const latest = latestSelection(selected, current);
+	return !!latest && latest.every((row, index) => row.updated_at === selected[index].updated_at);
 }
 
 export function exactReceipt(selected: RosterRow[], result: unknown) {

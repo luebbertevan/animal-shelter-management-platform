@@ -54,6 +54,12 @@ async function fixture(t, mode) {
 				return reply(data.p_id);
 			}
 			if (target === "edit_roster") {
+				if (mode === "changed" && writes.length === 1) {
+					Object.assign(rows[1], { updated_at: "2026-01-02T00:00:00.000002Z", name: "Pumpkin", priority: true });
+					rows.reverse();
+					return reply({ code: "PT409", message: "private backend detail" }, 409);
+				}
+				if (mode === "changed") return reply(["1", "2"]);
 				if (mode === "stale") return reply({ code: "PT409", message: "private backend detail" }, 409);
 				return reply(["1", "3"]);
 			}
@@ -150,3 +156,59 @@ test("a mismatched organization suppresses the entire list", async t => {
 	await page.getByText(/Unable to verify the animal list/).waitFor();
 	assert.equal(await page.locator("[data-animal]").count(), 0);
 });
+
+test("a conflict needs fresh choices for exactly the same animals after a reorder", async t => {
+	const { page, button, writes, address } = await fixture(t, "changed");
+	await button("Bulk edit").click();
+	for (const name of ["Select Kitten 1", "Select Kitten 2"]) {
+		await page.getByRole("checkbox", { name, exact: true }).check();
+	}
+	await button("Review (2)").click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabel("Life stage").selectOption("adult");
+	await dialog.getByLabel("Priority").selectOption("normal");
+	await button("Save changes").click();
+	await button("Review latest").waitFor();
+	const changed = dialog.getByRole("listitem").first();
+	assert.match(await changed.innerText(), /Updated.*Pumpkin.*was Kitten 2/);
+	assert.match(await changed.innerText(), /high priority/);
+	assert.equal(await button("Save changes").count(), 0);
+	for (const width of [390, 768, 1280, 320]) {
+		await page.setViewportSize({ width, height: 480 });
+		assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+		const box = await button("Review latest").boundingBox();
+		assert.ok(box.y >= 0 && box.height >= 44 && box.y + box.height <= 480);
+	}
+	await button("Review latest").press("Enter");
+	assert.equal(writes.length, 1);
+	assert.equal(await dialog.getByLabel("Life stage").inputValue(), "");
+	assert.equal(await dialog.getByLabel("Priority").inputValue(), "");
+	assert.ok(await button("Save changes").isDisabled());
+	await dialog.getByLabel("Life stage").selectOption("adult");
+	await button("Save changes").click();
+	await page.getByText("Updated 2 animals.").waitFor();
+	assert.equal(page.url(), address);
+	assert.equal(writes.length, 2);
+	assert.deepEqual(writes[1].data, { p_org: "rescue", p_stage: "adult", p_priority: null,
+		p_versions: { 1: initial, 2: "2026-01-02T00:00:00.000002Z" } });
+});
+
+for (const mode of ["stale", "inexact"]) {
+	test("no quick retry for " + mode + " when the selection cannot be verified", async t => {
+		const { page, button, rows, writes } = await fixture(t, mode);
+		await button("Bulk edit").click();
+		await page.getByRole("checkbox").first().check();
+		await button("Review (1)").click();
+		await page.getByLabel("Life stage").selectOption("adult");
+		if (mode === "stale") rows.shift();
+		else rows[0].updated_at = "2026-01-02T00:00:00Z";
+		await button("Save changes").click();
+		await page.getByRole("dialog").getByRole("alert").waitFor();
+		await page.locator('[data-animal="1"] input').waitFor({ state: mode === "stale" ? "detached" : "attached" });
+		await page.locator("div.sticky").getByText(/Selection changed/).waitFor();
+		assert.equal(await button("Review latest").count(), 0);
+		assert.ok(await button("Save changes").isDisabled());
+		await button("Close").click();
+		assert.equal(writes.length, 1);
+	});
+}
