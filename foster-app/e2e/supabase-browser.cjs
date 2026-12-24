@@ -149,7 +149,7 @@ async function contactBoundaries(origin, api, phone, login, home, staff, a, b, l
 	console.log("Two rescues passed signup, scoped contact reads and writes, lost reply, removal and reconnect");
 }
 
-async function recordPhotos(origin, staff, home, next, b, lead, listing, db) {
+async function recordPhotos(origin, api, staff, home, next, b, lead, listing, db) {
 	const url = origin + "/animals/" + listing.id;
 	await home.goto(url);
 	await button(home, "Update Adoption Photos & Bio").tap();
@@ -157,25 +157,64 @@ async function recordPhotos(origin, staff, home, next, b, lead, listing, db) {
 	await checkPhoto(dialog.getByAltText("Photo 1", { exact: true }));
 	const story = "Bean likes climbing shelves";
 	await dialog.getByRole("textbox", { name: "Adoption Bio" }).fill(story);
-	await dialog.locator('input[type="file"]').setInputFiles({
-		name: "shelves.png", mimeType: "image/png", buffer: pixel,
+	const snapshot = async () => (await db.query("select bio,photos,updated_at::text stamp from animals where id=$1", [listing.id])).rows[0];
+	const original = await snapshot();
+	const storage = actor => actor.client.storage.from("photos");
+	const folder = listing.organization_id + "/animals/" + listing.id + "/";
+	const upload = api + "/storage/v1/object/photos/";
+	const save = api + "/rest/v1/rpc/save_foster_materials";
+	const attempts = [];
+	let saves = 0, committed = false;
+	// Interrupt the second upload before Storage, then lose the profile
+	// response after commit. Neither failure should duplicate the first file.
+	await home.route(upload + folder + "*", async route => {
+		if (route.request().method() !== "POST") return route.continue();
+		attempts.push(route.request().url().slice(upload.length));
+		if (attempts.length === 2) return route.abort();
+		await route.continue();
 	});
-	await dialog.getByAltText("shelves.png").waitFor();
+	await home.route(save, async route => {
+		if (route.request().method() !== "POST") return route.continue();
+		saves++;
+		committed = (await route.fetch()).ok();
+		await route.abort();
+	});
+	await dialog.locator('input[type="file"]').setInputFiles(["shelves.png", "basket.png"].map(name => ({
+		name, mimeType: "image/png", buffer: pixel,
+	})));
+	await dialog.getByAltText("basket.png").waitFor();
+	await button(dialog, "Save").tap();
+	await dialog.getByRole("alert").filter({ hasText: /Photo upload failed/ }).waitFor();
+	await dialog.getByText("Ready", { exact: true }).waitFor();
+	await dialog.getByText("Retry", { exact: true }).waitFor();
+	assert.equal(attempts.length, 2);
+	assert.equal(saves, 0);
+	assert.deepEqual(await snapshot(), original);
+	for (const actor of [lead, b]) assert.ok((await storage(actor).download(attempts[0])).error);
 	await button(dialog, "Save").tap();
 	await dialog.waitFor({ state: "hidden" });
 	await home.getByText(story, { exact: true }).waitFor();
-	const { rows: [record] } = await db.query("select photos from animals where id=$1", [listing.id]);
-	assert.equal(record.photos.length, 2);
-	const storage = actor => actor.client.storage.from("photos");
+	assert.ok(committed);
+	assert.equal(saves, 1);
+	assert.equal(attempts.length, 3);
+	const record = await snapshot();
+	assert.equal(record.bio, story);
+	assert.deepEqual(record.photos.map(photo => photo.url), [original.photos[0].url, attempts[0], attempts[2]]);
+	const objects = await db.query("select count(*)::int as total from storage.objects where bucket_id='photos' and name like $1", [folder + "%"]);
+	assert.equal(objects.rows[0].total, 3);
 	for (const { url: key } of record.photos) assert.ok((await storage(b).download(key)).error);
+	await home.unroute(upload + folder + "*");
+	await home.unroute(save);
+	console.log("Adoption retry passed partial upload, private unlinked file and lost profile response");
 	await staff.goto(url);
 	await staff.getByText(story, { exact: true }).waitFor();
 	const second = button(staff, "Open photo 2");
 	await second.scrollIntoViewIfNeeded();
 	await checkPhoto(second.locator("img"));
 	await second.tap();
-	await checkPhoto(staff.getByAltText("Photo 2 of 2"));
+	await checkPhoto(staff.getByAltText("Photo 2 of 3"));
 	await button(staff, "Close lightbox").tap();
+	await checkPhoto(button(staff, "Open photo 3").locator("img"));
 
 	// Publish both members of the seeded pair, then withdraw one. A copied
 	// group object key must stop working on the next household download.
@@ -590,7 +629,37 @@ async function surgeryHandoff(origin, staff, home, next, a, b, lead, listing, re
 		p_status: "in_foster", p_visibility: "not_visible", p_notify: false, p_message: null, p_include_tag: false,
 	};
 	assert.ok((await a.client.rpc("change_animal_placement", change)).error);
+	// A valid editor can still race a transfer. Hold the old household's
+	// profile save at the network boundary until after the handoff.
+	const former = await home.context().newPage();
+	await former.goto(origin + "/animals/" + listing.id);
+	await button(former, "Update Adoption Photos & Bio").tap();
+	const editor = former.getByRole("dialog", { name: "Adoption details" });
+	await checkPhoto(editor.getByAltText("Photo 1", { exact: true }));
+	const draft = editor.getByRole("textbox", { name: "Adoption Bio" });
+	await draft.fill("Unpublished former household draft");
+	const heldEdit = Promise.withResolvers();
+	await former.route("**/rest/v1/rpc/save_foster_materials", route => {
+		if (route.request().method() !== "POST") return route.continue();
+		heldEdit.resolve(route);
+	});
+	await button(editor, "Save").tap();
+	const edit = await heldEdit.promise;
 	assert.ok(!(await lead.client.rpc("change_animal_placement", change)).error);
+	const result = former.waitForResponse(response => response.request() === edit.request());
+	await edit.continue();
+	assert.equal((await (await result).json()).code, "P0001");
+	await editor.getByRole("alert").filter({ hasText: /Animal or placement changed/ }).waitFor();
+	assert.equal(await editor.getByRole("img").count(), 0);
+	assert.equal(await button(editor, "Save").count(), 0);
+	assert.equal(await draft.inputValue(), "Unpublished former household draft");
+	assert.ok(!await draft.isEditable());
+	await button(editor, "Close editor").tap();
+	await button(former, "Update Adoption Photos & Bio").waitFor({ state: "detached" });
+	await former.close();
+	const handedOff = await b.client.from("animals").select("bio").eq("id", listing.id).single();
+	assert.equal(handedOff.data?.bio, "Bean likes climbing shelves");
+	console.log("Former household passed in-flight edit rejection, hidden previews and draft recovery");
 	assert.ok((await lead.client.rpc("change_animal_placement", change)).error);
 	assert.deepEqual(await agenda(b), []);
 	const [flagged] = await agenda(a);
@@ -749,7 +818,7 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		await contactBoundaries(origin, api, phone, login, home, staff, a, b, lead, remote, db, listing.organization_id);
 		const replacement = await phone();
 		await login(replacement, b);
-		const materials = await recordPhotos(origin, staff, home, replacement, b, lead, listing, db);
+		const materials = await recordPhotos(origin, api, staff, home, replacement, b, lead, listing, db);
 		await surgeryHandoff(origin, staff, home, replacement, a, b, lead, listing, remote);
 		await dropOff(origin, staff, home, a, b, remote);
 		for (const { url: key } of materials) {
@@ -757,7 +826,7 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 			assert.ok((await b.client.storage.from("photos").download(key)).data?.size);
 		}
 		await replacement.goto(origin + "/animals/" + listing.id);
-		await checkPhoto(replacement.getByRole("region", { name: "Animal details" }).getByAltText("Photo 1 of 2"));
+		await checkPhoto(replacement.getByRole("region", { name: "Animal details" }).getByAltText("Photo 1 of 3"));
 		console.log("Record photos passed with private adoption uploads, group visibility and reassignment");
 		await replacement.context().close();
 

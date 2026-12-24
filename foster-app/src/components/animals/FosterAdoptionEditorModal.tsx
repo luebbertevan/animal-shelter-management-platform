@@ -7,7 +7,6 @@ import { checkOfflineAndThrow } from "../../lib/errorUtils";
 import { adoptionState, type AdoptionChanges, type AdoptionRow } from "../../lib/adoptionReceipt";
 import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import Button from "../ui/Button";
-import ErrorMessage from "../ui/ErrorMessage";
 import PhotoUpload from "./PhotoUpload";
 import Textarea from "../ui/Textarea";
 
@@ -29,7 +28,7 @@ export default function FosterAdoptionEditorModal({
 	// Background refreshes must never advance the reviewed version.
 	const [review] = useState(() => ({
 		id: animalId, organization_id: organizationId, current_foster_id: fosterProfileId,
-		updated_at: version, photos: initialPhotos ?? [],
+		updated_at: version, bio: initialBio ?? "", photos: initialPhotos ?? [],
 	}));
 	const [removed, setRemoved] = useState<string[]>([]);
 	const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
@@ -37,7 +36,11 @@ export default function FosterAdoptionEditorModal({
 	const [isSaving, setIsSaving] = useState(false);
 	const [pending, setPending] = useState<AdoptionChanges | null>(null);
 	const [stale, setStale] = useState(false);
-	const uploads = useRef(new Map<File, string>());
+	const [uploads, setUploads] = useState(new Map<File, string>());
+	const [sending, setSending] = useState<File | null>(null);
+	const [failed, setFailed] = useState<File | null>(null);
+	const failedIndex = failed ? selectedPhotos.indexOf(failed) : -1;
+	const hasDraft = !!bioDraft.trim() && bioDraft !== review.bio;
 	const getSignal = useIntakeSignal();
 	const dialog = useRef<HTMLDialogElement>(null);
 	const locked = isSaving || stale || !!pending;
@@ -55,7 +58,9 @@ export default function FosterAdoptionEditorModal({
 
 	function placementChanged() {
 		setStale(true);
-		setSubmitError("Animal or placement changed. Copy your draft before closing, then review the latest details.");
+		setSubmitError(hasDraft
+			? "Animal or placement changed. Copy your draft before closing."
+			: "Animal or placement changed. Close to review the latest details.");
 	}
 
 	async function checkProfile(signal: AbortSignal | undefined, changes?: AdoptionChanges) {
@@ -90,6 +95,7 @@ export default function FosterAdoptionEditorModal({
 		if (isSaving || stale) return;
 		const signal = getSignal();
 		setSubmitError(null);
+		setFailed(null);
 		setIsSaving(true);
 		try {
 			checkOfflineAndThrow();
@@ -100,19 +106,23 @@ export default function FosterAdoptionEditorModal({
 			if (!review.updated_at || review.updated_at !== version) return placementChanged();
 			const added: string[] = [];
 			for (const file of selectedPhotos) {
-				let path = uploads.current.get(file);
+				let path = uploads.get(file);
 				if (!path) {
 					// Don't start a new upload for an outdated placement. The
 					// RPC still locks and checks the animal at commit time.
 					if (!(await checkProfile(signal)) || signal?.aborted) return;
 					try {
+						setSending(file);
 						const url = await uploadAnimalPhoto(file, organizationId, animalId, signal);
 						path = getStoragePathFromPublicUrl(url) ?? undefined;
 						if (!path) throw new Error();
-						uploads.current.set(file, path);
+						const uploaded = path;
+						setUploads(previous => new Map(previous).set(file, uploaded));
 					} catch {
-						setSubmitError("Photo upload failed. The profile is unchanged. Retry or remove the file.");
+						setFailed(file);
 						return;
+					} finally {
+						setSending(null);
 					}
 				}
 				if (signal?.aborted) return;
@@ -157,26 +167,45 @@ export default function FosterAdoptionEditorModal({
 					</button>
 				</div>
 				<div className="min-h-0 space-y-2.5 overflow-y-auto overscroll-contain p-3">
-					<p className="text-sm text-[#49686D]">You can remove your photos from the profile. The rescue keeps the files.</p>
-					<PhotoUpload
-						maxPhotos={10}
-						onPhotosChange={setSelectedPhotos}
-						existingPhotos={review.photos.filter(photo => !removed.includes(photo.url))}
-						onRemovePhoto={url => setRemoved(previous => [...previous, url])}
-						canRemoveExistingPhoto={photo => photo.uploaded_by === fosterProfileId}
-						viewOnlyHoverLabel="View-only"
-						disabled={locked}
-					/>
-					<Textarea label="Adoption Bio" value={bioDraft} onChange={e => setBioDraft(e.target.value)}
-						className="border-[#96B1AE]! focus:ring-[#216960]! focus:border-[#216960]!"
-						placeholder="What makes this animal special?" rows={3} readOnly={locked} />
+					{!stale && (
+						<>
+							<p className="text-sm text-[#49686D]">Removed photos stay on file.</p>
+							<PhotoUpload
+								maxPhotos={10}
+								onPhotosChange={setSelectedPhotos}
+								existingPhotos={review.photos.filter(photo => !removed.includes(photo.url))}
+								onRemovePhoto={url => setRemoved(previous => [...previous, url])}
+								canRemoveExistingPhoto={photo => photo.uploaded_by === fosterProfileId}
+								uploadStatus={file => file === sending ? "Sending" : file === failed ? "Retry" :
+									uploads.has(file) ? "Ready" : undefined}
+								viewOnlyHoverLabel="View only"
+								disabled={locked}
+							/>
+						</>
+					)}
+					{(!stale || hasDraft) && (
+						<Textarea id="adoption-bio" label="Adoption Bio" value={bioDraft} onChange={e => setBioDraft(e.target.value)}
+							className="block border-[#96B1AE]! focus:ring-[#216960]! focus:border-[#216960]!"
+							placeholder="What makes this animal special?" rows={stale ? 5 : 3} readOnly={locked} />
+					)}
 				</div>
 				<div className="shrink-0 space-y-2 border-t border-[#CFDED9] px-3 py-2">
-					{submitError && <div role="alert" className="max-h-[22dvh] overflow-y-auto"><ErrorMessage>{submitError}</ErrorMessage></div>}
+					{(submitError || failedIndex >= 0) && (
+						<p role="alert" className="max-h-[22dvh] overflow-y-auto rounded-lg bg-[#FCF4E9] p-2 text-sm text-[#803619]">
+							{submitError ?? `Photo upload failed (${failedIndex + 1} of ${selectedPhotos.length} new). Profile unchanged. Save to retry.`}
+						</p>
+					)}
 					<div className="flex gap-3">
 						<Button type="button" className="min-h-11" variant="outline" onClick={() => close()} disabled={isSaving}>
 							{stale || pending ? "Close editor" : "Cancel"}
 						</Button>
+						{stale && hasDraft && (
+							<Button type="button" className="min-h-11" onClick={() => {
+								const field = dialog.current?.querySelector("textarea");
+								field?.focus();
+								field?.select();
+							}}>Select bio</Button>
+						)}
 						{!stale && (
 							<Button type="button" className="min-h-11" onClick={handleSubmit} disabled={isSaving}>
 								{pending ? (isSaving ? "Checking…" : "Check save") : isSaving ? "Saving…" : "Save"}

@@ -246,7 +246,21 @@ test("partial foster upload holds the bio, retry reuses the first file and stale
 	await dialog.locator('input[type="file"]').setInputFiles(files);
 	await dialog.getByAltText("b.png").waitFor();
 	await button("Save").click();
-	await dialog.getByText(/Photo upload failed/).waitFor();
+	await dialog.getByRole("alert").filter({ hasText: /Photo upload failed .2 of 2 new/ }).waitFor();
+	await dialog.getByAltText("a.png").locator("..").getByText("Ready").waitFor();
+	await dialog.getByAltText("b.png").locator("..").getByText("Retry").waitFor();
+	for (const width of [320, 390, 768, 1280]) {
+		await page.setViewportSize({ width, height: 568 });
+		assert.ok(await dialog.getByRole("textbox").evaluate(el => {
+			const bounds = el.closest(".overflow-y-auto").getBoundingClientRect();
+			const box = el.getBoundingClientRect();
+			return box.top >= bounds.top && box.bottom <= bounds.bottom;
+		}), "Bio should stay visible after an interrupted upload at " + width);
+		const save = await button("Save").boundingBox();
+		assert.ok(save.height >= 44 && save.y + save.height <= 568);
+		assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+	}
+	await page.setViewportSize({ width: 320, height: 568 });
 	assert.deepEqual(writes, []);
 	assert.equal(uploads.length, 2);
 	await button("Save").click();
@@ -255,7 +269,38 @@ test("partial foster upload holds the bio, retry reuses the first file and stale
 	assert.equal(writes.length, 1);
 	assert.equal(writes[0].target, "save_foster_materials");
 	assert.deepEqual(writes[0].data.p_add, [uploads[0], uploads[2]]);
-	assert.equal(await dialog.getByRole("textbox").inputValue(), "Loves toys");
+	assert.equal(await dialog.getByRole("img").count(), 0);
+	await button("Select bio").click();
+	const bio = dialog.getByRole("textbox");
+	assert.ok(!await bio.isEditable());
+	assert.equal(await bio.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), "Loves toys");
+	assert.equal(writes.length, 1);
+});
+
+test("keyboard users can leave Paste and remove the failed file without losing the ready photo", async t => {
+	const { page, writes, uploads, button } = await openAnimal(t, "foster", false, true);
+	await button("Update Adoption Photos & Bio").click();
+	const dialog = page.getByRole("dialog");
+	const paste = dialog.getByLabel("Click or right-click to paste photos");
+	await paste.focus();
+	await page.keyboard.press("Tab");
+	assert.ok(await dialog.getByRole("textbox").evaluate(el => el === document.activeElement));
+	const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+	const files = ["first.png", "next.png"].map(name => ({ name, mimeType: "image/png", buffer: Buffer.from(png, "base64") }));
+	await dialog.locator('input[type="file"]').setInputFiles(files);
+	await dialog.getByAltText("next.png").waitFor();
+	await button("Save").click();
+	await dialog.getByText(/Photo upload failed/).waitFor();
+	await button("Remove new photo 2").press("Enter");
+	await dialog.getByRole("alert").waitFor({ state: "detached" });
+	await dialog.getByText("Ready").waitFor();
+	await button("Save").click();
+	await dialog.getByText(/Animal or placement changed/).waitFor();
+	assert.equal(uploads.length, 2);
+	assert.equal(writes.length, 1);
+	assert.deepEqual(writes[0].data.p_add, [uploads[0]]);
+	assert.equal(await dialog.getByRole("img").count(), 0);
+	assert.equal(await dialog.getByRole("textbox").count(), 0);
 });
 
 test("request controls stay hidden when a foster's pending status cannot be verified", async t => {
