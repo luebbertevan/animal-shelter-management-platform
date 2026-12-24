@@ -45,3 +45,12 @@ export function adoptionState(
 		return photo?.url === url && photo.uploaded_by === review.current_foster_id && !!photo.uploaded_at;
 	}) ? "saved" : "changed";
 }
+
+// A truthy response, a key for another photo or a duplicate error alone
+// cannot confirm this upload. Only an explicit miss permits resending.
+export function uploadReceipt(path: string, result: unknown, error: unknown) {
+	if (error || !path) return "unknown";
+	if (result === path) return "ready";
+	if (result === "changed" || result === "missing") return result;
+	return "unknown";
+}

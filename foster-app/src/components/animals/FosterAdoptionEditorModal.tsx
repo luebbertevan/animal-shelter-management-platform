@@ -2,9 +2,9 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import type { PhotoMetadata } from "../../types";
 import { supabase } from "../../lib/supabase";
-import { uploadAnimalPhoto, getStoragePathFromPublicUrl } from "../../lib/photoUtils";
+import { prepareAnimalPhoto, sendAnimalPhoto, type AnimalPhotoUpload } from "../../lib/photoUtils";
 import { checkOfflineAndThrow } from "../../lib/errorUtils";
-import { adoptionState, type AdoptionChanges, type AdoptionRow } from "../../lib/adoptionReceipt";
+import { adoptionState, uploadReceipt, type AdoptionChanges, type AdoptionRow } from "../../lib/adoptionReceipt";
 import { useIntakeSignal } from "../../hooks/useIntakeSignal";
 import Button from "../ui/Button";
 import PhotoUpload from "./PhotoUpload";
@@ -37,6 +37,10 @@ export default function FosterAdoptionEditorModal({
 	const [pending, setPending] = useState<AdoptionChanges | null>(null);
 	const [stale, setStale] = useState(false);
 	const [uploads, setUploads] = useState(new Map<File, string>());
+	const prepared = useRef(new WeakMap<File, AnimalPhotoUpload>());
+	const [checking, setChecking] = useState<File | null>(null);
+	const [uncertain, setUncertain] = useState<File | null>(null);
+	const checkOnly = uncertain && selectedPhotos.includes(uncertain) && !stale ? uncertain : null;
 	const [sending, setSending] = useState<File | null>(null);
 	const [failed, setFailed] = useState<File | null>(null);
 	const failedIndex = failed ? selectedPhotos.indexOf(failed) : -1;
@@ -91,6 +95,56 @@ export default function FosterAdoptionEditorModal({
 		}
 	}
 
+	async function verifyPhoto(file: File, path: string, signal?: AbortSignal) {
+		setChecking(file);
+		try {
+			const { data, error } = await supabase.rpc("foster_upload_receipt", {
+				p_id: review.id, p_org: review.organization_id, p_version: review.updated_at, p_path: path,
+			});
+			if (signal?.aborted) return false;
+			const result = uploadReceipt(path, data, error);
+			setUncertain(result === "unknown" ? file : null);
+			if (result === "changed") placementChanged();
+			if (result === "missing") setFailed(file);
+			return result === "ready";
+		} catch {
+			setUncertain(file);
+			return false;
+		} finally {
+			setChecking(null);
+		}
+	}
+
+	async function uploadPhoto(file: File, signal?: AbortSignal) {
+		if (!(await checkProfile(signal)) || signal?.aborted) return;
+		let upload = prepared.current.get(file);
+		if (checkOnly) {
+			// A manual check never posts a file or changes the profile.
+			if (!upload || !await verifyPhoto(file, upload.storagePath, signal)) return;
+		} else {
+			setSending(file);
+			try {
+				upload ??= await prepareAnimalPhoto(file, review.organization_id, review.id, signal);
+				if (signal?.aborted) return;
+				prepared.current.set(file, upload);
+				const { data, error } = await sendAnimalPhoto(upload);
+				if (error || data?.path !== upload.storagePath) throw new Error();
+			} catch {
+				if (signal?.aborted) return;
+				if (!upload) {
+					setFailed(file);
+					return;
+				}
+				if (!await verifyPhoto(file, upload.storagePath, signal)) return;
+			} finally {
+				setSending(null);
+			}
+		}
+		const path = upload.storagePath;
+		setUploads(previous => new Map(previous).set(file, path));
+		return path;
+	}
+
 	async function handleSubmit() {
 		if (isSaving || stale) return;
 		const signal = getSignal();
@@ -104,28 +158,14 @@ export default function FosterAdoptionEditorModal({
 				return;
 			}
 			if (!review.updated_at || review.updated_at !== version) return placementChanged();
+			if (checkOnly) {
+				await uploadPhoto(checkOnly, signal);
+				return;
+			}
 			const added: string[] = [];
 			for (const file of selectedPhotos) {
-				let path = uploads.get(file);
-				if (!path) {
-					// Don't start a new upload for an outdated placement. The
-					// RPC still locks and checks the animal at commit time.
-					if (!(await checkProfile(signal)) || signal?.aborted) return;
-					try {
-						setSending(file);
-						const url = await uploadAnimalPhoto(file, organizationId, animalId, signal);
-						path = getStoragePathFromPublicUrl(url) ?? undefined;
-						if (!path) throw new Error();
-						const uploaded = path;
-						setUploads(previous => new Map(previous).set(file, uploaded));
-					} catch {
-						setFailed(file);
-						return;
-					} finally {
-						setSending(null);
-					}
-				}
-				if (signal?.aborted) return;
+				const path = uploads.get(file) ?? await uploadPhoto(file, signal);
+				if (!path || signal?.aborted) return;
 				added.push(path);
 			}
 			const changes = { bio: bioDraft.trim() || null, remove: removed, add: added };
@@ -176,7 +216,8 @@ export default function FosterAdoptionEditorModal({
 								existingPhotos={review.photos.filter(photo => !removed.includes(photo.url))}
 								onRemovePhoto={url => setRemoved(previous => [...previous, url])}
 								canRemoveExistingPhoto={photo => photo.uploaded_by === fosterProfileId}
-								uploadStatus={file => file === sending ? "Sending" : file === failed ? "Retry" :
+								uploadStatus={file => file === checking ? "Checking" : file === checkOnly ? "Check" :
+									file === sending ? "Sending" : file === failed ? "Retry" :
 									uploads.has(file) ? "Ready" : undefined}
 								viewOnlyHoverLabel="View only"
 								disabled={locked}
@@ -190,9 +231,9 @@ export default function FosterAdoptionEditorModal({
 					)}
 				</div>
 				<div className="shrink-0 space-y-2 border-t border-[#CFDED9] px-3 py-2">
-					{(submitError || failedIndex >= 0) && (
+					{(submitError || failedIndex >= 0 || checkOnly) && (
 						<p role="alert" className="max-h-[22dvh] overflow-y-auto rounded-lg bg-[#FCF4E9] p-2 text-sm text-[#803619]">
-							{submitError ?? `Photo upload failed (${failedIndex + 1} of ${selectedPhotos.length} new). Profile unchanged. Save to retry.`}
+							{submitError ?? (checkOnly ? "Upload unconfirmed. Check the photo before saving." : `Photo upload failed (${failedIndex + 1} of ${selectedPhotos.length} new). Profile unchanged. Save to retry.`)}
 						</p>
 					)}
 					<div className="flex gap-3">
@@ -208,7 +249,8 @@ export default function FosterAdoptionEditorModal({
 						)}
 						{!stale && (
 							<Button type="button" className="min-h-11" onClick={handleSubmit} disabled={isSaving}>
-								{pending ? (isSaving ? "Checking…" : "Check save") : isSaving ? "Saving…" : "Save"}
+								{isSaving ? (pending || checking || checkOnly ? "Checking…" : "Saving…") :
+									pending ? "Check save" : checkOnly ? "Check photo" : "Save"}
 							</Button>
 						)}
 					</div>

@@ -316,6 +316,26 @@ export async function uploadPhoto(
 	}
 }
 
+// Keep the same anonymized file and immutable key through retries of this
+// selection. The caller holds the result in memory only while editing.
+export async function prepareAnimalPhoto(file: File, organizationId: string, animalId: string, signal?: AbortSignal) {
+	const compressedFile = await compressImage(file);
+	signal?.throwIfAborted();
+	validateFile(compressedFile);
+	const photo = uploadFile(compressedFile);
+	const storagePath = `${organizationId}/animals/${animalId}/${Date.now()}_${photo.name}`;
+	return { photo, storagePath };
+}
+
+export type AnimalPhotoUpload = Awaited<ReturnType<typeof prepareAnimalPhoto>>;
+
+export function sendAnimalPhoto({ photo, storagePath }: AnimalPhotoUpload) {
+	return supabase.storage.from("photos").upload(storagePath, photo, {
+		cacheControl: CACHE_CONTROL_MAX_AGE,
+		upsert: false,
+	});
+}
+
 /**
  * Uploads a photo for an animal to Supabase Storage
  * @param file - The file to upload
@@ -330,27 +350,10 @@ export async function uploadAnimalPhoto(
 	animalId: string,
 	signal?: AbortSignal
 ): Promise<string> {
-	// Compress first, then validate compressed size (so large originals can be accepted)
-	const compressedFile = await compressImage(file);
-	signal?.throwIfAborted();
-	validateFile(compressedFile);
-
-	// Generate unique filename with timestamp
-	const timestamp = Date.now();
-	const photo = uploadFile(compressedFile);
-	const filenameWithTimestamp = `${timestamp}_${photo.name}`;
-
-	// Construct storage path: {organization_id}/animals/{animal_id}/{timestamp}_{uuid}_{filename}
-	const storagePath = `${organizationId}/animals/${animalId}/${filenameWithTimestamp}`;
-
+	const upload = await prepareAnimalPhoto(file, organizationId, animalId, signal);
+	const { storagePath } = upload;
 	try {
-		// Upload compressed file to Supabase Storage
-		const { data, error } = await supabase.storage
-			.from("photos")
-			.upload(storagePath, photo, {
-				cacheControl: CACHE_CONTROL_MAX_AGE, // Cache for 1 year (immutable)
-				upsert: false, // Don't overwrite existing files
-			});
+		const { data, error } = await sendAnimalPhoto(upload);
 
 		if (error) {
 			// Handle specific error types

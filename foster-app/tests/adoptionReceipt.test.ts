@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { adoptionState, type AdoptionRow } from "../src/lib/adoptionReceipt";
+import { adoptionState, uploadReceipt, type AdoptionRow } from "../src/lib/adoptionReceipt";
 
 const old = { url: "old", uploaded_by: "home", uploaded_at: "a" };
 const keep = { url: "legacy", uploaded_at: "b" };
@@ -36,3 +36,14 @@ for (const [name, conflict] of Object.entries(conflicts)) {
 		expect(adoptionState({ ...saved, ...conflict }, review, changes)).toBe("changed");
 	});
 }
+
+test("upload confirmation requires an exact key and an error-free response", () => {
+	const path = "org/animals/bean/key.jpg";
+	expect(uploadReceipt(path, path, null)).toBe("ready");
+	expect(uploadReceipt(path, "missing", null)).toBe("missing");
+	expect(uploadReceipt(path, "changed", null)).toBe("changed");
+	for (const result of [true, null, "", "other/key.jpg", [path], { path }]) {
+		expect(uploadReceipt(path, result, null)).toBe("unknown");
+	}
+	for (const result of [path, "missing"]) expect(uploadReceipt(path, result, { status: 409 })).toBe("unknown");
+});

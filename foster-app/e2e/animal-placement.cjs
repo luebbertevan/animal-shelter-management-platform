@@ -23,6 +23,7 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 		current_foster_id: null, updated_at: initial, created_at: initial,
 		foster_visibility: pending ? "foster_pending" : "available_now" };
 	const uploads = [];
+	const receipts = [];
 	const reads = [];
 	if (mode === "listing") Object.assign(animal, {
 		date_of_birth: "2026-10-15T00:00:00Z", medical_needs: "Twice daily drops",
@@ -50,6 +51,7 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 		const reply = (json, status = 200) => route.fulfill({ json, status });
 		if (url.pathname.startsWith("/storage/v1/object/photos/") && req.method() === "POST") {
 			uploads.push(url.pathname.split("/photos/")[1]);
+			if (uploads.length === 2 && mode.startsWith("upload-")) return route.abort();
 			if (uploads.length === 2) return reply({ message: "Failed" }, 400);
 			return reply({ Key: url.pathname, Id: "file" });
 		}
@@ -57,10 +59,18 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 		reads.push({ target, params: url.searchParams });
 		if (!["GET", "HEAD"].includes(req.method())) {
 			const data = req.postDataJSON();
+			if (target === "foster_upload_receipt") {
+				receipts.push(data);
+				assert.deepEqual(data, { p_id: "solo", p_org: "rescue", p_version: initial, p_path: uploads[1] });
+				if (mode === "upload-uncertain" && receipts.length === 1) return route.abort();
+				if (mode === "upload-foreign") return reply(uploads[0]);
+				if (mode === "upload-moved") return reply("changed");
+				return reply(mode.startsWith("upload-") ? data.p_path : "missing");
+			}
 			writes.push({ target, data });
 			if (target === "save_foster_materials") {
 				if (mode === "unsaved" && writes.length === 1) return route.abort("failed");
-				if (uploads.length) return reply({ code: "P0001", message: "Animal or placement changed." }, 400);
+				if (uploads.length && !mode.startsWith("upload-")) return reply({ code: "P0001", message: "Animal or placement changed." }, 400);
 				animal.bio = data.p_bio;
 				animal.photos = animal.photos.filter(photo => !data.p_remove.includes(photo.url));
 				if (mode === "uncertain" || mode === "different") {
@@ -118,7 +128,7 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 		return reply([]);
 	});
 	await page.goto("https://app.invalid/animals/solo");
-	return { page, writes, uploads, reads, animal, button: name => page.getByRole("button", { name, exact: true }) };
+	return { page, writes, uploads, receipts, reads, animal, button: name => page.getByRole("button", { name, exact: true }) };
 }
 
 test("direct placement and return submit the version shown and one notice instruction per action", async t => {
@@ -266,6 +276,7 @@ test("partial foster upload holds the bio, retry reuses the first file and stale
 	await button("Save").click();
 	await dialog.getByText(/Animal or placement changed/).waitFor();
 	assert.equal(uploads.length, 3);
+	assert.equal(uploads[1], uploads[2]);
 	assert.equal(writes.length, 1);
 	assert.equal(writes[0].target, "save_foster_materials");
 	assert.deepEqual(writes[0].data.p_add, [uploads[0], uploads[2]]);
@@ -276,6 +287,58 @@ test("partial foster upload holds the bio, retry reuses the first file and stale
 	assert.equal(await bio.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), "Loves toys");
 	assert.equal(writes.length, 1);
 });
+
+for (const mode of ["upload-stored", "upload-uncertain", "upload-foreign", "upload-moved"]) {
+	test("lost adoption upload response protects the draft and stored file: " + mode, async t => {
+		const { page, writes, uploads, receipts, button } = await openAnimal(t, "foster", false, true, mode);
+		await page.setViewportSize({ width: 320, height: 568 });
+		await button("Update Adoption Photos & Bio").click();
+		const dialog = page.getByRole("dialog");
+		await dialog.getByRole("textbox").fill("Likes the windowsill");
+		const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+		const files = [1, 2].map(() => ({ name: "private.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") }));
+		await dialog.locator('input[type="file"]').setInputFiles(files);
+		await dialog.getByAltText("private.png").nth(1).waitFor();
+		await button("Save").click();
+		if (mode === "upload-moved") {
+			await dialog.getByText(/Animal or placement changed/).waitFor();
+			assert.equal(await dialog.getByRole("img").count(), 0);
+			assert.equal(await dialog.getByRole("textbox").inputValue(), "Likes the windowsill");
+			assert.equal(writes.length, 0);
+			return;
+		}
+		if (mode !== "upload-stored") {
+			await dialog.getByRole("alert").filter({ hasText: /Upload unconfirmed/ }).waitFor();
+			assert.equal(await button("Save").count(), 0);
+			for (const width of [320, 390, 768, 1280]) {
+				await page.setViewportSize({ width, height: 568 });
+				assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+				const box = await button("Check photo").boundingBox();
+				assert.ok(box.height >= 44 && box.y + box.height <= 568);
+			}
+			await button("Check photo").press("Enter");
+			if (mode === "upload-foreign") {
+				await button("Check photo").waitFor();
+				assert.equal(receipts.length, 2);
+				assert.equal(uploads.length, 2);
+				assert.equal(writes.length, 0);
+				return;
+			}
+			await button("Save").waitFor();
+			assert.equal(writes.length, 0);
+			await button("Save").click();
+		}
+		await dialog.waitFor({ state: "hidden" });
+		assert.equal(uploads.length, 2);
+		assert.notEqual(uploads[0], uploads[1]);
+		assert.ok(uploads.every(key => !key.includes("private")));
+		assert.equal(receipts.length, mode === "upload-stored" ? 1 : 2);
+		assert.equal(writes.length, 1);
+		assert.equal(writes[0].target, "save_foster_materials");
+		assert.deepEqual(writes[0].data.p_add, uploads);
+		assert.equal(writes[0].data.p_bio, "Likes the windowsill");
+	});
+}
 
 test("keyboard users can leave Paste and remove the failed file without losing the ready photo", async t => {
 	const { page, writes, uploads, button } = await openAnimal(t, "foster", false, true);

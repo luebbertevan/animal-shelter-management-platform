@@ -7,6 +7,11 @@ insert into storage.objects values
     ('photos',md5('one')::uuid::text||'/animals/'||md5('a')::uuid::text||'/other.jpg',md5('neighbor')::uuid::text);
 create function public.update_animal_adoption_materials(uuid,text,jsonb) returns text language sql as $$select 'legacy'$$;
 \ir ../migrations/20261216224500_foster_materials.sql
+\ir ../migrations/20261224221000_foster_upload_receipt.sql
+insert into storage.objects
+    select 'photos',md5('one')::uuid::text||'/animals/'||md5('a')::uuid::text||
+        '/123_'||md5(person)::uuid::text||'_photo.png',md5(person)::uuid::text
+    from (values ('foster'),('neighbor')) as people(person);
 set local role authenticated;
 do $$
 declare
@@ -14,12 +19,18 @@ declare
     a uuid := md5('a')::uuid;
     stamp timestamptz := (select updated_at from animals where id=a);
     base text := org::text||'/animals/'||a::text||'/';
+    mine text := base || '123_' || md5('foster')::uuid::text || '_photo.png';
+    other_key text := base || '123_' || md5('neighbor')::uuid::text || '_photo.png';
     who text;
 begin
     if has_function_privilege('authenticated','update_animal_adoption_materials(uuid,text,jsonb)','EXECUTE')
     then raise exception 'Legacy writer still enabled'; end if;
+    if has_function_privilege('anon','foster_upload_receipt(uuid,uuid,timestamptz,text)','EXECUTE')
+    then raise exception 'Anonymous receipt'; end if;
     foreach who in array array['lead','outside','neighbor'] loop
         perform set_config('test.uid',md5(who),true);
+        if foster_upload_receipt(a,org,stamp,mine) is distinct from 'changed'
+        then raise exception 'Receipt outside placement'; end if;
         begin
             perform save_foster_materials(a,org,stamp,'no','{}','{}');
             raise exception 'Unauthorized edit';
@@ -28,6 +39,14 @@ begin
         end;
     end loop;
     perform set_config('test.uid',md5('foster'),true);
+    if foster_upload_receipt(a,org,stamp,mine) is distinct from mine
+        or foster_upload_receipt(a,org,stamp,other_key) is distinct from 'missing'
+        or foster_upload_receipt(a,org,stamp,replace(mine,'123_', '456_')) is distinct from 'missing'
+        or foster_upload_receipt(a,org,stamp,base||'../new.jpg') is distinct from 'changed'
+        or foster_upload_receipt(md5('b')::uuid,org,stamp,mine) is distinct from 'changed'
+        or foster_upload_receipt(a,md5('two')::uuid,stamp,mine) is distinct from 'changed'
+        or foster_upload_receipt(a,org,stamp+interval '1 microsecond',mine) is distinct from 'changed'
+    then raise exception 'Invalid receipt scope'; end if;
     begin
         perform save_foster_materials(a,org,stamp,'no',array['demo'],'{}');
         raise exception 'Non-owned photo removed';
@@ -58,6 +77,6 @@ begin
 end $$;
 reset role;
 do $$ begin
-    if (select count(*) from storage.objects)<>2 then raise exception 'Storage changed'; end if;
+    if (select count(*) from storage.objects)<>4 then raise exception 'Storage changed'; end if;
 end $$;
 rollback;

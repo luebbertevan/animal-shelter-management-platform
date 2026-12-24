@@ -60,6 +60,7 @@ const calls = {
 	restore_archived_record: ["org","kind","id","archived_at"],
 	list_record_archive: ["org","kind"],
 	schedule_appointment: ["foster_id","kind","starts_at","location","animal_id","id","revision"],
+	foster_upload_receipt: ["id","org","version","path"],
 	save_foster_materials: ["id","org","version","bio","remove","add"],
 	change_animal_placement: ["organization_id","animal_id","expected_foster","animal_version",
 		"foster_id","status","visibility","notify","message","include_tag"],
@@ -756,6 +757,7 @@ async function adoptionHandoff(home, lead, sessions, admin, pair, bean) {
 	assert.equal(sessions.pilot.edits, 1);
 	const { uploads, objects } = sessions.pilot;
 	assert.equal(uploads.length, 3);
+	assert.equal(uploads[1], uploads[2]);
 	const saved = await snapshot();
 	assert.equal(saved.bio, story);
 	assert.deepEqual(saved.photos.map(p => p.url), [uploads[0], uploads[2]]);

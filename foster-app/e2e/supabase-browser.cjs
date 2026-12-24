@@ -165,13 +165,23 @@ async function recordPhotos(origin, api, staff, home, next, b, lead, listing, db
 	const save = api + "/rest/v1/rpc/save_foster_materials";
 	const attempts = [];
 	let saves = 0, committed = false;
-	// Interrupt the second upload before Storage, then lose the profile
-	// response after commit. Neither failure should duplicate the first file.
+	// Drop the first upload reply after Storage commits. Interrupt the second
+	// file before Storage, then drop both its retry reply and the receipt.
+	const receipt = api + "/rest/v1/rpc/foster_upload_receipt";
+	const checks = [];
+	const stored = [];
+	await home.route(receipt, async route => {
+		if (route.request().method() !== "POST") return route.continue();
+		checks.push(route.request().postDataJSON());
+		if (checks.length === 3) return route.abort();
+		await route.continue();
+	});
 	await home.route(upload + folder + "*", async route => {
 		if (route.request().method() !== "POST") return route.continue();
 		attempts.push(route.request().url().slice(upload.length));
 		if (attempts.length === 2) return route.abort();
-		await route.continue();
+		stored.push((await route.fetch()).ok());
+		await route.abort();
 	});
 	await home.route(save, async route => {
 		if (route.request().method() !== "POST") return route.continue();
@@ -190,7 +200,24 @@ async function recordPhotos(origin, api, staff, home, next, b, lead, listing, db
 	assert.equal(attempts.length, 2);
 	assert.equal(saves, 0);
 	assert.deepEqual(await snapshot(), original);
-	for (const actor of [lead, b]) assert.ok((await storage(actor).download(attempts[0])).error);
+	assert.deepEqual(stored, [true]);
+	assert.deepEqual(checks.map(row => row.p_path), attempts);
+	for (const actor of [lead, b]) {
+		assert.ok((await storage(actor).download(attempts[0])).error);
+		const denied = await actor.client.rpc("foster_upload_receipt", checks[0]);
+		assert.equal(denied.data, "changed");
+	}
+	await button(dialog, "Save").tap();
+	await button(dialog, "Check photo").waitFor();
+	assert.deepEqual(stored, [true, true]);
+	assert.equal(attempts[1], attempts[2]);
+	assert.equal(saves, 0);
+	assert.deepEqual(await snapshot(), original);
+	await button(dialog, "Check photo").tap();
+	await button(dialog, "Save").waitFor();
+	assert.equal(saves, 0);
+	assert.equal(attempts.length, 3);
+	assert.deepEqual(checks.map(row => row.p_path), [...attempts, attempts[2]]);
 	await button(dialog, "Save").tap();
 	await dialog.waitFor({ state: "hidden" });
 	await home.getByText(story, { exact: true }).waitFor();
@@ -205,7 +232,8 @@ async function recordPhotos(origin, api, staff, home, next, b, lead, listing, db
 	for (const { url: key } of record.photos) assert.ok((await storage(b).download(key)).error);
 	await home.unroute(upload + folder + "*");
 	await home.unroute(save);
-	console.log("Adoption retry passed partial upload, private unlinked file and lost profile response");
+	await home.unroute(receipt);
+	console.log("Adoption retry passed lost Storage replies, scoped receipts, missing file retry and lost profile response");
 	await staff.goto(url);
 	await staff.getByText(story, { exact: true }).waitFor();
 	const second = button(staff, "Open photo 2");

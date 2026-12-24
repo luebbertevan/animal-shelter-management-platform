@@ -4,6 +4,7 @@
 create schema storage;
 create table storage.objects(bucket_id text, name text, owner_id text);
 \ir ../migrations/20261216224500_foster_materials.sql
+\ir ../migrations/20261224221000_foster_upload_receipt.sql
 create table auth.users(id uuid primary key, email text, email_confirmed_at timestamptz,
     raw_user_meta_data jsonb default '{}');
 alter table profiles add column availability boolean, add column phone_number text;

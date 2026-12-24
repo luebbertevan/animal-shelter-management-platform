@@ -23,7 +23,7 @@ interface SelectedPhoto {
 
 interface PhotoUploadProps {
 	maxPhotos?: number;
-	uploadStatus?: (file: File) => "Ready" | "Retry" | "Sending" | undefined;
+	uploadStatus?: (file: File) => "Ready" | "Retry" | "Sending" | "Check" | "Checking" | undefined;
 	onPhotosChange: (photos: File[]) => void;
 	existingPhotos?: PhotoMetadata[];
 	onRemovePhoto?: (photoUrl: string) => void;
@@ -418,7 +418,7 @@ export default function PhotoUpload({
 									×
 								</button>
 								{status && (
-									<span className={`pointer-events-none absolute inset-x-0 bottom-0 rounded-b-lg text-center text-xs font-semibold text-white ${status === "Retry" ? "bg-[#913B24]" : "bg-[#175A56]"}`}>
+									<span className={`pointer-events-none absolute inset-x-0 bottom-0 rounded-b-lg text-center text-xs font-semibold text-white ${status === "Retry" || status === "Check" ? "bg-[#913B24]" : "bg-[#175A56]"}`}>
 										{status}
 									</span>
 								)}
