@@ -45,6 +45,7 @@ export async function submitReviewedRequest(
 export async function cancelFosterRequest(
 	requestId: string, fosterId: string, organizationId: string, message?: string
 ) {
+	if (!navigator.onLine) throw new Error("Reconnect to check this request before cancelling.");
 	const { error } = await supabase.rpc("cancel_foster_request", {
 		p_organization_id: organizationId,
 		p_request_id: requestId,

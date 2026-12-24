@@ -166,6 +166,31 @@ test("coordinator can open a requester separately and filter without a false emp
 	assert.equal(await page.getByText("No pending foster requests.").count(), 0);
 });
 
+test("a long group name keeps cancellation controls reachable after an offline decision", async t => {
+	const { page, visit, button, state } = await board(t);
+	await visit("/fosters-needed");
+	await button("Cancel request for " + longName).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByRole("textbox").fill("Private draft");
+	await page.context().setOffline(true);
+	await dialog.getByText(/Reconnect/).waitFor();
+	state.rows[1].status = "approved";
+	await page.context().setOffline(false);
+	await dialog.getByText(/no longer pending/).waitFor();
+	for (const width of [320,390,768,1280]) {
+		await page.setViewportSize({ width, height: 380 });
+		for (const control of [button("Close"), dialog.getByRole("link", { name: "View Home" }), button("Cancel Request")]) {
+			const box = await control.boundingBox();
+			assert.ok(box.y >= 0 && box.height >= 44 && box.y + box.height <= 380);
+			assert.ok(box.x >= 0 && box.x + box.width <= width);
+		}
+	}
+	assert.ok(await button("Cancel Request").isDisabled());
+	await dialog.getByRole("link", { name: "View Home" }).click();
+	await page.waitForURL("**/dashboard");
+	assert.deepEqual(state.writes, []);
+});
+
 test("a replacement request cannot inherit an open cancellation draft", async t => {
 	const { page, visit, button, state } = await board(t);
 	await page.clock.install();

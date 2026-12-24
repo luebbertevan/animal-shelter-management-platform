@@ -24,6 +24,8 @@ Watch for invented details, repetitive entry, accidental exposure of staff notes
 
 After the decision, check both household sessions separately. Ask the household that was not chosen, “What would you do now?” If time allows, repeat on a single animal with the coordinator’s chat notice switched off. Observe whether the decision is clear from Home and whether anyone confuses a past approval with a current placement.
 
+If the decision is hard to find, repeat with a second tab open on a pending cancellation. Disconnect that household, approve the offer and reconnect. Ask what happened to the draft and where they would check who is taking the kittens. Verify that the draft stays private and the decision holds.
+
 If unclear, ask each person separately, **“What do you think happens next, and who’s doing it?”** If practice differs, ask the coordinator how they handled the last time two homes volunteered. A real commitment made outside the app matters more than a vote on request limits.
 
 ### 2. Next · Does a change reach the right person?

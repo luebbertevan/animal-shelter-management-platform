@@ -76,16 +76,16 @@ export function useFosterAvailability(filters: FostersNeededFilters, search: str
 
 	// The dialog may span a network interruption, approval or replacement request.
 	function cancellationBlock() {
-		if (!connected) return "Reconnect to check this request before cancelling.";
-		if (isRefetching) return "Checking your request…";
-		if (!pendingRequestsMap) return "Could not verify this request. Close and refresh before cancelling.";
+		if (!connected) return "offline" as const;
+		if (isRefetching) return "checking" as const;
+		if (!pendingRequestsMap) return "unverified" as const;
 		if (!cancelTarget || pendingRequestsMap.get(cancelTarget.key)?.id !== cancelTarget.id) {
-			return "This request is no longer pending. Close to see current availability.";
+			return "changed" as const;
 		}
 	}
 	async function handleConfirmCancel(message: string) {
 		const blocked = cancellationBlock();
-		if (blocked || !cancelTarget) throw new Error(blocked);
+		if (blocked || !cancelTarget) throw new Error("Request unavailable.");
 		try {
 			await cancelFosterRequest(cancelTarget.id, user.id, org, message);
 		} finally {

@@ -2,62 +2,30 @@ import { supabase } from "./supabase";
 import { getErrorMessage } from "./errorUtils";
 import type { FosterRequest } from "../types";
 
-/**
- * Fetch a pending request for a specific animal by a specific foster
- */
-export async function fetchPendingRequestForAnimal(
-	animalId: string,
-	fosterId: string,
-	organizationId: string
-): Promise<FosterRequest | null> {
-	const { data, error } = await supabase
-		.from("foster_requests")
-		.select("*")
-		.eq("organization_id", organizationId)
-		.eq("foster_profile_id", fosterId)
-		.eq("animal_id", animalId)
-		.eq("status", "pending")
-		.maybeSingle();
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to check existing request. Please try again."
-			)
-		);
+// The detail views only need an ID to pin an open cancellation. Check
+// its scope before exposing the action and leave private messages out.
+async function pendingTarget(
+	field: "animal_id" | "group_id", id: string, fosterId: string, organizationId: string
+): Promise<Pick<FosterRequest, "id"> | null> {
+	const { data, error } = await supabase.from("foster_requests")
+		.select("id,organization_id,foster_profile_id,status,animal_id,group_id")
+		.eq("organization_id", organizationId).eq("foster_profile_id", fosterId)
+		.eq(field, id).eq("status", "pending").maybeSingle();
+	const other = field === "animal_id" ? "group_id" : "animal_id";
+	if (error || (data !== null && (!data?.id || data.status !== "pending" ||
+		data.organization_id !== organizationId || data.foster_profile_id !== fosterId ||
+		data[field] !== id || data[other] != null))) {
+		throw new Error("Could not verify your request. Please refresh.");
 	}
-
-	return data;
+	return data && { id: data.id };
 }
 
-/**
- * Fetch a pending request for a specific group by a specific foster
- */
-export async function fetchPendingRequestForGroup(
-	groupId: string,
-	fosterId: string,
-	organizationId: string
-): Promise<FosterRequest | null> {
-	const { data, error } = await supabase
-		.from("foster_requests")
-		.select("*")
-		.eq("organization_id", organizationId)
-		.eq("foster_profile_id", fosterId)
-		.eq("group_id", groupId)
-		.eq("status", "pending")
-		.maybeSingle();
+export function fetchPendingRequestForAnimal(animalId: string, fosterId: string, organizationId: string) {
+	return pendingTarget("animal_id", animalId, fosterId, organizationId);
+}
 
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to check existing request. Please try again."
-			)
-		);
-	}
-
-	return data;
+export function fetchPendingRequestForGroup(groupId: string, fosterId: string, organizationId: string) {
+	return pendingTarget("group_id", groupId, fosterId, organizationId);
 }
 
 /**

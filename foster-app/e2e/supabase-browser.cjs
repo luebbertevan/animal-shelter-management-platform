@@ -267,6 +267,26 @@ async function litterPlacement(origin, staff, home, other, a, b, lead, db, org) 
 	}
 	const pending = await requests(lead);
 	assert.equal(pending.length, 2);
+
+	// Leave the request open in a second tab while this household loses
+	// connectivity. The decision must reach both tabs without resubmission.
+	const board = await home.context().newPage();
+	await board.goto(origin + "/fosters-needed");
+	await button(board, "Cancel request for Group of 6").tap();
+	const draft = board.getByRole("dialog", { name: "Cancel Request" });
+	await draft.getByRole("textbox").fill("Unsent household draft");
+	const confirmCancel = button(draft, "Cancel Request");
+	let attempts = 0;
+	board.on("request", request => {
+		if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/rpc/cancel_foster_request")) attempts++;
+	});
+	await home.goto(origin + "/dashboard");
+	const waiting = home.getByRole("heading", { name: "Pending Requests" }).locator("..");
+	await waiting.getByText("Group of 6").waitFor();
+	await home.context().setOffline(true);
+	await draft.getByText(/Reconnect/).waitFor();
+	assert.ok(await confirmCancel.isDisabled());
+
 	await staff.reload();
 	const chosen = staff.getByRole("listitem").filter({ hasText: "Room for six tonight" });
 	await chosen.getByText("Out of date · check first").waitFor();
@@ -285,15 +305,34 @@ async function litterPlacement(origin, staff, home, other, a, b, lead, db, org) 
 	assert.equal(replay.error?.code, "P0001");
 	assert.deepEqual((await requests(a)).map(r => r.status), ["approved"]);
 	assert.deepEqual((await requests(b)).map(r => r.status), ["denied"]);
-	await home.goto(origin + "/dashboard");
+	await home.context().setOffline(false);
+	await draft.getByText(/no longer pending/).waitFor();
+	assert.ok(await confirmCancel.isDisabled());
+	assert.equal(await draft.getByRole("textbox").inputValue(), "Unsent household draft");
+	assert.ok(!await draft.getByRole("textbox").isEditable());
+	await waiting.waitFor({ state: "detached" });
 	await home.getByRole("heading", { name: "Currently Fostering" }).locator("..").getByText("Group of 6").waitFor();
+	await button(draft, "Close").tap();
+	await card(board).waitFor({ state: "detached" });
+	assert.equal(attempts, 0);
+	await board.close();
+
+	const messages = async () => (await db.query("select count(*) from messages")).rows[0].count;
+	const afterApproval = await messages();
+	const staleCancel = await a.client.rpc("cancel_foster_request", {
+		p_organization_id: org, p_request_id: pending.find(r => r.foster_profile_id === a.id).id, p_message: null,
+	});
+	assert.equal(staleCancel.error?.code, "P0001");
+	assert.equal(await messages(), afterApproval);
+	assert.deepEqual((await requests(a)).map(r => r.status), ["approved"]);
+	await placement(a.id, "in_foster", "not_visible");
+	console.log("Offline approval passed two-tab recovery, preserved draft and rejected cancellation");
 	await other.goto(origin + "/dashboard");
 	await other.getByText("Group of 6 · Another home selected", { exact: true }).waitFor();
 	assert.doesNotMatch(await other.locator("body").innerText(), /Room for six tonight|Bring the large carrier/);
 	await button(staff, "Unassign").tap();
 	const release = staff.getByRole("dialog", { name: "Confirm unassignment" });
 	await release.getByRole("switch", { name: "Notify foster" }).tap();
-	const messages = async () => (await db.query("select count(*) from messages")).rows[0].count;
 	const before = await messages();
 	await button(release, "Confirm").tap();
 	await button(staff, "Assign Foster").waitFor();
@@ -379,6 +418,79 @@ async function archiveLitter(origin, staff, home, a, lead, remote, db, org, id) 
 	for (const row of kept) await current.locator('a[href^="/animals/' + row.id + '"]').waitFor();
 	assert.equal(await current.locator('a[href="/groups/' + id + '"]').count(), 0);
 	console.log("Group archive passed six individual placements, stale versions, cross-rescue denial, private photo and silent restore");
+	return { kept, members, notices };
+}
+
+// Exercise one former littermate through the real coordinator dialogs.
+// No new chat messages can serve as a refresh signal for these placements.
+async function silentReturn(origin, staff, home, other, a, b, lead, org, { kept, members, notices }) {
+	const [target, sibling] = kept;
+	const current = page => page.getByRole("heading", { name: "Currently Fostering" }).locator("..");
+	const link = (root, row = target) => root.locator('a[href^="/animals/' + row.id + '"]');
+	const before = await notices();
+	const check = async foster => {
+		const [row, ...others] = await members();
+		assert.deepEqual(others, kept.slice(1));
+		assert.equal(row.id, target.id);
+		assert.equal(row.group_id, null);
+		assert.equal(row.current_foster_id, foster);
+		assert.equal(row.status, foster ? "in_foster" : "in_shelter");
+		assert.equal(row.foster_visibility, foster ? "not_visible" : "available_now");
+		assert.deepEqual(await notices(), before);
+	};
+	const confirm = async () => {
+		const notify = staff.getByRole("switch", { name: "Notify foster" });
+		await notify.tap();
+		assert.equal(await notify.getAttribute("aria-checked"), "false");
+		await button(staff, "Confirm").tap();
+	};
+	const release = async () => {
+		await button(staff, "Unassign").tap();
+		await confirm();
+		await button(staff, "Assign Foster").waitFor();
+		await check(null);
+	};
+	await staff.goto(origin + "/animals/" + target.id);
+	await link(current(home)).waitFor();
+	await home.context().setOffline(true);
+	await home.getByText(/Reconnect to check current placements/).waitFor();
+	await release();
+	await home.context().setOffline(false);
+	await link(current(home), sibling).waitFor();
+	await link(current(home)).waitFor({ state: "detached" });
+	const board = await home.context().newPage();
+	await board.goto(origin + "/fosters-needed");
+	await link(board).getByText("Available Now").waitFor();
+
+	await button(staff, "Assign Foster").tap();
+	await staff.getByRole("button", { name: /^second/i }).tap();
+	await confirm();
+	await button(staff, "Unassign").waitFor();
+	const stale = await lead.client.rpc("change_animal_placement", {
+		p_organization_id: org, p_animal_id: target.id, p_expected_foster: a.id,
+		p_animal_version: target.stamp, p_foster_id: null, p_status: "in_shelter",
+		p_visibility: "available_now", p_notify: false, p_message: null, p_include_tag: false,
+	});
+	assert.ok(stale.error);
+	await check(b.id);
+	await other.goto(origin + "/dashboard");
+	const detail = await staff.context().newPage();
+	await detail.goto(origin + "/fosters/" + b.id);
+	await link(current(other)).waitFor();
+	await link(current(detail)).waitFor();
+	await board.reload();
+	await board.getByLabel("Search animals and groups", { exact: true }).waitFor();
+	assert.equal(await link(board).count(), 0);
+
+	await release();
+	await Promise.all([board.reload(), other.reload(), detail.reload()]);
+	await link(board).getByText("Available Now").waitFor();
+	for (const page of [other, detail]) {
+		// The second household still has the earlier surgery placement.
+		await current(page).locator("a").first().waitFor();
+		assert.equal(await link(current(page)).count(), 0);
+	}
+	console.log("Individual placement passed offline return, silent reassignment, stale return and sibling isolation");
 }
 
 // Use the actual coordinator form and household responses. Only reassignment
@@ -747,7 +859,8 @@ module.exports = async function browserJourney(api, anon, a, b, lead, db, listin
 		await login(firstHome, a);
 		await login(secondHome, b);
 		const litter = await litterPlacement(origin, coordinator, firstHome, secondHome, a, b, lead, db, listing.organization_id);
-		await archiveLitter(origin, coordinator, firstHome, a, lead, remote, db, listing.organization_id, litter);
+		const preserved = await archiveLitter(origin, coordinator, firstHome, a, lead, remote, db, listing.organization_id, litter);
+		await silentReturn(origin, coordinator, firstHome, secondHome, a, b, lead, listing.organization_id, preserved);
 	} finally {
 		await browser?.close();
 		await new Promise(resolve => server.httpServer.close(resolve));

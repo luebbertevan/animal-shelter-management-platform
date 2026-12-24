@@ -112,6 +112,7 @@ async function openAnimal(t, role, pending = false, adoption = false, mode = "")
 		if (target === "animal_groups" && mode === "group") return reply({
 			id: "pair", name: "Litter".repeat(18), updated_at: "2026-01-03T00:00:00Z", animal_ids: ["solo","pea"],
 		});
+		if (target === "foster_requests" && mode === "wrong-household") return reply([{ ...request, foster_profile_id: "peer" }]);
 		if (target === "foster_requests" && mode === "unavailable") return reply({}, 400);
 		if (target === "foster_requests") return reply(pending ? [request] : []);
 		return reply([]);
@@ -156,6 +157,47 @@ test("foster submits and cancels without separate message or tag writes", async 
 		{ target: "cancel_foster_request", data: { p_request_id: "request",
 			p_organization_id: "rescue", p_message: "Plans changed" } },
 	]);
+});
+
+test("an animal cancellation waits for reconnect and cannot switch to another request", async t => {
+	const { page, writes, button, reads } = await openAnimal(t, "foster", true);
+	await page.setViewportSize({ width: 320, height: 480 });
+	await button("Requested").click();
+	const dialog = page.getByRole("dialog");
+	const input = dialog.getByRole("textbox");
+	await input.fill("Unsent draft");
+	const write = button("Cancel Request");
+	await page.context().setOffline(true);
+	await dialog.getByText(/Reconnect/).waitFor();
+	assert.ok(await write.isDisabled());
+	const gate = Promise.withResolvers();
+	await page.route("**/rest/v1/foster_requests?**", async route => {
+		await gate.promise;
+		return route.fulfill({ json: [{ id: "another", status: "pending", animal_id: "solo", group_id: null,
+			foster_profile_id: "home", organization_id: "rescue" }] });
+	});
+	await page.context().setOffline(false);
+	await dialog.getByText(/Checking your request/).waitFor();
+	assert.ok(await write.isDisabled());
+	gate.resolve();
+	await dialog.getByText(/no longer pending/).waitFor();
+	assert.ok(await write.isDisabled());
+	assert.equal(await input.inputValue(), "Unsent draft");
+	assert.ok(await input.evaluate(el => el.readOnly));
+	assert.equal(reads.find(r => r.target === "foster_requests").params.get("select"),
+		"id,organization_id,foster_profile_id,status,animal_id,group_id");
+	await button("Close").click();
+	await button("Requested").click();
+	assert.equal(await input.inputValue(), "");
+	assert.deepEqual(writes, []);
+});
+
+test("a mismatched household does not expose an animal cancellation or a second offer", async t => {
+	const { button, writes } = await openAnimal(t, "foster", true, false, "wrong-household");
+	await button("Retry request status").waitFor();
+	assert.equal(await button("Requested").count(), 0);
+	assert.equal(await button("Request to Foster").count(), 0);
+	assert.deepEqual(writes, []);
 });
 
 test("stale approval stays open with draft intact and no follow-up send", async t => {

@@ -184,7 +184,7 @@ export default function GroupDetail() {
 
 	// Fetch pending request for this group (for fosters only)
 	const requestStatus = useQuery<
-		FosterRequest | null,
+		Pick<FosterRequest, "id"> | null,
 		Error
 	>({
 		queryKey: [
@@ -204,6 +204,8 @@ export default function GroupDetail() {
 			);
 		},
 		enabled: !!id && !isCoordinator,
+		refetchOnReconnect: "always",
+		refetchInterval: cancelTarget ? 30_000 : false,
 		retry: false,
 	});
 	const { refetch: refetchPendingRequest } = requestStatus;
@@ -393,12 +395,12 @@ export default function GroupDetail() {
 			throw new Error("Request status changed. Close this dialog and check the latest request.");
 		}
 
-		await cancelFosterRequest(
-			cancelTarget.request,
-			user.id,
-			profile.organization_id,
-			message
-		);
+		try {
+			await cancelFosterRequest(cancelTarget.request, user.id, profile.organization_id, message);
+		} catch (error) {
+			void refetchPendingRequest();
+			throw error;
+		}
 
 		// Invalidate queries
 		await queryClient.invalidateQueries({
@@ -607,7 +609,9 @@ export default function GroupDetail() {
 								<button
 									type="button"
 									onClick={() => id && setCancelTarget({ id, request: pendingRequest.id })}
-									className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-purple-100 text-purple-800 hover:bg-purple-200 transition-colors cursor-pointer"
+									aria-haspopup="dialog"
+									title="Review or cancel request"
+									className="inline-flex min-h-11 items-center rounded-lg bg-[#EDF5F2] px-3 text-sm font-semibold text-[#175A56] hover:bg-[#DCEEE8]"
 								>
 									Requested
 								</button>
@@ -722,13 +726,13 @@ export default function GroupDetail() {
 								</button>
 							)}
 							{pendingRequest && (
-								<div className="p-3 bg-purple-50 border border-purple-200 rounded-md">
-									<p className="text-sm text-purple-800">
+								<div className="px-3 py-1 bg-[#EDF5F2] rounded-lg">
+									<p className="text-sm text-[#175A56]">
 										You have a pending request for this group.{" "}
 										<button
 											type="button"
 											onClick={() => id && setCancelTarget({ id, request: pendingRequest.id })}
-											className="font-medium underline hover:text-purple-900"
+											className="min-h-11 font-semibold underline underline-offset-4"
 										>
 											Cancel request
 										</button>
@@ -1022,7 +1026,10 @@ export default function GroupDetail() {
 			{/* Cancel Request Dialog */}
 			{group && (
 				<CancelRequestDialog
+					key={cancelTarget?.request}
 					isOpen={!!cancelTarget && cancelTarget.id === id}
+					blocked={requestStatus.isFetching ? "checking" : !verified ? "unverified" :
+						cancelTarget?.request !== pendingRequest?.id ? "changed" : undefined}
 					onClose={() => setCancelTarget(null)}
 					onConfirm={handleCancelRequest}
 					animalOrGroupName={group.name || "Unnamed Group"}
