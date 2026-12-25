@@ -193,7 +193,9 @@ async function chatDelivery(home, other, lead, org) {
 	assert.deepEqual(await history(lead), [hidden.id, first.id, missed.id, reply.id]);
 }
 
-test("local Auth, household offer RLS, Realtime decisions, chat resubscription and private Storage", { timeout: 240000 }, async t => {
+const interactive = process.env.FOSTY_OWNER_REVIEW === "yes" && !process.env.CI;
+
+test("local Auth, household offer RLS, Realtime decisions, chat resubscription and private Storage", { timeout: interactive ? 0 : 300000 }, async t => {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	const status = JSON.parse(readFileSync(0, "utf8"));
 	assert.equal(status.API_URL, "http://127.0.0.1:54321");
@@ -288,6 +290,11 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	const conflict = await confirm(a, { ...preference, p_attempt: randomUUID(), p_spaces: 5 });
 	assert.equal(conflict.error?.code, "PT409");
 	assert.deepEqual(await capacity(a), saved);
+	await require("./owner-review.cjs")(status, lead, a, b, db, listing, interactive);
+	if (interactive) return;
+	const aged = await capacity(a);
+	assert.equal(aged[0].revision, saved[0].revision);
+	assert.ok(Date.now() - Date.parse(aged[0].confirmed_at) > 30 * 86400000);
 	const seen = [];
 	const inserts = [];
 	await subscribe(a.client, "own-decisions", { table: "foster_requests", insert: row => inserts.push(row.id),
@@ -330,7 +337,7 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 	assert.deepEqual(inserts, [chosen.id]);
 	// submit_reviewed_request attaches the submission ID in a pending-row update.
 	assert.deepEqual(seen.map(row => [row.id,row.status]), [[chosen.id,"pending"], [chosen.id,"approved"]]);
-	assert.deepEqual(await capacity(a), saved);
+	assert.deepEqual(await capacity(a), aged);
 	await chatDelivery(a, b, lead, listing.organization_id);
 	// The composite household_capacity key creates a second relationship.
 	// Reproduce the previous sign-in failure before exercising the direct FK.
@@ -346,7 +353,7 @@ test("local Auth, household offer RLS, Realtime decisions, chat resubscription a
 		await db.query("update profiles set role='coordinator' where id=$1", [actor.id]);
 		return actor;
 	};
-	await require("./supabase-browser.cjs")(status.API_URL, status.ANON_KEY, a, b, lead, db, listing, remote, secondCoordinator);
+	await require("./supabase-browser.cjs")(status.API_URL, a, b, lead, db, listing, remote, secondCoordinator);
 	await ok(a.client.auth.signOut());
 	const history = await a.client.from("messages").select("id");
 	assert.ok(history.error || history.data.length === 0);

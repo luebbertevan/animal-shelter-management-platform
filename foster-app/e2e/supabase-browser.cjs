@@ -2,7 +2,6 @@
 // No service key, stored browser state, request logs or external project.
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
-const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const compose = page => page.getByRole("textbox", { name: "Message" });
@@ -265,9 +264,6 @@ async function recordPhotos(origin, api, staff, home, next, b, lead, listing, db
 // All workflow changes go through the production UI. Only the age of the
 // synthetic capacity update is set directly so we can cross the 30-day mark.
 async function litterPlacement(origin, staff, home, other, a, b, lead, db, org) {
-	const aged = await db.query(`update household_capacity set confirmed_at=now()-interval '31 days'
-		where foster_id=$1 and availability='paused' and spaces=0`, [a.id]);
-	assert.equal(aged.rowCount, 1);
 	await staff.getByRole("link", { name: "Add group", exact: true }).tap();
 	const count = staff.getByLabel("Number of animals");
 	await count.fill("6");
@@ -383,6 +379,21 @@ async function litterPlacement(origin, staff, home, other, a, b, lead, db, org) 
 	await card(board).waitFor({ state: "detached" });
 	assert.equal(attempts, 0);
 	await board.close();
+
+	// The decision should produce exactly one linked notice for this home.
+	const linked = await db.query(`select count(*)::int total from messages m
+		join message_links l on l.message_id=m.id
+		join conversations c on c.id=m.conversation_id
+		where l.group_id=$1 and c.foster_profile_id=$2 and m.sender_id=$3
+			and m.content like '%Bring the large carrier%'`, [id, a.id, lead.id]);
+	assert.equal(linked.rows[0].total, 1);
+	await button(home, "Chat, 1 unread conversation").tap();
+	await home.getByText(/Bring the large carrier/).waitFor();
+	await button(home, "Chat").waitFor();
+	await home.goto(origin + "/dashboard");
+	await home.getByRole("heading", { name: "Currently Fostering" }).waitFor();
+	await button(home, "Chat").waitFor();
+	console.log("Approval notice passed linked delivery, unread clearing and dashboard return");
 
 	const messages = async () => (await db.query("select count(*) from messages")).rows[0].count;
 	const afterApproval = await messages();
@@ -867,14 +878,11 @@ async function dropOff(origin, staff, home, a, b, remote) {
 	console.log("Supply drop-off passed lost booking and change replies, summer time and scoped agendas");
 }
 
-module.exports = async function browserJourney(api, anon, a, b, lead, db, listing, remote, secondCoordinator) {
+module.exports = async function browserJourney(api, a, b, lead, db, listing, remote, secondCoordinator) {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	assert.equal(api, "http://127.0.0.1:54321");
 	const root = path.resolve(__dirname, "..");
-	execFileSync("bun", ["run", "build"], {
-		cwd: root, stdio: "inherit",
-		env: { ...process.env, VITE_SUPABASE_URL: api, VITE_SUPABASE_ANON_KEY: anon },
-	});
+	// Reuse the exact production build already exercised by owner-review.cjs.
 	const { preview } = await import("vite");
 	const server = await preview({ root, configFile: false, envFile: false,
 		preview: { host: "127.0.0.1", port: 4173, strictPort: true } });

@@ -2,6 +2,14 @@
 
 Internal facilitator guide for Colorado Kitty Coalition. Wait for a polished, internally verified v1 and the owner’s hands-on phone review before inviting the rescue. Use the [pilot tracker](https://github.com/luebbertevan/animal-shelter-management-platform/issues/86) for implementation status. These scenarios describe the intended experience.
 
+## Owner rehearsal before outreach
+
+From the committed pilot checkout on a Mac with local Docker, Chrome, Node 24, npm and Bun, run `bash foster-app/e2e/review.sh` in Terminal. Leave ports 4173 and 54321–54329 free. This uses a temporary copy of HEAD and a fresh local Supabase project. It downloads development tools and Docker images. It never needs a hosted project or account key. Use synthetic content only, including photos.
+
+Three isolated Chrome windows open on Home. Use Coordinator for intake, Pilot home for the stale capacity case and Second home for a blank profile. Bean is a fallback listing. Start with the prompts below. Compare both foster windows after approval, then finish a supply pickup change. Record tap counts, confusing labels and any missing updates without saving account data.
+
+Close all three windows to finish. The launcher stops its own project and retains the temporary directory, Docker network and local volumes. Run again for a fresh session. The phone-sized windows use desktop Chromium with service workers blocked. Physical keyboard, camera, offline launch and installed-app checks are still separate.
+
 ## First session · one placement, about 20 minutes
 
 Use separate demo sessions for a coordinator and two foster households. A facilitator can play the second household. Prepare an older availability update and a fallback listing in case setup fails. Use fictional details throughout. Let each person use their usual device. Give only the prompt for their role, one at a time. Keep the observation notes to yourself.
