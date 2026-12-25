@@ -1,3 +1,8 @@
+import ContactPhone, { ConnectedContacts } from "../../components/fosters/ContactPhone";
+import CapacityNote from "../../components/fosters/CapacityNote";
+import { useHouseholdCapacity } from "../../hooks/useHouseholdCapacity";
+import type { Capacity } from "../../lib/householdCapacity";
+import { matchesContact } from "../../lib/fosterPhone";
 import { useMemo } from "react";
 import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -20,7 +25,7 @@ import {
 	filtersToQueryParams,
 } from "../../lib/filterUtils";
 import { getAssignmentBadgeText } from "../../lib/metadataUtils";
-import type { User, Foster } from "../../types";
+import type { User } from "../../types";
 
 async function fetchFosterConversation(userId: string, organizationId: string) {
 	const { data, error } = await supabase
@@ -32,8 +37,6 @@ async function fetchFosterConversation(userId: string, organizationId: string) {
 		.maybeSingle();
 
 	if (error) {
-		// Log error but don't fail - return null gracefully
-		console.error("Error fetching foster conversation:", error);
 		return null;
 	}
 
@@ -49,8 +52,6 @@ async function fetchCoordinatorGroupChat(organizationId: string) {
 		.maybeSingle();
 
 	if (error) {
-		// Log error but don't fail - return null gracefully
-		console.error("Error fetching coordinator group chat:", error);
 		return null;
 	}
 
@@ -68,12 +69,14 @@ function FosterCard({
 	organizationId,
 	pendingRequestCount,
 	assignmentCounts,
+	capacity,
 }: {
 	foster: User;
 	currentUserId: string;
 	organizationId: string;
 	pendingRequestCount?: number;
 	assignmentCounts?: AssignmentCounts;
+	capacity?: Capacity;
 }) {
 	// Fetch conversation ID for this foster
 	const { data: conversationId } = useQuery<string | null>({
@@ -105,23 +108,23 @@ function FosterCard({
 		: null;
 
 	return (
-		<div className="bg-white rounded-lg shadow-sm p-5 border border-pink-100 hover:shadow-md transition-shadow relative">
-			<div className="flex items-start justify-between mb-3">
-				<Link to={`/fosters/${foster.id}`} className="flex-1">
-					<h2 className="text-lg font-semibold text-gray-900">
+		<div className="relative min-w-0 bg-white px-3 py-2 hover:bg-[#FCFAF6] sm:px-4">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<Link to={`/fosters/${foster.id}`} className="flex min-h-11 min-w-0 flex-1 basis-32 items-center [overflow-wrap:anywhere] after:absolute after:inset-0">
+					<h2 className="text-base font-semibold text-[#183D47]">
 						{foster.full_name?.trim() || "Unnamed Foster"}
 					</h2>
 				</Link>
-				<div className="flex items-center gap-2 ml-2">
+				<div className="flex flex-wrap items-center gap-2 empty:hidden">
 					{assignmentBadgeText && (
-						<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
+						<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-[#E0EFEC] text-[#183D47]">
 							{assignmentBadgeText}
 						</span>
 					)}
 					{typeof pendingRequestCount === "number" &&
 						pendingRequestCount > 0 &&
 						foster.role === "foster" && (
-							<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
+							<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-[#FCE4CA] text-[#70452D]">
 								{pendingRequestCount}{" "}
 								{pendingRequestCount === 1
 									? "request"
@@ -137,8 +140,8 @@ function FosterCard({
 						<Link
 							to={`/chat/${conversationId}`}
 							onClick={(e) => e.stopPropagation()}
-							className="p-1.5 rounded-lg hover:bg-gray-100 transition-colors flex-shrink-0"
-							aria-label="Chat"
+							className="relative p-3 rounded-lg hover:bg-[#EDF5F2] transition-colors flex-shrink-0"
+							aria-label={`Chat with ${foster.full_name?.trim() || "foster"}`}
 						>
 							<ChatBubbleLeftIcon className="h-5 w-5 text-gray-700" />
 						</Link>
@@ -146,46 +149,20 @@ function FosterCard({
 				</div>
 			</div>
 
-			<Link to={`/fosters/${foster.id}`} className="block">
-				<div className="space-y-2 text-sm">
-					{foster.email && (
-						<p>
-							<span className="text-gray-500">Email:</span>{" "}
-							<span className="font-medium">{foster.email}</span>
-						</p>
-					)}
-					{foster.role === "foster" &&
-						(foster as Foster).phone_number && (
-							<p>
-								<span className="text-gray-500">Phone:</span>{" "}
-								<span className="font-medium">
-									{(foster as Foster).phone_number}
-								</span>
-							</p>
-						)}
-					{foster.role === "foster" &&
-						(foster as Foster).availability != null && (
-							<p>
-								<span
-									className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
-										(foster as Foster).availability
-											? "bg-green-100 text-green-800"
-											: "bg-gray-100 text-gray-800"
-									}`}
-								>
-									{(foster as Foster).availability
-										? "Available"
-										: "Not Available"}
-								</span>
-							</p>
-						)}
-				</div>
-			</Link>
+			{foster.email && <p className="mb-1 text-sm text-[#49686D] [overflow-wrap:anywhere]">{foster.email}</p>}
+			{foster.role === "foster" && foster.phone_number && (
+				<ContactPhone value={foster.phone_number} name={foster.full_name?.trim() || "foster"} />
+			)}
+			{foster.role === "foster" && <CapacityNote row={capacity} />}
 		</div>
 	);
 }
 
 export default function FostersList() {
+	return <ConnectedContacts><VerifiedFostersList /></ConnectedContacts>;
+}
+
+function VerifiedFostersList() {
 	const { user, profile, isCoordinator } = useProtectedAuth();
 	const [searchParams] = useSearchParams();
 	const navigate = useNavigate();
@@ -204,8 +181,9 @@ export default function FostersList() {
 	const {
 		data: allFosters = [],
 		isLoading: isLoadingFosters,
+		isFetchedAfterMount,
 		isError: isErrorFosters,
-		error: fostersError,
+		isPaused: directoryPaused,
 		refetch: refetchFosters,
 		isRefetching: isRefetchingFosters,
 	} = useQuery({
@@ -218,51 +196,26 @@ export default function FostersList() {
 			needsAllFosters ? "all" : page,
 			needsAllFosters ? "all" : pageSize,
 		],
-		queryFn: () => {
-			// When "currently fostering" filter is active, fetch all fosters for client-side filtering
-			// Otherwise, use server-side pagination
-			if (needsAllFosters) {
-				return fetchFosters(profile.organization_id, {
-					fields: [
-						"id",
-						"email",
-						"full_name",
-						"phone_number",
-						"availability",
-						"role",
-						"created_at",
-					],
-					orderBy: "full_name",
-					orderDirection: "asc",
-					checkOffline: true,
-					includeCoordinators: true,
-					// Don't pass limit/offset to fetch all fosters
-					searchTerm,
-					filters,
-				});
-			} else {
-				// Server-side pagination when "currently fostering" filter is not active
-				return fetchFosters(profile.organization_id, {
-					fields: [
-						"id",
-						"email",
-						"full_name",
-						"phone_number",
-						"availability",
-						"role",
-						"created_at",
-					],
-					orderBy: "full_name",
-					orderDirection: "asc",
-					checkOffline: true,
-					includeCoordinators: true,
-					limit: pageSize,
-					offset,
-					searchTerm,
-					filters,
-				});
+		queryFn: async () => {
+			const rows = await fetchFosters(profile.organization_id, {
+				fields: ["id", "organization_id", "email", "full_name", "phone_number", "role", "created_at"],
+				orderBy: "full_name",
+				orderDirection: "asc",
+				checkOffline: true,
+				includeCoordinators: true,
+				...(needsAllFosters ? {} : { limit: pageSize, offset }),
+				searchTerm,
+				filters,
+			});
+			if (rows.some(row => !matchesContact(row, profile.organization_id))) {
+				throw new Error("Could not verify the directory. Refresh and try again.");
 			}
+			return rows;
 		},
+		refetchInterval: 30_000,
+		refetchOnMount: "always",
+		gcTime: 0,
+		retry: false,
 		enabled: isCoordinator,
 	});
 
@@ -328,6 +281,7 @@ export default function FostersList() {
 		[fosters]
 	);
 
+	const capacity = useHouseholdCapacity(fosters.filter(f => f.role === "foster").map(f => f.id));
 	const { data: pendingCounts = new Map<string, number>() } = useQuery<
 		Map<string, number>,
 		Error
@@ -540,14 +494,13 @@ export default function FostersList() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [filters]);
 
-	const isLoading = isLoadingFosters;
+	const isLoading = isLoadingFosters || (!isFetchedAfterMount && !isErrorFosters && !directoryPaused);
 	const isRefetching = isRefetchingFosters;
-	const isError = isErrorFosters;
-	const error = fostersError;
+	const isError = isErrorFosters || directoryPaused;
 
 	// Refetch function
 	const handleRefetch = async () => {
-		await refetchFosters();
+		await Promise.all([refetchFosters(), capacity.reload()]);
 	};
 
 	// Redirect non-coordinators (handled by route protection, but double-check)
@@ -556,18 +509,18 @@ export default function FostersList() {
 	}
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
+		<div className="min-h-screen p-4 bg-[#FCFAF6]">
 			<div className="max-w-5xl mx-auto">
-				<div className="mb-6">
-					<div className="flex items-center justify-between mb-4">
-						<h1 className="text-2xl font-bold text-gray-900">
+				<div className="mb-3">
+					<div className="flex items-center justify-between">
+						<h1 className="text-2xl font-semibold text-[#183D47]">
 							Fosters
 						</h1>
 						<button
 							type="button"
 							onClick={handleRefetch}
 							disabled={isLoading || isRefetching}
-							className="inline-flex items-center justify-center gap-2 h-10 w-10 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
+							className="inline-flex items-center justify-center gap-2 h-11 w-11 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-[#183D47] bg-white border border-[#B1CAC8] rounded-[36px] hover:bg-[#FCE4CA] hover:border-[#96B1AE] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
 							aria-label="Refresh fosters"
 						>
 							<ArrowPathIcon
@@ -593,15 +546,14 @@ export default function FostersList() {
 								Unable to load fosters right now.
 							</p>
 							<p className="text-sm mb-4">
-								{error instanceof Error
-									? error.message
-									: "Unknown error"}
+								{directoryPaused ? "Reconnect to refresh the directory." :
+									"Check your connection and try again."}
 							</p>
 							<button
 								type="button"
 								onClick={handleRefetch}
 								disabled={isLoading || isRefetching}
-								className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+								className="px-4 py-2 bg-[#183D47] text-white rounded-md hover:bg-[#183D47] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 							>
 								Try Again
 							</button>
@@ -624,7 +576,7 @@ export default function FostersList() {
 								<button
 									type="button"
 									onClick={handleRefetch}
-									className="px-4 py-2 bg-pink-600 text-white rounded-md hover:bg-pink-700 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+									className="px-4 py-2 bg-[#183D47] text-white rounded-md hover:bg-[#183D47] focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:ring-offset-2 text-sm font-medium transition-colors"
 								>
 									Try Again
 								</button>
@@ -651,6 +603,8 @@ export default function FostersList() {
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search fosters"
+									placeholder="Name"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}
@@ -678,11 +632,12 @@ export default function FostersList() {
 						{/* Results */}
 						{fosters.length > 0 && (
 							<>
-								<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+								<div className="grid gap-px overflow-hidden rounded-xl border border-[#D3DFDC] bg-[#D3DFDC] md:grid-cols-2 lg:grid-cols-3">
 									{fosters.map((foster) => (
 										<FosterCard
 											key={foster.id}
 											foster={foster}
+											capacity={capacity.rows?.get(foster.id)}
 											currentUserId={user.id}
 											organizationId={
 												profile.organization_id

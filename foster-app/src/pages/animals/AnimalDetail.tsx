@@ -1,3 +1,9 @@
+import RecordPhoto from "../../components/animals/RecordPhoto";
+import { AnimalListing } from "../../components/fosters/ListingDetails";
+import FosterPreview from "../../components/fosters/FosterPreview";
+import { fetchGroupById } from "../../lib/groupQueries";
+import RequestStatus from "../../components/fosters/RequestStatus";
+import { changeAnimalPlacement } from "../../lib/animalPlacement";
 import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,31 +23,23 @@ import FosterRequestDialog from "../../components/fosters/FosterRequestDialog";
 import CancelRequestDialog from "../../components/fosters/CancelRequestDialog";
 import { fetchAnimalById } from "../../lib/animalQueries";
 import { fetchFosterById } from "../../lib/fosterQueries";
-import { assignAnimalToFoster, unassignAnimal, unassignGroup } from "../../lib/assignmentUtils";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import type { AnimalStatus, FosterVisibility } from "../../types";
 import {
-	createAnimalFosterRequest,
+	reviewRequestTarget, submitReviewedRequest, type RequestReview,
 	cancelFosterRequest,
-	checkAnimalInGroup,
 } from "../../lib/fosterRequestUtils";
 import {
-	fetchPendingRequestForAnimal,
+	fetchPendingRequestForAnimal, fetchPendingRequestForGroup,
 	fetchPendingRequestsForAnimalWithDetails,
 	fetchPendingRequestsForGroupWithDetails,
 	type FosterRequestWithDetails,
 } from "../../lib/fosterRequestQueries";
-import {
-	approveFosterRequest,
-	denyFosterRequest,
-} from "../../lib/fosterRequestUtils";
-import RequestApprovalDialog from "../../components/fosters/RequestApprovalDialog";
-import RequestDenialDialog from "../../components/fosters/RequestDenialDialog";
+import RequestDecisions from "../../components/fosters/RequestDecisions";
 import { isOffline } from "../../lib/errorUtils";
 import { DETAIL_HEADER_BOTTOM } from "../../constants/detailPageLayout";
-import { calculateAgeFromDOB } from "../../lib/ageUtils";
-import { supabase } from "../../lib/supabase";
-import { getAnimalPhotoPublicUrl, getThumbnailUrl } from "../../lib/photoUtils";
+import { calculateAgeFromDOB, formatBirthday } from "../../lib/ageUtils";
+import { animalPhotoKey } from "../../lib/photoUtils";
 import {
 	formatDateForDisplay,
 	hasMeaningfulUpdate,
@@ -167,22 +165,12 @@ export default function AnimalDetail() {
 	const [selectedFosterName, setSelectedFosterName] = useState<string | null>(
 		null
 	);
+	const [review, setReview] = useState<Animal | null>(null);
 	const [assignmentError, setAssignmentError] = useState<string | null>(null);
 
 	// Foster request state
-	const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
-	const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
-	const [groupConfirmation, setGroupConfirmation] = useState<{
-		groupId: string;
-		groupName: string;
-	} | null>(null);
-
-	// Coordinator request management state
-	const [selectedRequest, setSelectedRequest] =
-		useState<FosterRequestWithDetails | null>(null);
-	const [isApprovalDialogOpen, setIsApprovalDialogOpen] = useState(false);
-	const [isDenialDialogOpen, setIsDenialDialogOpen] = useState(false);
-
+	const [requestDraft, setRequestDraft] = useState<RequestReview | null>(null);
+	const [cancelTarget, setCancelTarget] = useState<{ id: string; request: string } | null>(null);
 	// Unassignment state
 	const [isUnassignmentDialogOpen, setIsUnassignmentDialogOpen] = useState(false);
 	const [unassignmentError, setUnassignmentError] = useState<string | null>(null);
@@ -208,32 +196,21 @@ export default function AnimalDetail() {
 	});
 
 	// Fetch group name if animal is in a group
-	const { data: groupName } = useQuery<string | null, Error>({
-		queryKey: ["group-name", animal?.group_id],
-		queryFn: async () => {
-			if (!animal?.group_id) {
-				return null;
-			}
-			const { data } = await supabase
-				.from("animal_groups")
-				.select("name")
-				.eq("id", animal.group_id)
-				.single();
-
-			if (!data) {
-				return null;
-			}
-			return data.name || null;
-		},
+	const memberGroup = useQuery({
+		queryKey: ["request-group", user.id, profile.organization_id, animal?.group_id],
+		queryFn: () => fetchGroupById(animal!.group_id!, profile.organization_id),
 		enabled: !!animal?.group_id,
+		retry: false,
 	});
+	const groupName = memberGroup.data?.name;
+
 
 	// Fetch foster name if animal has a current foster
 	const { data: fosterName, isLoading: isLoadingFosterName } = useQuery<
 		string | null,
 		Error
 	>({
-		queryKey: ["foster", animal?.current_foster_id],
+		queryKey: ["foster", animal?.current_foster_id, user.id, profile.organization_id],
 		queryFn: async () => {
 			if (!animal?.current_foster_id) {
 				return null;
@@ -249,17 +226,17 @@ export default function AnimalDetail() {
 				return null;
 			}
 		},
-		enabled: !!animal?.current_foster_id,
+		enabled: isCoordinator && !!animal?.current_foster_id,
 	});
 
 	// Fetch pending request for this animal (for fosters only)
-	const { data: pendingRequest, refetch: refetchPendingRequest } = useQuery<
-		FosterRequest | null,
+	const requestStatus = useQuery<
+		Pick<FosterRequest, "id"> | null,
 		Error
 	>({
 		queryKey: [
 			"pending-request-animal",
-			id,
+			id, animal?.group_id,
 			user.id,
 			profile.organization_id,
 		],
@@ -267,24 +244,38 @@ export default function AnimalDetail() {
 			if (!id || isCoordinator) {
 				return null;
 			}
+			if (animal?.group_id) {
+				return fetchPendingRequestForGroup(animal.group_id, user.id, profile.organization_id);
+			}
 			return fetchPendingRequestForAnimal(
 				id,
 				user.id,
 				profile.organization_id
 			);
 		},
-		enabled: !!id && !isCoordinator,
+		enabled: !!id && !!animal && !isCoordinator,
+		refetchOnReconnect: "always",
+		refetchInterval: cancelTarget ? 30_000 : false,
+		retry: false,
 	});
+	const { refetch: refetchPendingRequest } = requestStatus;
+	const verified = requestStatus.isSuccess && !requestStatus.isFetching && !requestStatus.isPaused;
+	const pendingRequest = verified ? requestStatus.data : null;
 
 	// Fetch all pending requests for this animal (for coordinators)
 	const {
 		data: coordinatorPendingRequests = [],
-		refetch: refetchCoordinatorPendingRequests,
+		refetch: retryReview,
+		isFetching: checkingReview,
+		isSuccess: reviewReady,
+		isPaused: reviewPaused,
 	} = useQuery<FosterRequestWithDetails[], Error>({
 		queryKey: [
 			"coordinator-pending-requests-animal",
-			id,
+			user.id,
 			profile.organization_id,
+			id,
+			animal?.group_id,
 		],
 		queryFn: async () => {
 			if (!id || !isCoordinator) {
@@ -302,14 +293,15 @@ export default function AnimalDetail() {
 				profile.organization_id
 			);
 		},
+		retry: false,
 		enabled: !!id && isCoordinator && !!animal,
 	});
 
 	if (isLoading) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
-					<div className="bg-white rounded-lg shadow-sm p-6">
+					<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 						<LoadingSpinner message="Loading animal details..." />
 					</div>
 				</div>
@@ -319,7 +311,7 @@ export default function AnimalDetail() {
 
 	if (isError) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
 					<div className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
 						<div className="text-red-700">
@@ -337,9 +329,9 @@ export default function AnimalDetail() {
 
 	if (!animal) {
 		return (
-			<div className="min-h-screen p-4 bg-gray-50">
+			<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 				<div className="max-w-4xl mx-auto">
-					<div className="bg-white rounded-lg shadow-sm p-6">
+					<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 						{isOffline() ? (
 							<div className="text-red-700">
 								<p className="font-medium mb-4">
@@ -367,7 +359,7 @@ export default function AnimalDetail() {
 	// Extract photo URLs for lightbox (normalize legacy filename/path values)
 	const photoUrls =
 		animal.photos?.map((photo) =>
-			getAnimalPhotoPublicUrl(
+			animalPhotoKey(
 				profile.organization_id,
 				animal.id,
 				photo.url
@@ -412,31 +404,29 @@ export default function AnimalDetail() {
 		newStatus?: AnimalStatus,
 		newVisibility?: FosterVisibility
 	) => {
-		if (!selectedFosterId || !id) {
+		if (!selectedFosterId || !id || !review || review.id !== id || review.current_foster_id) {
 			return;
 		}
 
 		setAssignmentError(null);
 
 		try {
-			await assignAnimalToFoster(
-				id,
-				selectedFosterId,
-				profile.organization_id,
-				message,
-				includeTag,
-				notifyFoster,
-				newStatus ?? "in_foster",
-				newVisibility ?? "not_visible"
-			);
+			await changeAnimalPlacement({
+				review, organizationId: profile.organization_id, fosterId: selectedFosterId,
+				message, includeTag, notifyFoster,
+				status: newStatus ?? "in_foster",
+				visibility: newVisibility ?? "not_visible",
+			});
+			await queryClient.invalidateQueries({ queryKey: ["fosters-needed-all-animals"] });
 
 			// Invalidate queries to refresh data
 			await queryClient.invalidateQueries({
 				queryKey: ["animals", user.id, profile.organization_id, id],
 			});
-			await queryClient.invalidateQueries({
-				queryKey: ["foster", selectedFosterId],
-			});
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["foster", selectedFosterId, user.id, profile.organization_id] }),
+				queryClient.invalidateQueries({ queryKey: ["assignedAnimals", user.id, profile.organization_id, selectedFosterId] }),
+			]);
 
 			// Close dialog and reset state
 			setIsConfirmationDialogOpen(false);
@@ -454,46 +444,27 @@ export default function AnimalDetail() {
 
 	// Check if foster can request this animal
 	const canRequest =
-		!isCoordinator &&
-		animal.foster_visibility !== "not_visible" &&
-		animal.foster_visibility !== "foster_pending" &&
-		animal.current_foster_id !== user.id &&
-		!pendingRequest;
+		!isCoordinator && verified &&
+		(animal.foster_visibility === "available_now" || animal.foster_visibility === "available_future") &&
+		animal.current_foster_id !== user.id && !pendingRequest &&
+		(!animal.group_id || (memberGroup.isSuccess && memberGroup.data.animal_ids?.includes(animal.id)));
 
-	// Handle request button click
-	const handleRequestClick = async () => {
-		if (!id) return;
-
-		// Check if animal is in a group
-		const groupInfo = await checkAnimalInGroup(id, profile.organization_id);
-
-		if (groupInfo.inGroup && groupInfo.groupId) {
-			// Show confirmation dialog about requesting the entire group
-			setGroupConfirmation({
-				groupId: groupInfo.groupId,
-				groupName: groupInfo.groupName || "Unnamed Group",
-			});
-		}
-
-		setIsRequestDialogOpen(true);
+	const handleRequestClick = () => {
+		const target = animal.group_id ? memberGroup.data : animal;
+		if (target && canRequest) setRequestDraft(reviewRequestTarget(target, animal.id));
 	};
 
 	// Handle request confirmation
 	const handleRequestConfirm = async (message: string) => {
-		if (!id) return;
-
-		await createAnimalFosterRequest(
-			id,
-			user.id,
-			profile.organization_id,
-			message
-		);
+		if (!requestDraft || requestDraft.origin !== id) throw new Error("Reopen this request.");
+		await submitReviewedRequest(requestDraft, user.id, profile.organization_id, message);
 
 		// Invalidate queries
 		await queryClient.invalidateQueries({
 			queryKey: ["animals", user.id, profile.organization_id, id],
 		});
 		await refetchPendingRequest();
+		await queryClient.invalidateQueries({ queryKey: ["pending-requests", user.id, profile.organization_id] });
 		await queryClient.invalidateQueries({
 			queryKey: ["fosters-needed-all-animals"],
 		});
@@ -501,89 +472,32 @@ export default function AnimalDetail() {
 			queryKey: ["fosters-needed-groups"],
 		});
 
-		setGroupConfirmation(null);
 	};
 
 	// Handle cancel request
 	const handleCancelRequest = async (message: string) => {
-		if (!pendingRequest) return;
+		if (!cancelTarget || cancelTarget.id !== id || cancelTarget.request !== pendingRequest?.id) {
+			throw new Error("Request status changed. Close this dialog and check the latest request.");
+		}
 
-		await cancelFosterRequest(
-			pendingRequest.id,
-			profile.organization_id,
-			message
-		);
+		try {
+			await cancelFosterRequest(cancelTarget.request, user.id, profile.organization_id, message);
+		} catch (error) {
+			void refetchPendingRequest();
+			throw error;
+		}
 
 		// Invalidate queries
 		await queryClient.invalidateQueries({
 			queryKey: ["animals", user.id, profile.organization_id, id],
 		});
 		await refetchPendingRequest();
+		await queryClient.invalidateQueries({ queryKey: ["pending-requests", user.id, profile.organization_id] });
 		await queryClient.invalidateQueries({
 			queryKey: ["fosters-needed-all-animals"],
 		});
 		await queryClient.invalidateQueries({
 			queryKey: ["fosters-needed-groups"],
-		});
-	};
-
-	// Handle approve request (coordinator)
-	const handleApproveRequest = async (message: string) => {
-		if (!selectedRequest) return;
-
-		await approveFosterRequest(
-			selectedRequest.id,
-			profile.organization_id,
-			user.id,
-			message
-		);
-
-		// Invalidate queries
-		await queryClient.invalidateQueries({
-			queryKey: ["animals", user.id, profile.organization_id, id],
-		});
-		await refetchCoordinatorPendingRequests();
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-all-animals"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-groups"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["org-pending-requests"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["foster-requests"],
-		});
-	};
-
-	// Handle deny request (coordinator)
-	const handleDenyRequest = async (message: string) => {
-		if (!selectedRequest) return;
-
-		await denyFosterRequest(
-			selectedRequest.id,
-			profile.organization_id,
-			user.id,
-			message
-		);
-
-		// Invalidate queries
-		await queryClient.invalidateQueries({
-			queryKey: ["animals", user.id, profile.organization_id, id],
-		});
-		await refetchCoordinatorPendingRequests();
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-all-animals"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-groups"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["org-pending-requests"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["foster-requests"],
 		});
 	};
 
@@ -595,41 +509,28 @@ export default function AnimalDetail() {
 		includeTag: boolean,
 		notifyFoster: boolean
 	) => {
-		if (!id || !animal?.current_foster_id) return;
+		if (!id || !review?.current_foster_id || review.id !== id) return;
 
 		setUnassignmentError(null);
 
 		try {
-			// If animal is in a group, unassign the entire group
-			if (animal.group_id) {
-				await unassignGroup(
-					animal.group_id,
-					profile.organization_id,
-					newStatus,
-					newVisibility,
-					message,
-					includeTag,
-					notifyFoster
-				);
-			} else {
-				await unassignAnimal(
-					id,
-					profile.organization_id,
-					newStatus,
-					newVisibility,
-					message,
-					includeTag,
-					notifyFoster
-				);
-			}
+			await changeAnimalPlacement({
+				review, organizationId: profile.organization_id, fosterId: null,
+				message, includeTag, notifyFoster,
+				status: newStatus, visibility: newVisibility,
+			});
+			void queryClient.invalidateQueries({
+				queryKey: ["appointment-alerts", profile.organization_id, user.id],
+			});
 
 			// Invalidate queries
 			await queryClient.invalidateQueries({
 				queryKey: ["animals", user.id, profile.organization_id, id],
 			});
-			await queryClient.invalidateQueries({
-				queryKey: ["foster", animal.current_foster_id],
-			});
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["foster", review.current_foster_id, user.id, profile.organization_id] }),
+				queryClient.invalidateQueries({ queryKey: ["assignedAnimals", user.id, profile.organization_id, review.current_foster_id] }),
+			]);
 			await queryClient.invalidateQueries({
 				queryKey: ["fosters-needed-all-animals"],
 			});
@@ -637,7 +538,7 @@ export default function AnimalDetail() {
 				queryKey: ["fosters-needed-groups"],
 			});
 			await queryClient.invalidateQueries({
-				queryKey: ["coordinator-pending-requests-animal", id, profile.organization_id],
+				queryKey: ["coordinator-pending-requests-animal", user.id, profile.organization_id, id],
 			});
 			await queryClient.invalidateQueries({
 				queryKey: ["org-pending-requests"],
@@ -645,16 +546,6 @@ export default function AnimalDetail() {
 			await queryClient.invalidateQueries({
 				queryKey: ["foster-requests"],
 			});
-			// If in a group, also invalidate group queries
-			if (animal.group_id) {
-				await queryClient.invalidateQueries({
-					queryKey: ["groups", user.id, profile.organization_id, animal.group_id],
-				});
-				await queryClient.invalidateQueries({
-					queryKey: ["group-animals", user.id, profile.organization_id],
-				});
-			}
-
 			// Close dialog
 			setIsUnassignmentDialogOpen(false);
 		} catch (error) {
@@ -667,21 +558,24 @@ export default function AnimalDetail() {
 	};
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
+		<div className="min-h-screen bg-[#FCFAF6] p-3 sm:p-4">
 			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-sm p-6">
+				<div className="rounded-xl border border-[#CCDBD8] bg-white p-3 sm:p-6">
 					<div className={DETAIL_HEADER_BOTTOM}>
-						<div className="flex items-center justify-between mb-2">
-							<h1 className="text-2xl font-bold text-gray-900">
+						<div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+							<h1 className="min-w-0 [overflow-wrap:anywhere] text-2xl font-bold text-[#183D47]">
 								{animal.name?.trim() || "Unnamed Animal"}
 							</h1>
 							{isCoordinator && (
-								<Link
-									to={`/animals/${id}/edit`}
-									className="px-4 py-2 border-2 border-pink-500 text-pink-600 rounded-md hover:bg-pink-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
-								>
-									Edit
-								</Link>
+								<div className="flex flex-wrap items-center gap-2">
+									<FosterPreview kind="animal" id={animal.id} />
+									<Link
+										to={`/animals/${id}/edit`}
+										className="inline-flex min-h-11 items-center rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
+									>
+										Edit
+									</Link>
+								</div>
 							)}
 						</div>
 						<div className="flex flex-wrap items-center gap-2">
@@ -704,13 +598,13 @@ export default function AnimalDetail() {
 								)}
 							{/* Assigned to You Badge */}
 							{showAssignedTag && (
-								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-pink-100 text-pink-800">
+								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-[#FFE4C8] text-[#703606]">
 									Assigned to you
 								</span>
 							)}
 							{/* Priority Badge */}
 							{animal.priority && (
-								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-pink-100 text-pink-800">
+								<span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-[#FFE4C8] text-[#703606]">
 									High Priority
 								</span>
 							)}
@@ -726,8 +620,10 @@ export default function AnimalDetail() {
 							{!isCoordinator && pendingRequest && (
 								<button
 									type="button"
-									onClick={() => setIsCancelDialogOpen(true)}
-									className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-purple-100 text-purple-800 hover:bg-purple-200 transition-colors cursor-pointer"
+									onClick={() => id && setCancelTarget({ id, request: pendingRequest.id })}
+									aria-haspopup="dialog"
+									title="Review or cancel request"
+									className="inline-flex min-h-11 items-center rounded-lg bg-[#EDF5F2] px-3 text-sm font-semibold text-[#175A56] hover:bg-[#DCEEE8]"
 								>
 									<span>Requested</span>
 									<span
@@ -744,7 +640,7 @@ export default function AnimalDetail() {
 
 					{/* Coordinator placement + pending requests (always show for coordinators) */}
 					{isCoordinator && (
-							<div className="mb-6 space-y-3">
+							<div className="mb-6 space-y-3 [overflow-wrap:anywhere]">
 								{/* Current group (only if animal is in a group) */}
 								{animal.group_id && (
 									<div className="flex items-center justify-between">
@@ -754,7 +650,7 @@ export default function AnimalDetail() {
 											</span>
 											<Link
 												to={`/groups/${animal.group_id}`}
-												className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
+												className="font-semibold text-[#175A56] underline underline-offset-2"
 											>
 												{groupName || "View group"}
 											</Link>
@@ -764,7 +660,7 @@ export default function AnimalDetail() {
 
 								{/* Current foster (only if assigned) */}
 								{animal.current_foster_id && (
-									<div className="flex items-center justify-between">
+									<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#EDF5F2] px-3 py-2">
 										<div className="text-sm">
 											<span className="text-gray-500">
 												Current foster:{" "}
@@ -776,7 +672,7 @@ export default function AnimalDetail() {
 											) : fosterName ? (
 												<Link
 													to={`/fosters/${animal.current_foster_id}`}
-													className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
+													className="font-semibold text-[#175A56] underline underline-offset-2"
 												>
 													{safeFosterLabel(fosterName)}
 												</Link>
@@ -798,9 +694,10 @@ export default function AnimalDetail() {
 														return;
 													}
 													setUnassignBlockedError(null);
+													setReview(animal);
 													setIsUnassignmentDialogOpen(true);
 												}}
-												className={`px-3 py-1.5 border border-gray-300 text-gray-700 rounded text-sm font-medium transition-colors ${
+												className={`min-h-11 rounded-lg border border-[#AAC4BF] px-3 text-sm font-semibold text-[#183D47] ${
 													animal.group_id
 														? "opacity-50 cursor-not-allowed"
 														: "hover:bg-gray-50"
@@ -819,6 +716,16 @@ export default function AnimalDetail() {
 									</div>
 								)}
 
+								<RequestDecisions
+									key={JSON.stringify([user.id, profile.organization_id, id, animal.group_id])}
+									memberGroupId={animal.group_id}
+									name={animal.name || "Unnamed Animal"}
+									rows={coordinatorPendingRequests}
+									busy={checkingReview}
+									ready={reviewReady && !reviewPaused}
+									retry={() => void retryReview()}
+								/>
+
 								{/* Assign Foster Button - always show when not assigned, disabled if in a group */}
 								{!animal.current_foster_id && (
 									<div className="space-y-2">
@@ -829,13 +736,16 @@ export default function AnimalDetail() {
 													setIsGroupAssignmentDialogOpen(true);
 													return;
 												}
+												setReview(animal);
 												setIsFosterSelectorOpen(true);
 												setAssignmentError(null);
 											}}
-											className={`px-4 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors ${
+											className={`min-h-11 rounded-lg px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#183D47] ${
 												animal.group_id
 													? "bg-gray-300 text-gray-500 cursor-not-allowed"
-													: "bg-pink-500 text-white hover:bg-pink-600"
+													: coordinatorPendingRequests.length
+														? "border border-[#9EB9B4] text-[#183D47] hover:bg-[#EDF5F2]"
+														: "bg-[#183D47] text-white hover:bg-[#285965]"
 											}`}
 										>
 											Assign Foster
@@ -851,95 +761,25 @@ export default function AnimalDetail() {
 										)}
 									</div>
 								)}
-
-								{/* Pending requests list (only if there are requests) */}
-								{coordinatorPendingRequests.length > 0 && (
-									<div>
-										{animal.group_id && (
-											<p className="text-sm text-gray-600 mb-2">
-												Requests for this animal are
-												managed at the group level.{" "}
-												<Link
-													to={`/groups/${animal.group_id}`}
-													className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
-												>
-													View group
-												</Link>
-											</p>
-										)}
-										<h3 className="text-sm font-medium text-gray-700 mb-2">
-											Pending Requests (
-											{coordinatorPendingRequests.length}
-											)
-										</h3>
-										<ul className="space-y-2">
-											{coordinatorPendingRequests.map(
-												(request) => (
-													<li
-														key={request.id}
-														className="flex items-center justify-between bg-white p-3 rounded border border-gray-200"
-													>
-														<div className="flex-1 min-w-0">
-															<Link
-																to={`/fosters/${request.foster_profile_id}`}
-																className="text-pink-600 hover:text-pink-700 hover:underline font-medium"
-															>
-																{safeFosterLabel(request.foster_name)}
-															</Link>
-															<p className="text-xs text-gray-500 mt-0.5">
-																Requested{" "}
-																{formatDateForDisplay(
-																	request.created_at
-																)}
-															</p>
-														</div>
-														<div className="flex gap-2 ml-3">
-															<button
-																type="button"
-																onClick={() => {
-																	setSelectedRequest(
-																		request
-																	);
-																	setIsApprovalDialogOpen(
-																		true
-																	);
-																}}
-																className="px-3 py-1.5 bg-green-500 text-white rounded text-sm font-medium hover:bg-green-600 transition-colors"
-															>
-																Accept
-															</button>
-															<button
-																type="button"
-																onClick={() => {
-																	setSelectedRequest(
-																		request
-																	);
-																	setIsDenialDialogOpen(
-																		true
-																	);
-																}}
-																className="px-3 py-1.5 bg-red-500 text-white rounded text-sm font-medium hover:bg-red-600 transition-colors"
-															>
-																Deny
-															</button>
-														</div>
-													</li>
-												)
-											)}
-										</ul>
-									</div>
-								)}
 							</div>
 						)}
 
 					{/* Foster Request Actions (foster only - moved to top) */}
 					{!isCoordinator && (
 						<div className="mb-6 space-y-3">
+							<RequestStatus busy={requestStatus.isFetching} unavailable={requestStatus.isError || requestStatus.isPaused}
+								retry={() => void refetchPendingRequest()} />
+							{animal.group_id && (memberGroup.isError ||
+								(memberGroup.isSuccess && !memberGroup.data.animal_ids?.includes(animal.id))) && (
+								<p role="alert">Could not verify this animal’s group.{" "}
+									<button className="underline" onClick={() => memberGroup.refetch()}>Retry group</button>
+								</p>
+							)}
 							{canRequest && (
 								<button
 									type="button"
 									onClick={handleRequestClick}
-									className="px-4 py-2 bg-pink-500 text-white rounded-md hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+									className="min-h-11 rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
 								>
 									Request to Foster
 								</button>
@@ -948,7 +788,7 @@ export default function AnimalDetail() {
 								<button
 									type="button"
 									onClick={() => setIsFosterAdoptionEditorOpen(true)}
-									className="px-4 py-2 bg-pink-500 text-white rounded-md hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+									className="min-h-11 rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
 								>
 									Update Adoption Photos & Bio
 								</button>
@@ -956,16 +796,16 @@ export default function AnimalDetail() {
 						</div>
 					)}
 
-					<div className="space-y-6">
+					{!isCoordinator ? (
+						<AnimalListing animal={animal} org={profile.organization_id} openPhoto={handlePhotoClick} />
+					) : <div className="space-y-6">
 						{/* Date of Birth and Age (next to each other) */}
 						<div className="grid grid-cols-1 min-[375px]:grid-cols-2 gap-4">
 							<FieldDisplay
 								label="Date of Birth"
 								value={
 									animal.date_of_birth
-										? new Date(
-												animal.date_of_birth
-										  ).toLocaleDateString()
+										? formatBirthday(animal.date_of_birth)
 										: null
 								}
 							/>
@@ -1019,15 +859,15 @@ export default function AnimalDetail() {
 											key={index}
 											className="relative group"
 										>
-											<img
-												src={getThumbnailUrl(url)}
+											<button type="button" aria-label={`Open photo ${index + 1}`} onClick={() => handlePhotoClick(index)}
+												className="block rounded-lg focus-visible:outline-2 focus-visible:outline-[#216960]">
+											<RecordPhoto
+												src={url}
 												alt={`Photo ${index + 1}`}
 												loading="lazy"
 												className="w-20 h-20 object-cover rounded border border-gray-300 cursor-pointer hover:opacity-90 transition-opacity"
-												onClick={() =>
-													handlePhotoClick(index)
-												}
 											/>
+											</button>
 										</div>
 									))}
 								</div>
@@ -1098,7 +938,7 @@ export default function AnimalDetail() {
 								)}
 							</div>
 						)}
-					</div>
+					</div>}
 				</div>
 			</div>
 
@@ -1117,16 +957,17 @@ export default function AnimalDetail() {
 			)}
 
 			{/* Foster Adoption Editor Modal */}
-			{!isCoordinator && animal.current_foster_id === user.id && (
+			{isFosterAdoptionEditorOpen && !isCoordinator && animal.current_foster_id === user.id && (
 				<FosterAdoptionEditorModal
-					isOpen={isFosterAdoptionEditorOpen}
+					key={animal.id}
+					version={animal.updated_at}
 					onClose={() => setIsFosterAdoptionEditorOpen(false)}
 					animalId={id || ""}
 					organizationId={profile.organization_id}
 					fosterProfileId={user.id}
 					initialBio={animal.bio}
 					initialPhotos={animal.photos ?? []}
-					onSaved={() => {
+					onRefresh={() => {
 						queryClient.invalidateQueries({
 							queryKey: [
 								"animals",
@@ -1168,6 +1009,7 @@ export default function AnimalDetail() {
 						setAssignmentError(null);
 					}}
 					onConfirm={handleAssignmentConfirm}
+					error={assignmentError}
 					fosterName={selectedFosterName}
 					animalOrGroupName={animal.name || "Unnamed Animal"}
 					isGroup={false}
@@ -1175,57 +1017,30 @@ export default function AnimalDetail() {
 			)}
 
 			{/* Foster Request Dialog */}
-			<FosterRequestDialog
-				isOpen={isRequestDialogOpen}
-				onClose={() => {
-					setIsRequestDialogOpen(false);
-					setGroupConfirmation(null);
-				}}
-				onConfirm={handleRequestConfirm}
-				animalOrGroupName={
-					groupConfirmation?.groupName ||
-					animal.name ||
-					"Unnamed Animal"
-				}
-				isGroup={!!groupConfirmation}
-				groupConfirmation={groupConfirmation || undefined}
-			/>
+			{requestDraft && requestDraft.origin === id && (
+				<FosterRequestDialog
+					isOpen
+					onClose={() => setRequestDraft(null)}
+					onConfirm={handleRequestConfirm}
+					animalOrGroupName={requestDraft.name}
+					isGroup={!!requestDraft.groupId}
+					animalCount={requestDraft.members.length}
+					groupConfirmation={requestDraft.groupId ? {
+						groupId: requestDraft.groupId, groupName: requestDraft.name,
+					} : undefined}
+				/>
+			)}
 
 			{/* Cancel Request Dialog */}
 			<CancelRequestDialog
-				isOpen={isCancelDialogOpen}
-				onClose={() => setIsCancelDialogOpen(false)}
+				key={cancelTarget?.request}
+				isOpen={!!cancelTarget && cancelTarget.id === id}
+				blocked={requestStatus.isFetching ? "checking" : !verified ? "unverified" :
+					cancelTarget?.request !== pendingRequest?.id ? "changed" : undefined}
+				onClose={() => setCancelTarget(null)}
 				onConfirm={handleCancelRequest}
-				animalOrGroupName={animal.name || "Unnamed Animal"}
+				animalOrGroupName={animal.group_id ? groupName || "this group" : animal.name || "Unnamed Animal"}
 			/>
-
-			{/* Request Approval Dialog (coordinator) */}
-			{selectedRequest && (
-				<RequestApprovalDialog
-					isOpen={isApprovalDialogOpen}
-					onClose={() => {
-						setIsApprovalDialogOpen(false);
-						setSelectedRequest(null);
-					}}
-					onConfirm={handleApproveRequest}
-					fosterName={selectedRequest.foster_name}
-					animalOrGroupName={animal.name || "Unnamed Animal"}
-				/>
-			)}
-
-			{/* Request Denial Dialog (coordinator) */}
-			{selectedRequest && (
-				<RequestDenialDialog
-					isOpen={isDenialDialogOpen}
-					onClose={() => {
-						setIsDenialDialogOpen(false);
-						setSelectedRequest(null);
-					}}
-					onConfirm={handleDenyRequest}
-					fosterName={selectedRequest.foster_name}
-					animalOrGroupName={animal.name || "Unnamed Animal"}
-				/>
-			)}
 
 			{/* Group Assignment Dialog */}
 			{isGroupAssignmentDialogOpen && animal.group_id && (
@@ -1277,7 +1092,7 @@ export default function AnimalDetail() {
 										onClick={() =>
 											setIsGroupAssignmentDialogOpen(false)
 										}
-										className="px-4 py-2 bg-pink-500 text-white rounded-md hover:bg-pink-600 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-2 text-sm font-medium transition-colors"
+										className="min-h-11 rounded-lg bg-[#183D47] px-4 text-sm font-semibold text-white hover:bg-[#285965]"
 									>
 										Go to Group Page
 									</Link>
@@ -1298,15 +1113,17 @@ export default function AnimalDetail() {
 						setUnassignBlockedError(null);
 					}}
 					onConfirm={handleUnassign}
+					error={unassignmentError}
 					fosterName={fosterName}
 					animalOrGroupName={animal.name || "Unnamed Animal"}
 					isGroup={false}
 					hasPendingRequests={coordinatorPendingRequests.length > 0}
+					checkingRequests={!reviewReady || reviewPaused || checkingReview}
 				/>
 			)}
 
 			{/* Unassignment Error Display */}
-			{unassignmentError && (
+			{unassignmentError && !isUnassignmentDialogOpen && (
 				<div className="fixed bottom-4 right-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded z-50">
 					<p className="text-sm">{unassignmentError}</p>
 					<button

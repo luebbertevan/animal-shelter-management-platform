@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import { supabase } from "../lib/supabase";
-import { getErrorMessage, checkOfflineAndThrow } from "../lib/errorUtils";
+import { isNetworkError, checkOfflineAndThrow } from "../lib/errorUtils";
 import FormContainer from "../components/ui/FormContainer";
 import Input from "../components/ui/Input";
 import Button from "../components/ui/Button";
@@ -13,6 +13,7 @@ export default function Login() {
 	const [password, setPassword] = useState("");
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const { state } = useLocation();
 	const navigate = useNavigate();
 
 	const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
@@ -30,27 +31,13 @@ export default function Login() {
 					password: password,
 				});
 
-			if (signInError) {
-				setError(
-					getErrorMessage(
-						signInError,
-						"Login failed. Please try again."
-					)
-				);
-			} else if (data.session) {
-				// Session is available in the response - login successful
-				navigate("/dashboard", { replace: true });
-			} else {
-				// No session (unexpected - should not happen with signInWithPassword)
-				setError("Login failed. Please try again.");
-			}
+			if (signInError) throw signInError;
+			if (data.session) navigate("/dashboard", { replace: true });
+			else setError("Could not log in. Please try again.");
 		} catch (err) {
-			setError(
-				getErrorMessage(
-					err,
-					"An unexpected error occurred. Please try again."
-				)
-			);
+			setError(isNetworkError(err)
+				? "Check your connection and try logging in again."
+				: "Could not log in. Check your email and password. If you just signed up, confirm your email first.");
 		} finally {
 			setLoading(false);
 		}
@@ -58,15 +45,14 @@ export default function Login() {
 
 	return (
 		<FormContainer
-			title="Login"
-			subtitle="Sign in to your account"
+			title="Log in"
 			footer={
 				<div className="text-center">
-					<p className="text-sm text-gray-600">
+					<p className="text-sm text-[#395B62]">
 						Don't have an account?{" "}
 						<Link
 							to="/signup"
-							className="text-pink-600 hover:text-pink-700 font-medium"
+							className="inline-flex min-h-11 min-w-11 items-center font-semibold text-[#183D47] underline underline-offset-4"
 						>
 							Sign up
 						</Link>
@@ -74,30 +60,43 @@ export default function Login() {
 				</div>
 			}
 		>
-			<form onSubmit={handleLogin} className="space-y-4">
+			{state?.expiredLink && !error && (
+				<div role="alert" className="mb-3 rounded-xl bg-[#FCF4E9] px-3 py-2 text-sm leading-5">
+					<p className="font-semibold">This link is no longer valid.</p>
+					If you already confirmed, log in below. Otherwise, open your latest email or ask your coordinator for help.
+				</div>
+			)}
+			{state?.localLogout && (
+				<p role="status" className="mb-4 text-sm">
+					Signed out on this browser. We could not reach the server to revoke the session.
+				</p>
+			)}
+			<form onSubmit={handleLogin} className="space-y-2.5 sm:space-y-4">
 				<Input
+					className="min-h-11 text-base"
 					label="Email"
 					type="email"
+					autoComplete="username"
 					value={email}
 					onChange={(e) => setEmail(e.target.value)}
 					required
 					disabled={loading}
-					placeholder="Enter your email"
 				/>
 
 				<Input
+					className="min-h-11 text-base"
 					label="Password"
 					type="password"
+					autoComplete="current-password"
 					value={password}
 					onChange={(e) => setPassword(e.target.value)}
 					required
 					disabled={loading}
-					placeholder="Enter your password"
 				/>
 
-				{error && <ErrorMessage>{error}</ErrorMessage>}
+				{error && <div role="alert"><ErrorMessage>{error}</ErrorMessage></div>}
 
-				<Button type="submit" disabled={loading}>
+				<Button className="min-h-11" type="submit" disabled={loading}>
 					{loading ? "Logging in..." : "Log in"}
 				</Button>
 			</form>

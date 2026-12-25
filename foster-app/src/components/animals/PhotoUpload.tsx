@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { PhotoMetadata } from "../../types";
-import { getThumbnailUrl } from "../../lib/photoUtils";
+import { useMatch, useParams } from "react-router-dom";
+import { useProtectedAuth } from "../../hooks/useProtectedAuth";
+import RecordPhoto from "./RecordPhoto";
+import { animalPhotoKey, groupPhotoKey } from "../../lib/photoUtils";
 
 // Maximum file size: 8MB
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
@@ -20,6 +23,7 @@ interface SelectedPhoto {
 
 interface PhotoUploadProps {
 	maxPhotos?: number;
+	uploadStatus?: (file: File) => "Ready" | "Retry" | "Sending" | "Check" | "Checking" | undefined;
 	onPhotosChange: (photos: File[]) => void;
 	existingPhotos?: PhotoMetadata[];
 	onRemovePhoto?: (photoUrl: string) => void;
@@ -45,15 +49,19 @@ interface PhotoUploadProps {
  */
 export default function PhotoUpload({
 	maxPhotos = 10,
+	uploadStatus,
 	onPhotosChange,
 	existingPhotos = [],
 	onRemovePhoto,
 	canRemoveExistingPhoto,
-	viewOnlyHoverLabel = "View-only",
+	viewOnlyHoverLabel = "View only",
 	disabled = false,
 	error: externalError,
 	resetSignal,
 }: PhotoUploadProps) {
+	const { profile } = useProtectedAuth();
+	const { id } = useParams();
+	const keyFor = useMatch("/groups/:id/edit") ? groupPhotoKey : animalPhotoKey;
 	const [selectedPhotos, setSelectedPhotos] = useState<SelectedPhoto[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
@@ -205,6 +213,8 @@ export default function PhotoUpload({
 
 	// Block all keyboard input in the paste zone (except paste shortcuts)
 	const handlePasteZoneKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+		// Keep keyboard navigation and dialog dismissal available.
+		if (e.key === "Tab" || e.key === "Escape") return;
 		// Allow Ctrl+V / Cmd+V for paste
 		if ((e.ctrlKey || e.metaKey) && e.key === "v") {
 			return;
@@ -312,10 +322,11 @@ export default function PhotoUpload({
 	}, []); // Only run on unmount
 
 	const displayError = externalError || error;
+	const thumbnail = uploadStatus ? "aspect-square w-full" : "w-20 h-20";
 
 	return (
-		<div className="space-y-3">
-			<label className="block text-sm font-medium text-gray-700">
+		<div className="space-y-2">
+			<label className="block text-sm font-semibold text-[#183D47]">
 				Photos {totalPhotos > 0 && `(${totalPhotos}/${maxPhotos})`}
 			</label>
 
@@ -338,7 +349,7 @@ export default function PhotoUpload({
 
 			{/* Photo previews - unified grid for all photos */}
 			{(selectedPhotos.length > 0 || existingPhotos.length > 0) && (
-				<div className="flex flex-wrap gap-2">
+				<div className={uploadStatus ? "grid grid-cols-4 gap-2 sm:grid-cols-5" : "flex flex-wrap gap-2"}>
 					{/* Existing photos (from database) */}
 					{existingPhotos.map((photo, index) => {
 						const canRemove =
@@ -352,11 +363,11 @@ export default function PhotoUpload({
 								key={`existing-${index}`}
 								className="relative group"
 							>
-								<img
-									src={getThumbnailUrl(photo.url)}
+								<RecordPhoto
+									src={keyFor(profile.organization_id, id ?? "", photo.url)}
 									alt={`Photo ${index + 1}`}
 									loading="lazy"
-									className="w-20 h-20 object-cover rounded border border-gray-300"
+									className={thumbnail + " object-cover rounded-lg border border-[#CFDED9]"}
 								/>
 								{canRemove && (
 									<button
@@ -365,19 +376,19 @@ export default function PhotoUpload({
 											handleRemoveExistingPhoto(photo.url)
 										}
 										disabled={disabled}
-										className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold hover:bg-red-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+										className="absolute -top-2 -right-2 bg-red-800 text-white rounded-full size-11 border-[9px] border-transparent bg-clip-padding flex items-center justify-center text-base font-bold hover:bg-red-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
 										aria-label="Remove photo"
 									>
 										×
 									</button>
 								)}
 
-								{/* Foster view-only UX: show a subtle hover label when x is hidden */}
+								{/* Keep ownership clear on touch screens without hover */}
 								{onRemovePhoto &&
 									!canRemove &&
 									viewOnlyHoverLabel && (
-										<div className="absolute inset-x-0 bottom-1 px-1 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity">
-											<span className="block w-full truncate text-[10px] sm:text-xs bg-black/70 text-white px-1.5 py-0.5 rounded">
+										<div className={uploadStatus ? "absolute inset-x-0 bottom-0 pointer-events-none text-center" : "absolute inset-x-0 bottom-1 px-1 pointer-events-none"}>
+											<span className="block w-full truncate text-[10px] sm:text-xs bg-black/70 text-white px-0.5 py-0.5 rounded">
 												{viewOnlyHoverLabel}
 											</span>
 										</div>
@@ -387,25 +398,33 @@ export default function PhotoUpload({
 					})}
 
 					{/* New photos (selected but not yet uploaded) */}
-					{selectedPhotos.map((photo) => (
-						<div key={photo.id} className="relative group">
-							<img
-								src={photo.preview}
-								alt={photo.file.name}
-								loading="lazy"
-								className="w-20 h-20 object-cover rounded border border-gray-300"
-							/>
-							<button
-								type="button"
-								onClick={() => handleRemovePhoto(photo.id)}
-								disabled={disabled}
-								className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold hover:bg-red-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-								aria-label="Remove photo"
-							>
-								×
-							</button>
-						</div>
-					))}
+					{selectedPhotos.map((photo, index) => {
+						const status = uploadStatus?.(photo.file);
+						return (
+							<div key={photo.id} className="relative group">
+								<img
+									src={photo.preview}
+									alt={photo.file.name}
+									loading="lazy"
+									className={thumbnail + " object-cover rounded-lg border border-[#CFDED9]"}
+								/>
+								<button
+									type="button"
+									onClick={() => handleRemovePhoto(photo.id)}
+									disabled={disabled}
+									className="absolute -top-2 -right-2 bg-red-800 text-white rounded-full size-11 border-[9px] border-transparent bg-clip-padding flex items-center justify-center text-base font-bold hover:bg-red-900 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+									aria-label={uploadStatus ? `Remove new photo ${index + 1}` : "Remove photo"}
+								>
+									×
+								</button>
+								{status && (
+									<span className={`pointer-events-none absolute inset-x-0 bottom-0 rounded-b-lg text-center text-xs font-semibold text-white ${status === "Retry" || status === "Check" ? "bg-[#913B24]" : "bg-[#175A56]"}`}>
+										{status}
+									</span>
+								)}
+							</div>
+						);
+					})}
 				</div>
 			)}
 
@@ -415,7 +434,7 @@ export default function PhotoUpload({
 					type="button"
 					onClick={() => fileInputRef.current?.click()}
 					disabled={disabled || !canAddMore}
-					className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
+					className="min-h-11 px-4 py-2 text-sm font-semibold text-[#183D47] bg-white border border-[#93AEAE] rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:border-[#183D47] disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
 				>
 					{canAddMore
 						? "Upload"
@@ -431,7 +450,7 @@ export default function PhotoUpload({
 						onPaste={handlePasteZonePaste}
 						onKeyDown={handlePasteZoneKeyDown}
 						onInput={handlePasteZoneInput}
-						className="px-3 py-2 text-sm text-gray-500 bg-gray-50 border border-dashed border-gray-300 rounded-md cursor-pointer hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500 text-center select-none"
+						className="inline-flex min-h-11 items-center px-3 py-2 text-sm text-slate-600 bg-gray-50 border border-dashed border-gray-300 rounded-md cursor-pointer hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-[#183D47] focus:border-[#183D47] text-center select-none"
 						style={{ caretColor: "transparent" }}
 						aria-label="Click or right-click to paste photos"
 						title="Click or right-click to paste photos"

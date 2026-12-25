@@ -79,6 +79,9 @@ export async function fetchAnimals(
 			});
 		}
 
+		// Stable pages when littermates share the same creation timestamp.
+		if (limit !== undefined && finalOrderBy !== "id") query = query.order("id", { ascending: true });
+
 		// Add pagination if specified
 		if (limit !== undefined) {
 			query = query.range(offset, offset + limit - 1);
@@ -299,8 +302,8 @@ export async function fetchAssignedAnimals(
 			);
 		}
 
-		// Return empty array if no animals (this is valid, not an error)
-		return (data || []) as unknown as Animal[];
+		if (!Array.isArray(data)) throw new Error("Could not verify current placements.");
+		return data as unknown as Animal[];
 	} catch (err) {
 		throw new Error(
 			getErrorMessage(

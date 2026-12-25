@@ -1,4 +1,6 @@
-import { useRef, useEffect, useMemo, useState } from "react";
+import { ArrowDownIcon } from "@heroicons/react/24/outline";
+import { useReadReceipt } from "../../hooks/useUnreadChats";
+import { useRef, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
@@ -8,7 +10,6 @@ import type {
 	MessageWithMetadata,
 	PhotoMetadata,
 } from "../../types";
-import { getErrorMessage } from "../../lib/errorUtils";
 import { transformMessageWithLinks } from "../../lib/messageLinkUtils";
 import MessageBubble from "./MessageBubble";
 import LoadingSpinner from "../ui/LoadingSpinner";
@@ -21,13 +22,13 @@ interface MessageListProps {
 	scrollableContainerRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-// Message pagination limit - set to 5 for testing, 100 for production
 const MESSAGE_LIMIT = 100;
+type ChatHistory = { messages: MessageWithMetadata[]; more: boolean };
 
 async function fetchMessages(
 	conversationId: string,
-	beforeDate?: string,
-	limit: number = MESSAGE_LIMIT
+	signal: AbortSignal,
+	before?: MessageWithMetadata
 ) {
 	let query = supabase
 		.from("messages")
@@ -69,38 +70,67 @@ async function fetchMessages(
 		`
 		)
 		.eq("conversation_id", conversationId)
-		.order("created_at", { ascending: false }) // Newest first for pagination
-		.limit(limit);
+		.order("created_at", { ascending: false })
+		.order("id", { ascending: false })
+		.limit(MESSAGE_LIMIT + 1);
 
-	// If beforeDate is provided, fetch messages older than that date
-	if (beforeDate) {
-		query = query.lt("created_at", beforeDate);
+	// Keep the original timestamp precision. Restrict both values to scalar
+	// tokens before interpolating them in PostgREST's compound filter.
+	if (before) {
+		const { created_at: time, id } = before;
+		if (!/^[0-9T:.+Z-]+$/.test(time) || !/^[a-zA-Z0-9-]+$/.test(id)) {
+			throw new Error("Could not verify the chat history.");
+		}
+		query = query.or(`created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`);
 	}
 
-	const { data, error } = await query;
+	const { data, error } = await query.abortSignal(signal);
 
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to fetch messages. Please try again."
-			)
-		);
-	}
+	if (error) throw new Error("Could not load messages. Please try again.");
 
 	// Transform data to include sender name and tags
 	// The JOIN returns profiles as a nested object: { profiles: { full_name: "..." } }
 	// message_links includes joined data from animals, animal_groups, and profiles
 	// Cast the data to our known type since Supabase doesn't infer JOIN types
 	const messagesWithProfile = (data || []) as unknown as MessageWithLinks[];
+	if (messagesWithProfile.some(row => row.conversation_id !== conversationId)) {
+		throw new Error("Could not verify the messages in this chat.");
+	}
 
-	// Reverse to get oldest first for display (since we fetched newest first)
-	// Use shared transformation function
-	const transformed = messagesWithProfile
-		.map(transformMessageWithLinks)
-		.reverse(); // Reverse to display oldest first
+	return {
+		rows: messagesWithProfile.slice(0, MESSAGE_LIMIT).map(transformMessageWithLinks),
+		more: messagesWithProfile.length > MESSAGE_LIMIT,
+	};
+}
 
-	return transformed;
+// Recheck the whole open window, including late links on earlier pages.
+// Stop at the same message, not the same count: replies shift page boundaries.
+async function readWindow(
+	conversationId: string, signal: AbortSignal, previous?: ChatHistory, extend = false
+): Promise<ChatHistory> {
+	const rows: MessageWithMetadata[] = [];
+	const ids = new Set<string>();
+	const oldest = previous?.messages[0];
+	let target = oldest ? Infinity : MESSAGE_LIMIT;
+	while (true) {
+		const page = await fetchMessages(conversationId, signal, rows.at(-1));
+		for (const row of page.rows) {
+			if (ids.has(row.id)) throw new Error("Could not verify the chat history.");
+			ids.add(row.id);
+			rows.push(row);
+			if (row.id === oldest?.id) {
+				target = Math.max(MESSAGE_LIMIT, rows.length) + (extend ? MESSAGE_LIMIT : 0);
+			}
+			if (rows.length === target) {
+				return { messages: rows.reverse(), more: page.more || row !== page.rows.at(-1) };
+			}
+		}
+		if (!page.more) return { messages: rows.reverse(), more: false };
+		// If the boundary was removed, stop once we pass its timestamp.
+		if (oldest && target === Infinity && Date.parse(rows.at(-1)!.created_at) < Date.parse(oldest.created_at)) {
+			return { messages: rows.reverse(), more: true };
+		}
+	}
 }
 
 export default function MessageList({
@@ -111,28 +141,35 @@ export default function MessageList({
 	const queryClient = useQueryClient();
 	const messagesEndRef = useRef<HTMLDivElement>(null);
 	const messagesContainerRef = useRef<HTMLDivElement>(null);
-	const isFirstLoadRef = useRef<boolean>(true);
-	const isLoadingOlderRef = useRef<boolean>(false);
-	const [oldestMessageDate, setOldestMessageDate] = useState<string | null>(
-		null
-	);
-	const [hasMoreMessages, setHasMoreMessages] = useState<boolean>(false);
-	const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
-	const [isAtTop, setIsAtTop] = useState<boolean>(false);
-	const [hasScrolledToBottom, setHasScrolledToBottom] =
-		useState<boolean>(false);
-
+	const extending = useRef(false);
+	const [away, setAway] = useState(false);
 	const {
-		data: messages,
-		isLoading,
-		isError,
-		error,
-		refetch,
-	} = useQuery<MessageWithMetadata[]>({
-		queryKey: ["messages", conversationId],
-		queryFn: () => fetchMessages(conversationId),
+		data: history, isLoading, isError, refetch, isFetching, isPaused,
+	} = useQuery<ChatHistory>({
+		queryKey: ["messages", conversationId, profile.organization_id, user.id],
+		queryFn: ({ queryKey, signal }) => readWindow(
+			conversationId, signal, queryClient.getQueryData<ChatHistory>(queryKey), extending.current
+		),
 		enabled: !!conversationId,
+		refetchInterval: 30_000,
+		refetchOnReconnect: "always",
+		refetchOnWindowFocus: "always",
 	});
+	const messages = history?.messages;
+	async function loadOlderMessages() {
+		if (extending.current || isFetching || isPaused) return;
+		extending.current = true;
+		try {
+			await refetch();
+		} finally {
+			extending.current = false;
+		}
+	}
+
+	useReadReceipt(
+		conversationId, messages, messagesEndRef,
+		!isError && !!messages?.length, refetch
+	);
 
 	// Collect unique animal IDs for any GROUP tags currently in the message list.
 	// This lets GroupCard fall back to individual animal photos when a group has no group photos.
@@ -186,164 +223,40 @@ export default function MessageList({
 		return map;
 	}, [animalsForTaggedGroups]);
 
-	// Track oldest message date and whether there are more messages when data loads
-	// Only update on initial load, not when messages change due to pagination
-	useEffect(() => {
-		if (messages && messages.length > 0) {
-			// Only update on initial load (when oldestMessageDate is not set)
-			// This prevents resetting hasMoreMessages when loading older messages
-			if (!oldestMessageDate) {
-				setOldestMessageDate(messages[0].created_at);
-				// If we got the full limit, there might be more messages
-				setHasMoreMessages(messages.length === MESSAGE_LIMIT);
-			}
-		} else {
-			setOldestMessageDate(null);
-			setHasMoreMessages(false);
+	// Track a specific visible bubble. Height deltas for the entire list
+	// would count replies below the reader as well as tags above them.
+	const anchor = useRef<{ node: HTMLElement; offset: number } | null>(null);
+	useLayoutEffect(() => {
+		const pane = parentScrollableContainerRef?.current ?? messagesContainerRef.current?.parentElement;
+		if (!pane || !messages?.length || isError) return;
+		const bubbles = pane.querySelectorAll<HTMLElement>("[data-chat-row]");
+		const saved = anchor.current;
+		if (!saved) pane.scrollTop = pane.scrollHeight;
+		else {
+			const node = pane.contains(saved.node) ? saved.node :
+				Array.from(bubbles).find(el => el.dataset.chatRow === saved.node.dataset.chatRow);
+			if (node) pane.scrollTop += node.getBoundingClientRect().top - pane.getBoundingClientRect().top - saved.offset;
 		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [messages]); // Only run when messages change, not when oldestMessageDate changes
-
-	// Reset first load flag and pagination state when conversation changes
-	useEffect(() => {
-		isFirstLoadRef.current = true;
-		isLoadingOlderRef.current = false;
-		setOldestMessageDate(null);
-		setHasMoreMessages(false);
-		setIsAtTop(false);
-		setHasScrolledToBottom(false);
-	}, [conversationId]);
-
-	// Track scroll position to show "Load Older Messages" button only when at top
-	useEffect(() => {
-		const scrollableContainer = parentScrollableContainerRef?.current;
-		if (!scrollableContainer) return;
-
-		const handleScroll = () => {
-			// Check if scrolled to top (within 10px threshold for better UX)
-			const isScrolledToTop = scrollableContainer.scrollTop <= 10;
-			setIsAtTop(isScrolledToTop);
+		const remember = () => {
+			const atEnd = pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+			setAway(!atEnd);
+			if (atEnd) {
+				anchor.current = null;
+				return;
+			}
+			const top = pane.getBoundingClientRect().top;
+			let low = 0, high = bubbles.length;
+			while (low < high) {
+				const mid = (low + high) >>> 1;
+				if (bubbles[mid].getBoundingClientRect().bottom <= top) low = mid + 1;
+				else high = mid;
+			}
+			const node = bubbles[low];
+			if (node) anchor.current = { node, offset: node.getBoundingClientRect().top - top };
 		};
-
-		scrollableContainer.addEventListener("scroll", handleScroll);
-		// Check initial scroll position after layout is complete
-		// Use requestAnimationFrame to wait for browser's next paint cycle
-		// Double RAF ensures layout calculations are complete
-		requestAnimationFrame(() => {
-			requestAnimationFrame(() => {
-				handleScroll();
-			});
-		});
-
-		return () => {
-			scrollableContainer.removeEventListener("scroll", handleScroll);
-		};
-	}, [messages, parentScrollableContainerRef]);
-
-	// Load older messages function
-	const loadOlderMessages = async () => {
-		// Validate required data
-		if (!conversationId || !oldestMessageDate || isLoadingMore) {
-			if (!conversationId) {
-				console.error("loadOlderMessages: conversationId is required");
-			}
-			if (!oldestMessageDate) {
-				console.error(
-					"loadOlderMessages: oldestMessageDate is required"
-				);
-			}
-			return;
-		}
-
-		// Validate DOM refs - these should exist when user clicks the button
-		const scrollableContainer = parentScrollableContainerRef?.current;
-		if (!scrollableContainer || !messagesContainerRef.current) {
-			console.error(
-				"loadOlderMessages: Required DOM refs not available",
-				{
-					scrollableContainer: !!scrollableContainer,
-					messagesContainer: !!messagesContainerRef.current,
-				}
-			);
-			return;
-		}
-
-		// Save scroll position and container height before loading
-		const scrollTopBefore = scrollableContainer.scrollTop;
-		const containerHeightBefore = messagesContainerRef.current.scrollHeight;
-
-		setIsLoadingMore(true);
-		isLoadingOlderRef.current = true; // Set flag to prevent scroll-to-bottom effect
-		try {
-			const olderMessages = await fetchMessages(
-				conversationId,
-				oldestMessageDate,
-				MESSAGE_LIMIT
-			);
-
-			if (olderMessages.length > 0) {
-				// Prepend older messages to the cached messages
-				queryClient.setQueryData<MessageWithMetadata[]>(
-					["messages", conversationId],
-					(cachedMessages) => {
-						if (!cachedMessages) return olderMessages;
-
-						// Combine and sort to maintain chronological order
-						const combined = [
-							...olderMessages,
-							...cachedMessages,
-						].sort(
-							(a, b) =>
-								new Date(a.created_at).getTime() -
-								new Date(b.created_at).getTime()
-						);
-
-						return combined;
-					}
-				);
-
-				// Update oldest message date to the oldest message in the newly loaded batch
-				setOldestMessageDate(olderMessages[0].created_at);
-				// If we got the full limit, there might be more messages
-				// Keep hasMoreMessages true if we got a full batch
-				setHasMoreMessages(olderMessages.length === MESSAGE_LIMIT);
-
-				// Restore scroll position after DOM updates
-				// Use requestAnimationFrame to wait for browser's next paint cycle
-				// Double RAF ensures layout calculations are complete
-				requestAnimationFrame(() => {
-					requestAnimationFrame(() => {
-						if (
-							scrollableContainer &&
-							messagesContainerRef.current
-						) {
-							const containerHeightAfter =
-								messagesContainerRef.current.scrollHeight;
-							const heightDifference =
-								containerHeightAfter - containerHeightBefore;
-
-							// Adjust scroll position by the height of newly added messages
-							// This keeps the user viewing the same messages they were looking at
-							scrollableContainer.scrollTop =
-								scrollTopBefore + heightDifference;
-
-							// Clear the flag after scroll restoration is complete
-							isLoadingOlderRef.current = false;
-						}
-					});
-				});
-			} else {
-				// No more messages to load
-				setHasMoreMessages(false);
-				isLoadingOlderRef.current = false;
-			}
-		} catch (error) {
-			console.error("Failed to load older messages:", error);
-			isLoadingOlderRef.current = false;
-		} finally {
-			setIsLoadingMore(false);
-		}
-	};
+		pane.addEventListener("scroll", remember);
+		return () => pane.removeEventListener("scroll", remember);
+	}, [messages, parentScrollableContainerRef, isError]);
 
 	// Set up Supabase Realtime subscription for new messages
 	useEffect(() => {
@@ -360,105 +273,18 @@ export default function MessageList({
 					table: "messages",
 					filter: `conversation_id=eq.${conversationId}`,
 				},
-				async (payload) => {
-					// When a new message is inserted, fetch the full message with profile data and tags
-					const newMessage = payload.new as {
-						id: string;
-						conversation_id: string;
-						sender_id: string;
-						content: string;
-						created_at: string;
-						edited_at: string | null;
-						photo_urls: string[] | null;
-					};
-
-					// Fetch message with profile join and message_links with all entity joins
-					const { data: messageData, error: fetchError } =
-						await supabase
-							.from("messages")
-							.select(
-								`
-							id,
-							conversation_id,
-							sender_id,
-							content,
-							created_at,
-							edited_at,
-							photo_urls,
-							profiles!messages_sender_id_fkey(full_name),
-							message_links(
-								id,
-								animal_id,
-								group_id,
-								foster_profile_id,
-								animals(
-									id,
-									name,
-									status,
-									sex_spay_neuter_status,
-									priority,
-									photos,
-									date_of_birth,
-									group_id
-								),
-								animal_groups(
-									id,
-									name,
-									description,
-									animal_ids,
-									priority,
-									group_photos
-								),
-								profiles(full_name)
-							)
-						`
-							)
-							.eq("id", newMessage.id)
-							.single();
-
-					if (fetchError || !messageData) {
-						console.error(
-							"Failed to fetch message details:",
-							fetchError
-						);
-						return;
+				(payload) => {
+					const newMessage = payload.new;
+					if (newMessage.conversation_id !== conversationId) return;
+					// Use the same scoped, ordered read as polling and send recovery.
+					void queryClient.invalidateQueries({
+						queryKey: ["messages", conversationId, profile.organization_id, user.id],
+					});
+					if (newMessage.sender_id !== user.id) {
+						void queryClient.invalidateQueries({
+							queryKey: ["incoming", profile.organization_id, user.id],
+						});
 					}
-
-					// Transform using shared function
-					// Cast through unknown to handle Supabase's type inference
-					const messageWithMetadata = transformMessageWithLinks(
-						messageData as unknown as MessageWithLinks
-					);
-
-					// Update React Query cache by appending the new message
-					queryClient.setQueryData<MessageWithMetadata[]>(
-						["messages", conversationId],
-						(cachedMessages) => {
-							// Check if message already exists (prevent duplicates)
-							if (
-								cachedMessages?.some(
-									(msg) => msg.id === messageWithMetadata.id
-								)
-							) {
-								return cachedMessages;
-							}
-
-							// Append new message and sort by created_at to maintain order
-							const updated = [
-								...(cachedMessages || []),
-								messageWithMetadata,
-							].sort(
-								(a, b) =>
-									new Date(a.created_at).getTime() -
-									new Date(b.created_at).getTime()
-							);
-
-							return updated;
-						}
-					);
-
-					// Mark that this is not the first load, so we use smooth scroll
-					isFirstLoadRef.current = false;
 				}
 			)
 			.subscribe((status) => {
@@ -476,53 +302,7 @@ export default function MessageList({
 		return () => {
 			supabase.removeChannel(channel);
 		};
-	}, [conversationId, queryClient]);
-
-	// Scroll to bottom only on initial load (not when loading older messages or real-time updates)
-	useEffect(() => {
-		// Don't scroll if we're currently loading older messages or just finished loading them
-		if (isLoadingMore || isLoadingOlderRef.current) return;
-
-		// Only scroll on first load (when isFirstLoadRef is true)
-		// Real-time updates handle their own scrolling in the subscription handler
-		if (messages && messages.length > 0 && isFirstLoadRef.current) {
-			// Use requestAnimationFrame to wait for browser's next paint cycle
-			// Double RAF ensures layout calculations are complete
-			requestAnimationFrame(() => {
-				requestAnimationFrame(() => {
-					if (
-						messagesEndRef.current &&
-						parentScrollableContainerRef?.current
-					) {
-						// Scroll the container to show the bottom (messages end ref)
-						// This ensures messages are visible but doesn't push input out of view
-						parentScrollableContainerRef.current.scrollTop =
-							parentScrollableContainerRef.current.scrollHeight;
-						// Mark that first load is complete and scroll has happened
-						isFirstLoadRef.current = false;
-						// Set flag to show messages after scroll is complete
-						// Use another RAF to ensure scroll has actually happened
-						requestAnimationFrame(() => {
-							setHasScrolledToBottom(true);
-						});
-					} else if (messagesEndRef.current) {
-						// Fallback if no parent container ref
-						messagesEndRef.current.scrollIntoView({
-							behavior: "auto",
-							block: "end",
-						});
-						isFirstLoadRef.current = false;
-						requestAnimationFrame(() => {
-							setHasScrolledToBottom(true);
-						});
-					}
-				});
-			});
-		} else if (messages && messages.length > 0 && !isFirstLoadRef.current) {
-			// If messages exist but it's not first load, we can show them immediately
-			setHasScrolledToBottom(true);
-		}
-	}, [messages, isLoadingMore, parentScrollableContainerRef]);
+	}, [conversationId, queryClient, profile.organization_id, user.id]);
 
 	if (isLoading) {
 		return (
@@ -535,11 +315,7 @@ export default function MessageList({
 	if (isError) {
 		return (
 			<div className="p-4 flex flex-col items-center justify-center min-h-[200px] space-y-4">
-				<p className="text-red-500 text-center">
-					{error instanceof Error
-						? error.message
-						: "Failed to load messages"}
-				</p>
+				<p role="alert" className="text-[#963F27] text-center">Could not verify the messages in this chat.</p>
 				<Button
 					onClick={() => refetch()}
 					variant="outline"
@@ -587,27 +363,13 @@ export default function MessageList({
 	};
 
 	return (
-		<div
-			ref={messagesContainerRef}
-			className="px-4 py-3"
-			style={{
-				opacity: hasScrolledToBottom ? 1 : 0,
-				transition: hasScrolledToBottom
-					? "opacity 0.1s ease-in"
-					: "none",
-			}}
-		>
-			{/* Load Older Messages button - only show when at top and there are more messages */}
-			{hasMoreMessages && isAtTop && (
+		<div ref={messagesContainerRef} className="px-4 py-3 [overflow-anchor:none]">
+			{history.more && (
 				<div className="flex justify-center py-2">
-					<Button
-						onClick={loadOlderMessages}
-						variant="outline"
-						disabled={isLoadingMore}
-						className="w-auto"
-					>
-						{isLoadingMore ? "Loading..." : "Load Older Messages"}
-					</Button>
+					<button type="button" onClick={loadOlderMessages} disabled={isFetching || isPaused}
+						className="min-h-11 rounded-full border border-teal-200 bg-teal-50 px-4 text-sm font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-60">
+						{isPaused ? "Reconnect for older messages" : "Load older messages"}
+					</button>
 				</div>
 			)}
 
@@ -625,6 +387,7 @@ export default function MessageList({
 
 				return (
 					<MessageBubble
+						conversationId={conversationId}
 						key={message.id}
 						message={{
 							id: message.id,
@@ -642,7 +405,23 @@ export default function MessageList({
 					/>
 				);
 			})}
-			<div ref={messagesEndRef} />
+			{away && (
+				<div className="sticky bottom-3 z-10 -mt-11 flex h-11 justify-end pointer-events-none">
+					<button type="button" aria-label="Jump to latest"
+						className="pointer-events-auto flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-teal-900 px-3 text-sm font-semibold text-white shadow-md hover:bg-teal-950"
+						onClick={() => {
+							const pane = parentScrollableContainerRef?.current;
+							if (pane) {
+								anchor.current = null;
+								pane.scrollTop = pane.scrollHeight;
+							}
+						}}>
+						<span className="hidden sm:inline">Jump to latest</span>
+						<ArrowDownIcon aria-hidden="true" className="size-5" />
+					</button>
+				</div>
+			)}
+			<div ref={messagesEndRef} className="h-px" />
 		</div>
 	);
 }

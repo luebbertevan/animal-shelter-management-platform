@@ -1,6 +1,10 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
+import { useAuth } from "./hooks/useAuth";
+import { expiredLink } from "./lib/supabase";
+import FormContainer from "./components/ui/FormContainer";
 import Login from "./pages/Login";
 import SignUp from "./pages/SignUp";
+import Schedule from "./pages/Schedule";
 import Dashboard from "./pages/Dashboard";
 import AnimalsList from "./pages/animals/AnimalsList";
 import AnimalDetail from "./pages/animals/AnimalDetail";
@@ -21,186 +25,53 @@ import CoordinatorOnlyRoute from "./components/CoordinatorOnlyRoute";
 import FostersNeeded from "./pages/fosters/FostersNeeded";
 import FosterRequests from "./pages/fosters/FosterRequests";
 
+function EntryRedirect() {
+	const auth = useAuth();
+	if (expiredLink) return <Navigate to="/login" replace state={{ expiredLink: true }} />;
+	// Another tab can hold the SDK lock. Keep the confirmation URL intact
+	// until Auth has read it and finished restoring the session.
+	if (auth.status === "loading") {
+		return (
+			<FormContainer title="Opening Fosty">
+				<p role="status" className="text-sm leading-5">Checking your sign-in…</p>
+			</FormContainer>
+		);
+	}
+	return <Navigate to={auth.status === "authenticated" ? "/dashboard" : "/login"} replace />;
+}
+
 function App() {
 	return (
 		<BrowserRouter>
 			<Routes>
+				<Route path="/" element={<EntryRedirect />} />
 				<Route path="/login" element={<Login />} />
 				<Route path="/signup" element={<SignUp />} />
-				<Route
-					path="/dashboard"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<Dashboard />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/animals"
-					element={
-						<ProtectedRoute>
-							<CoordinatorOnlyRoute>
-								<ProtectedLayout>
-									<AnimalsList />
-								</ProtectedLayout>
-							</CoordinatorOnlyRoute>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/animals/new"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<NewAnimal />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/animals/bulk-add"
-					element={
-						<ProtectedRoute>
-							<CoordinatorOnlyRoute>
-								<ProtectedLayout>
-									<BulkAddAnimals />
-								</ProtectedLayout>
-							</CoordinatorOnlyRoute>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/animals/:id/edit"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<EditAnimal />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/animals/:id/:slug?"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<AnimalDetail />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/groups"
-					element={
-						<ProtectedRoute>
-							<CoordinatorOnlyRoute>
-								<ProtectedLayout>
-									<GroupsList />
-								</ProtectedLayout>
-							</CoordinatorOnlyRoute>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/groups/new"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<NewGroup />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/groups/:id/edit"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<EditGroup />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/groups/:id"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<GroupDetail />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/chats"
-					element={
-						<ProtectedRoute>
-							<CoordinatorOnlyRoute>
-								<ProtectedLayout>
-									<MessagingPage />
-								</ProtectedLayout>
-							</CoordinatorOnlyRoute>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/chat/:conversationId"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<ConversationDetail />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/fosters-needed"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<FostersNeeded />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/foster-requests"
-					element={
-						<ProtectedRoute>
-							<CoordinatorOnlyRoute>
-								<ProtectedLayout>
-									<FosterRequests />
-								</ProtectedLayout>
-							</CoordinatorOnlyRoute>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/fosters"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<FostersList />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/fosters/:id"
-					element={
-						<ProtectedRoute>
-							<ProtectedLayout>
-								<FosterDetail />
-							</ProtectedLayout>
-						</ProtectedRoute>
-					}
-				/>
-				<Route
-					path="/"
-					element={<Navigate to="/dashboard" replace />}
-				/>
+				<Route element={
+					<ProtectedRoute>
+						<ProtectedLayout><Outlet /></ProtectedLayout>
+					</ProtectedRoute>
+				}>
+					<Route path="/dashboard" element={<Dashboard />} />
+					<Route path="/schedule" element={<Schedule />} />
+					<Route path="/animals/:id/:slug?" element={<AnimalDetail />} />
+					<Route path="/groups/:id" element={<GroupDetail />} />
+					<Route path="/chat/:conversationId?" element={<ConversationDetail />} />
+					<Route path="/fosters-needed" element={<FostersNeeded />} />
+					<Route element={<CoordinatorOnlyRoute><Outlet /></CoordinatorOnlyRoute>}>
+						<Route path="/animals" element={<AnimalsList />} />
+						<Route path="/animals/new" element={<NewAnimal />} />
+						<Route path="/animals/bulk-add" element={<BulkAddAnimals />} />
+						<Route path="/animals/:id/edit" element={<EditAnimal />} />
+						<Route path="/groups" element={<GroupsList />} />
+						<Route path="/groups/new" element={<NewGroup />} />
+						<Route path="/groups/:id/edit" element={<EditGroup />} />
+						<Route path="/chats" element={<MessagingPage />} />
+						<Route path="/foster-requests" element={<FosterRequests />} />
+						<Route path="/fosters" element={<FostersList />} />
+						<Route path="/fosters/:id" element={<FosterDetail />} />
+					</Route>
+				</Route>
 			</Routes>
 		</BrowserRouter>
 	);

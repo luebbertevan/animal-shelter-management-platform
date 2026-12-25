@@ -1,54 +1,18 @@
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "../../lib/supabase";
+import { fetchConversation } from "../../lib/conversationQueries";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import type { Conversation } from "../../types";
 import ConversationSidebar from "../../components/messaging/ConversationSidebar";
 import MessageList from "../../components/messaging/MessageList";
 import MessageInput from "../../components/messaging/MessageInput";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
-import { getErrorMessage } from "../../lib/errorUtils";
-import { extractFullName } from "../../lib/supabaseUtils";
 import { Link } from "react-router-dom";
-
-async function fetchConversation(
-	conversationId: string,
-	organizationId: string
-) {
-	const { data, error } = await supabase
-		.from("conversations")
-		.select(
-			`
-			*,
-			profiles!conversations_foster_profile_id_fkey(full_name)
-		`
-		)
-		.eq("id", conversationId)
-		.eq("organization_id", organizationId)
-		.single();
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to load conversation. Please try again."
-			)
-		);
-	}
-
-	// Extract foster name from joined data
-	const fosterName = extractFullName(data.profiles);
-
-	return {
-		...data,
-		foster_name: fosterName,
-	} as Conversation & { foster_name?: string };
-}
 
 // Custom hook to detect if we're on mobile
 function useIsMobile() {
-	const [isMobile, setIsMobile] = useState(false);
+	const [isMobile, setIsMobile] = useState(() => window.innerWidth < 1024);
 
 	useEffect(() => {
 		const checkIsMobile = () => {
@@ -64,7 +28,7 @@ function useIsMobile() {
 }
 
 export default function MessagingPage() {
-	const { profile } = useProtectedAuth();
+	const { user, profile } = useProtectedAuth();
 	const [searchParams, setSearchParams] = useSearchParams();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -85,6 +49,8 @@ export default function MessagingPage() {
 			"conversation",
 			selectedConversationId,
 			profile.organization_id,
+			user.id,
+			profile.role,
 		],
 		queryFn: async () => {
 			if (!selectedConversationId) {
@@ -134,11 +100,11 @@ export default function MessagingPage() {
 	// Mobile view: show only the conversation list
 	if (isMobile) {
 		return (
-			<div className="min-h-screen bg-gray-50">
-				<ConversationSidebar
+			<div className="h-[calc(100dvh-3rem)] sm:h-[calc(100dvh-4rem)] md:h-[calc(100dvh-5rem)]">
+				<ConversationSidebar key={user.id + profile.organization_id}
 					selectedConversationId={selectedConversationId}
 					onSelectConversation={handleSelectConversation}
-					className="bg-white min-h-screen"
+					className="bg-white h-full"
 				/>
 			</div>
 		);
@@ -149,10 +115,9 @@ export default function MessagingPage() {
 		<div className="h-[calc(100dvh-3rem)] sm:h-[calc(100dvh-4rem)] md:h-[calc(100dvh-5rem)] flex bg-gray-100">
 			{/* Sidebar */}
 			<aside className="w-80 bg-white border-r border-gray-200 flex-shrink-0 hidden lg:flex lg:flex-col">
-				<ConversationSidebar
+				<ConversationSidebar key={user.id + profile.organization_id}
 					selectedConversationId={selectedConversationId}
 					onSelectConversation={handleSelectConversation}
-					autoSelectFirst
 					className="flex-1"
 				/>
 			</aside>
@@ -187,14 +152,14 @@ export default function MessagingPage() {
 						// Conversation loaded - show chat
 						<>
 							{/* Header */}
-							<div className="bg-white border-b border-gray-200 p-4 shadow-sm flex-shrink-0">
+							<div className="bg-[#FCFAF6] border-b border-[#CFDED9] px-4 py-1 sm:py-2 flex-shrink-0">
 								{headerText && (
-									<h1 className="text-xl font-semibold text-gray-800">
+									<h1 className="min-w-0 truncate text-lg sm:text-xl font-semibold text-[#183D47]">
 										{selectedConversation.type === "foster_chat" &&
 										selectedConversation.foster_profile_id ? (
 											<Link
 												to={`/fosters/${selectedConversation.foster_profile_id}`}
-												className="text-pink-600 hover:text-pink-700 hover:underline"
+												className="text-[#216960] hover:text-teal-700 hover:underline"
 											>
 												{headerText}
 											</Link>
@@ -208,9 +173,10 @@ export default function MessagingPage() {
 							{/* Message List */}
 							<div
 								ref={scrollableContainerRef}
-								className="flex-1 overflow-y-auto min-h-0"
+								className="flex-1 overflow-y-auto min-h-0 bg-[#FCFAF6]"
 							>
 								<MessageList
+									key={`${user.id}:${selectedConversation.id}`}
 									conversationId={selectedConversation.id}
 									scrollableContainerRef={scrollableContainerRef}
 								/>
@@ -219,6 +185,7 @@ export default function MessagingPage() {
 							{/* Message Input */}
 							<div className="flex-shrink-0">
 								<MessageInput
+									key={`${user.id}:${selectedConversationId}`}
 									conversationId={selectedConversationId}
 									onMessageSent={handleMessageSent}
 								/>

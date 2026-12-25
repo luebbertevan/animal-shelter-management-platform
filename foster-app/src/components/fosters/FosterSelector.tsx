@@ -1,3 +1,5 @@
+import CapacityNote from "./CapacityNote";
+import { useHouseholdCapacity } from "../../hooks/useHouseholdCapacity";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
@@ -74,7 +76,7 @@ export default function FosterSelector({
 			// Otherwise, use server-side pagination
 			if (needsAllFosters) {
 				const allFosters = await fetchFosters(profile.organization_id, {
-					fields: ["id", "email", "full_name", "availability", "role"],
+					fields: ["id", "email", "full_name", "role"],
 					orderBy: "full_name",
 					orderDirection: "asc",
 					checkOffline: true,
@@ -87,7 +89,7 @@ export default function FosterSelector({
 				);
 			} else {
 				const allFosters = await fetchFosters(profile.organization_id, {
-					fields: ["id", "email", "full_name", "availability", "role"],
+					fields: ["id", "email", "full_name", "role"],
 					orderBy: "full_name",
 					orderDirection: "asc",
 					checkOffline: true,
@@ -325,6 +327,7 @@ export default function FosterSelector({
 		return chips;
 	}, [filters]);
 
+	const capacity = useHouseholdCapacity(isOpen ? fosters.filter(f => f.role === "foster").map(f => f.id) : []);
 	if (!isOpen) return null;
 
 	const totalPages = Math.ceil(adjustedTotalCount / PAGE_SIZE);
@@ -368,6 +371,7 @@ export default function FosterSelector({
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search fosters"
 									value={searchTerm}
 									onSearch={handleSearch}
 									placeholder="Search by name..."
@@ -431,10 +435,10 @@ export default function FosterSelector({
 															fosterName
 														)
 													}
-													className="w-full text-left p-4 border border-gray-200 rounded-md hover:bg-pink-50 hover:border-pink-300 transition-colors"
+													className="w-full min-w-0 text-left [overflow-wrap:anywhere] p-3 border border-[#D3DFDC] rounded-lg hover:bg-[#FCFAF6] hover:border-[#183D47] transition-colors"
 												>
-													<div className="flex items-center justify-between">
-														<div className="flex-1">
+													<div className="flex flex-wrap items-center justify-between">
+														<div className="min-w-0 flex-1 basis-36">
 															<div className="flex items-center gap-2">
 																<span className="font-medium text-gray-900">
 																	{fosterName}
@@ -450,20 +454,6 @@ export default function FosterSelector({
 															</div>
 														</div>
 														<div className="flex items-center gap-3 ml-4">
-															{/* Availability Status - only show for fosters, not coordinators */}
-															{foster.role === "foster" &&
-																foster.availability === true && (
-																	<span className="text-xs px-2 py-1 rounded-full bg-green-100 text-green-800">
-																		Available
-																	</span>
-																)}
-															{foster.role === "foster" &&
-																foster.availability === false && (
-																	<span className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-600">
-																		Not Available
-																	</span>
-																)}
-
 															{/* Assignment Badge */}
 															{assignmentBadgeText && (
 																<span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
@@ -472,6 +462,7 @@ export default function FosterSelector({
 															)}
 														</div>
 													</div>
+													{foster.role === "foster" && <CapacityNote row={capacity.rows?.get(foster.id)} />}
 												</button>
 											);
 										})}

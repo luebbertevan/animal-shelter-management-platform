@@ -76,7 +76,10 @@ export function useAnimalForm(
 	const [status, setStatusState] = useState<AnimalStatus>(
 		initialState.status
 	);
-	const [fosterVisibility, setFosterVisibility] = useState<FosterVisibility>(
+	const [manualVisibility, setManualVisibility] = useState<FosterVisibility | null>(
+		initialState.fosterVisibility !== getFosterVisibilityFromStatus(initialState.status) ? initialState.fosterVisibility : null
+	);
+	const [fosterVisibility, setVisibilityState] = useState<FosterVisibility>(
 		initialState.fosterVisibility
 	);
 	const [sexSpayNeuterStatus, setSexSpayNeuterStatus] = useState<
@@ -121,7 +124,9 @@ export function useAnimalForm(
 				setName(animalState.name);
 				setStatusState(animalState.status);
 				// Preserve actual foster_visibility value from database, don't sync it
-				setFosterVisibility(animalState.fosterVisibility);
+				setVisibilityState(animalState.fosterVisibility);
+				setManualVisibility(animalState.fosterVisibility !== getFosterVisibilityFromStatus(animalState.status)
+					? animalState.fosterVisibility : null);
 				setSexSpayNeuterStatus(animalState.sexSpayNeuterStatus);
 				setLifeStage(animalState.lifeStage);
 				setPrimaryBreed(animalState.primaryBreed);
@@ -150,13 +155,17 @@ export function useAnimalForm(
 		}
 	}, [initialAnimal, hasInitializedFromAnimal]);
 
-	// Custom setStatus that automatically syncs foster_visibility
-	// This avoids the linter warning about calling setState in effects
+	// Keep a manual publication choice across ordinary status changes.
+	// Terminal records are always hidden, even while the editor is open.
+	const setFosterVisibility = (value: FosterVisibility) => {
+		setManualVisibility(value);
+		setVisibilityState(value);
+	};
 	const setStatus = (newStatus: AnimalStatus) => {
 		setStatusState(newStatus);
-		// One-directional sync: automatically update foster_visibility when status changes
-		const newVisibility = getFosterVisibilityFromStatus(newStatus);
-		setFosterVisibility(newVisibility);
+		const suggested = getFosterVisibilityFromStatus(newStatus);
+		const terminal = ["adopted", "deceased", "euthanized"].includes(newStatus);
+		setVisibilityState(terminal ? "not_visible" : manualVisibility ?? suggested);
 	};
 
 	// Get today's date in YYYY-MM-DD format for date input max attribute

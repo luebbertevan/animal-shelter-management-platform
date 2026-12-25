@@ -25,7 +25,7 @@ export interface FosterProfile {
 }
 
 export interface FetchFostersOptions {
-	// Fields to select. Default: ["id", "email", "full_name", "phone_number", "availability"]
+	// Fields to select. Default: ["id", "email", "full_name", "role"]
 	// Pass "*" to select all fields
 	fields?: string[];
 	// Order by field. Default: "full_name"
@@ -53,7 +53,7 @@ export async function fetchFosters(
 	options: FetchFostersOptions = {}
 ): Promise<FosterProfile[]> {
 	const {
-		fields = ["id", "email", "full_name", "phone_number", "availability"],
+		fields = ["id", "email", "full_name", "role"],
 		orderBy = "full_name",
 		orderDirection = "asc",
 		checkOffline = false,
@@ -145,15 +145,24 @@ export async function fetchFosters(
 	}
 }
 
-// Fetch a single foster or coordinator by ID
+// Placement, editing and uploader labels never need contact or household fields.
+type ProfileLabel = Pick<FosterProfile, "id" | "full_name" | "email">;
+type ProfileContact = Pick<FosterProfile, keyof ProfileLabel | "role" | "organization_id" |
+	"phone_number" | "full_address" | "home_inspection" | "experience_level">;
+
+export function fetchFosterById(id: string, org: string): Promise<ProfileLabel>;
+export function fetchFosterById(id: string, org: string, view: "contact"): Promise<ProfileContact>;
 export async function fetchFosterById(
 	fosterId: string,
-	organizationId: string
-): Promise<FosterProfile> {
+	organizationId: string,
+	view: "label" | "contact" = "label"
+): Promise<ProfileLabel | ProfileContact> {
 	try {
 		const { data, error: fetchError } = await supabase
 			.from("profiles")
-			.select("*")
+			.select(view === "contact"
+				? "id,organization_id,role,full_name,email,phone_number,full_address,home_inspection,experience_level"
+				: "id,full_name,email")
 			.eq("id", fosterId)
 			.eq("organization_id", organizationId)
 			.in("role", ["foster", "coordinator"])
@@ -182,7 +191,7 @@ export async function fetchFosterById(
 			throw handleSupabaseNotFound(null, data, "Foster");
 		}
 
-		return data as FosterProfile;
+		return data as unknown as ProfileLabel | ProfileContact;
 	} catch (err) {
 		throw new Error(
 			getErrorMessage(

@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useIntakeSignal } from "../../hooks/useIntakeSignal";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
-import { supabase } from "../../lib/supabase";
+import { Link, useNavigate } from "react-router-dom";
+import { saveIntake, attachIntakePhotos } from "../../lib/animalIntake";
+import Button from "../../components/ui/Button";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import { useAnimalForm } from "../../hooks/useAnimalForm";
 import { useAnimalFormSuggestionQueries } from "../../hooks/useAnimalFormSuggestionQueries";
@@ -21,6 +23,7 @@ import {
 
 export default function NewAnimal() {
 	const navigate = useNavigate();
+	const intakeSignal = useIntakeSignal();
 	const { user, profile } = useProtectedAuth();
 
 	// Use the form hook for all form state management
@@ -49,12 +52,12 @@ export default function NewAnimal() {
 
 	const [loading, setLoading] = useState(false);
 	const [submitError, setSubmitError] = useState<string | null>(null);
-	const [successMessage, setSuccessMessage] = useState<string | null>(null);
+	const [animalId] = useState(() => crypto.randomUUID());
+	const submitting = useRef(false);
+	const [saved, setSaved] = useState(false);
 	const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
-	const [uploadingPhotos, setUploadingPhotos] = useState(false);
-	const [photoUploadError, setPhotoUploadError] = useState<string | null>(
-		null
-	);
+	const uploaded = useRef(new Map<File, PhotoMetadata>());
+	const [photoError, setPhotoError] = useState("");
 	// Copy from Animal state
 	const [isAnimalSelectorOpen, setIsAnimalSelectorOpen] = useState(false);
 	const [copiedFromAnimalName, setCopiedFromAnimalName] = useState<string | null>(null);
@@ -104,236 +107,115 @@ export default function NewAnimal() {
 		}, 5000);
 	};
 
+	// Once the row is confirmed, retries can only finish its photos.
+	const finishPhotos = async () => {
+		const signal = intakeSignal();
+		if (signal?.aborted) return;
+		if (submitting.current) return;
+		submitting.current = true;
+		setLoading(true);
+		setPhotoError("");
+		try {
+			checkOfflineAndThrow();
+			const results = await Promise.allSettled(selectedPhotos.map(async file => {
+				if (uploaded.current.has(file)) return;
+				const url = await uploadAnimalPhoto(file, profile.organization_id, animalId);
+				uploaded.current.set(file, {
+					url, uploaded_at: new Date().toISOString(), uploaded_by: user.id,
+				});
+			}));
+			const photos = selectedPhotos.flatMap(file => uploaded.current.get(file) ?? []);
+			if (photos.length) {
+				await attachIntakePhotos(animalId, profile.organization_id, user.id, photos, signal);
+			}
+			if (signal?.aborted) return;
+			const failed = results.filter(result => result.status === "rejected").length;
+			if (failed) {
+				setPhotoError(`${failed} of ${selectedPhotos.length} photos failed to upload. Retry to finish adding them.`);
+			} else {
+				navigate("/animals", { replace: true });
+			}
+		} catch (err) {
+			setPhotoError(getErrorMessage(err, "Could not save the photos. Retry to finish."));
+		} finally {
+			submitting.current = false;
+			setLoading(false);
+		}
+	};
+
 	const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
+		if (submitting.current || saved || !validateForm()) return;
+		submitting.current = true;
+		setLoading(true);
 		setSubmitError(null);
-
-		if (!validateForm()) {
+		try {
+			checkOfflineAndThrow();
+			const dob = formState.dateOfBirth || (formState.ageValue && formState.ageUnit
+				? calculateDOBFromAge(formState.ageValue, formState.ageUnit) : null);
+			await saveIntake([{
+				id: animalId,
+				name: formState.name.trim() || null,
+				species: "cat",
+				status: formState.status,
+				created_by: user.id,
+				organization_id: profile.organization_id,
+				sex_spay_neuter_status: formState.sexSpayNeuterStatus || null,
+				life_stage: formState.lifeStage || null,
+				primary_breed: formState.primaryBreed.trim() || null,
+				physical_characteristics: formState.physicalCharacteristics.trim() || null,
+				medical_needs: formState.medicalNeeds.trim() || null,
+				behavioral_needs: formState.behavioralNeeds.trim() || null,
+				bio: formState.bio.trim() || null,
+				priority: formState.priority,
+				foster_visibility: formState.fosterVisibility,
+				date_of_birth: dob || null,
+			}], intakeSignal());
+		} catch (err) {
+			setSubmitError(getErrorMessage(err, "Could not confirm the animal. Retry this form."));
+			submitting.current = false;
+			setLoading(false);
 			return;
 		}
 
-		setLoading(true);
-
-		try {
-			// Check if we're offline before making the request
-			checkOfflineAndThrow();
-
-			// Prepare data for insertion
-			const animalData: Record<string, unknown> = {
-				name: formState.name.trim() || null, // Empty string becomes null
-				species: "cat", // Default to "cat" for MVP (can be made configurable later)
-				status: formState.status,
-				created_by: user.id,
-				organization_id: profile.organization_id, // Explicitly set from user's profile
-			};
-
-			// Add optional fields only if they have values
-			if (formState.sexSpayNeuterStatus) {
-				animalData.sex_spay_neuter_status =
-					formState.sexSpayNeuterStatus;
-			}
-
-			if (formState.lifeStage) {
-				animalData.life_stage = formState.lifeStage;
-			}
-
-			if (formState.primaryBreed.trim()) {
-				animalData.primary_breed = formState.primaryBreed.trim();
-			}
-
-			if (formState.physicalCharacteristics.trim()) {
-				animalData.physical_characteristics =
-					formState.physicalCharacteristics.trim();
-			}
-
-			if (formState.medicalNeeds.trim()) {
-				animalData.medical_needs = formState.medicalNeeds.trim();
-			}
-
-			if (formState.behavioralNeeds.trim()) {
-				animalData.behavioral_needs = formState.behavioralNeeds.trim();
-			}
-
-			if (formState.bio.trim()) {
-				animalData.bio = formState.bio.trim();
-			}
-
-			// Add boolean fields
-			animalData.priority = formState.priority;
-			// Add foster_visibility
-			animalData.foster_visibility = formState.fosterVisibility;
-
-			// Add date_of_birth (calculate from age if age provided and DOB not provided)
-			let finalDOB: string | null = null;
-			if (formState.dateOfBirth) {
-				finalDOB = formState.dateOfBirth;
-			} else if (
-				formState.ageValue !== "" &&
-				formState.ageValue > 0 &&
-				formState.ageUnit
-			) {
-				// Calculate DOB from age estimate (only if unit is selected)
-				const calculatedDOB = calculateDOBFromAge(
-					formState.ageValue,
-					formState.ageUnit
-				);
-				if (calculatedDOB) {
-					finalDOB = calculatedDOB;
-				}
-			}
-
-			if (finalDOB) {
-				animalData.date_of_birth = finalDOB;
-			}
-
-			const { data: insertedData, error: insertError } = await supabase
-				.from("animals")
-				.insert(animalData)
-				.select()
-				.single();
-
-			if (insertError) {
-				console.error("Error creating animal:", insertError);
-				setSubmitError(
-					getErrorMessage(
-						insertError,
-						"Failed to create animal. Please try again."
-					)
-				);
-			} else if (!insertedData) {
-				// No error but no data returned (unexpected)
-				setSubmitError("Animal was not created. Please try again.");
-			} else {
-				// Animal created successfully - now upload photos if any
-				const animalId = insertedData.id;
-				const photoMetadata: PhotoMetadata[] = [];
-
-				if (selectedPhotos.length > 0) {
-					setUploadingPhotos(true);
-					setPhotoUploadError(null);
-
-					try {
-						// Upload all photos in parallel
-						const uploadPromises = selectedPhotos.map(
-							async (
-								file
-							): Promise<{
-								success: boolean;
-								url?: string;
-								error?: unknown;
-							}> => {
-								try {
-									const url = await uploadAnimalPhoto(
-										file,
-										profile.organization_id,
-										animalId
-									);
-									return { success: true, url };
-								} catch (err) {
-									return { success: false, error: err };
-								}
-							}
-						);
-
-						const uploadResults = await Promise.all(uploadPromises);
-
-						// Separate successful and failed uploads
-						const successfulUploads: string[] = [];
-						const failedUploads: number = uploadResults.filter(
-							(result) => !result.success
-						).length;
-
-						uploadResults.forEach((result) => {
-							if (result.success && result.url) {
-								successfulUploads.push(result.url);
-								photoMetadata.push({
-									url: result.url,
-									uploaded_at: new Date().toISOString(),
-									uploaded_by: user.id,
-								});
-							}
-						});
-
-						setUploadingPhotos(false);
-
-						// Update animal with photo metadata (even if some failed)
-						if (photoMetadata.length > 0) {
-							const { error: updateError } = await supabase
-								.from("animals")
-								.update({ photos: photoMetadata })
-								.eq("id", animalId);
-
-							if (updateError) {
-								console.error(
-									"Error updating animal with photos:",
-									updateError
-								);
-								// Don't fail the whole operation - photos are uploaded even if metadata update fails
-							}
-						}
-
-						// Show appropriate messages based on upload results
-						if (failedUploads === selectedPhotos.length) {
-							// All photos failed
-							setPhotoUploadError(
-								`Animal created successfully, but all ${failedUploads} photo${
-									failedUploads !== 1 ? "s" : ""
-								} failed to upload. You can add photos later via the edit form.`
-							);
-						} else if (failedUploads > 0) {
-							// Some photos failed
-							setPhotoUploadError(
-								`Animal created successfully. ${failedUploads} photo${
-									failedUploads !== 1 ? "s" : ""
-								} failed to upload, but ${
-									successfulUploads.length
-								} photo${
-									successfulUploads.length !== 1 ? "s" : ""
-								} uploaded successfully.`
-							);
-						}
-					} catch (err) {
-						console.error("Error uploading photos:", err);
-						setUploadingPhotos(false);
-						setPhotoUploadError(
-							"Animal created successfully, but photo upload failed. "
-						);
-					}
-				}
-
-				// Success - data exists and no error
-				setSuccessMessage("Animal created successfully!");
-
-				// Redirect to animals list after a brief delay to show success message
-				setTimeout(() => {
-					navigate("/animals", { replace: true });
-				}, 1500);
-			}
-		} catch (err) {
-			console.error("Unexpected error:", err);
-			// This catch handles errors that occur outside the Supabase call
-			// (e.g., network errors before the request completes, or other unexpected errors)
-			setSubmitError(
-				getErrorMessage(
-					err,
-					"An unexpected error occurred. Please try again."
-				)
-			);
-		} finally {
-			setLoading(false);
-			setUploadingPhotos(false);
+		if (!selectedPhotos.length) {
+			navigate("/animals", { replace: true });
+			return;
 		}
+		setSaved(true);
+		submitting.current = false;
+		await finishPhotos();
 	};
+
+	if (saved) {
+		return (
+			<main className="mx-auto max-w-md space-y-4 p-5">
+				<h1 className="text-xl font-bold break-words">
+					{formState.name.trim() || "Animal"} saved
+				</h1>
+				{loading && <p role="status">Saving photos…</p>}
+				{photoError && (
+					<>
+						<p role="alert" className="text-red-800">{photoError}</p>
+						<Button onClick={finishPhotos}>Retry photos</Button>
+						<Link className="block text-center underline" to={`/animals/${animalId}`}>
+							Review saved animal
+						</Link>
+					</>
+				)}
+			</main>
+		);
+	}
 
 	return (
 		<div className="min-h-screen p-4 bg-gray-50">
 			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-md p-6">
+				<div className="bg-white rounded-lg shadow-md p-3 sm:p-6">
 					<AnimalFormPageHeader
 						title="Create New Animal"
 						onCancel={() => navigate("/animals")}
 						onFillClick={() => setIsAnimalSelectorOpen(true)}
-						fillDisabled={loading || uploadingPhotos}
+						fillDisabled={loading}
 					/>
 
 					{/* Success message when data is copied */}
@@ -388,12 +270,12 @@ export default function NewAnimal() {
 							isLoadingPhysicalCharacteristics
 						}
 						onPhotosChange={setSelectedPhotos}
-						uploadingPhotos={uploadingPhotos}
-						photoUploadError={photoUploadError}
+						uploadingPhotos={false}
+						photoUploadError={null}
 						onSubmit={handleSubmit}
 						loading={loading}
 						submitError={submitError}
-						successMessage={successMessage}
+						successMessage={null}
 						submitButtonText="Create Animal"
 						fosterVisibilityLabel="Visibility on Fosters Needed Page"
 					/>

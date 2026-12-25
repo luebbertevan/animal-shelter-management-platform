@@ -8,69 +8,20 @@ export default defineConfig({
 		react(),
 		VitePWA({
 			registerType: "autoUpdate",
-			includeAssets: [
-				"favicon.ico",
-				"favicon.png",
-				"vite.svg",
-				"cat-paw-pink.png",
-			],
-			// Manifest is read from public/manifest.json automatically
+			// index.html links the single public manifest. Only cache the built
+			// shell and known static assets, never arbitrary visited URLs.
+			manifest: false,
 			workbox: {
-				globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
+				globPatterns: [
+					"assets/**/*.{js,css}", "index.html", "registerSW.js", "manifest.json",
+					"fosty-*.png", "fosty.svg", "co_kitty_coalition_logo.avif", "cat-paw-pink.png",
+				],
+				navigateFallback: "index.html",
 				runtimeCaching: [
 					{
-						// Navigation requests (HTML pages) - CacheFirst for iOS Safari offline support
-						// iOS Safari tries to fetch HTML before service worker can intercept
-						// CacheFirst ensures HTML is served from precache/cache immediately
-						urlPattern: ({ request }) =>
-							request.mode === "navigate",
-						handler: "CacheFirst",
-						options: {
-							cacheName: "pages",
-							expiration: {
-								maxEntries: 10,
-								maxAgeSeconds: 60 * 60 * 24, // 24 hours
-							},
-						},
-					},
-					{
-						// Cache static assets (JS, CSS, images) and fall back to cache while updating in background
-						urlPattern: ({ request }) =>
-							[
-								"style",
-								"script",
-								"worker",
-								"font",
-								"image",
-							].includes(request.destination),
-						handler: "StaleWhileRevalidate",
-						options: {
-							cacheName: "static-resources",
-							expiration: {
-								maxEntries: 60,
-								maxAgeSeconds: 60 * 60 * 24, // 24 hours
-							},
-						},
-					},
-					{
-						// Supabase REST API calls
-						// NetworkFirst: Try network first, fall back to cache if offline
-						// Only cache successful responses (200, 204) - never cache errors
-						urlPattern:
-							/^https:\/\/[a-z0-9-]+\.supabase\.co\/rest\/v1\/.*$/i,
-						handler: "NetworkFirst",
-						options: {
-							cacheName: "supabase-data",
-							networkTimeoutSeconds: 10,
-							expiration: {
-								maxEntries: 50,
-								maxAgeSeconds: 60 * 5, // 5 minutes
-							},
-							cacheableResponse: {
-								// Only cache successful responses - never cache errors (4xx, 5xx)
-								statuses: [200, 204],
-							},
-						},
+						urlPattern: ({ url }) => /^\/(rest|auth|storage)\/v1\//.test(url.pathname),
+						handler: "NetworkOnly",
+						options: { fetchOptions: { cache: "no-store" } },
 					},
 				],
 			},

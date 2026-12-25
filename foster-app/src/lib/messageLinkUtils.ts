@@ -303,7 +303,7 @@ export async function validateTagIds(
 					.eq("organization_id", organizationId)
 					.single();
 
-				if (error || !data) {
+				if (error || data?.id !== tag.id || data.organization_id !== organizationId) {
 					errors.push(
 						`Animal "${tag.name}" not found or not accessible`
 					);
@@ -316,7 +316,7 @@ export async function validateTagIds(
 					.eq("organization_id", organizationId)
 					.single();
 
-				if (error || !data) {
+				if (error || data?.id !== tag.id || data.organization_id !== organizationId) {
 					errors.push(
 						`Group "${tag.name}" not found or not accessible`
 					);
@@ -330,7 +330,7 @@ export async function validateTagIds(
 					.eq("role", "foster")
 					.single();
 
-				if (profileError || !data) {
+				if (profileError || data?.id !== tag.id || data.organization_id !== organizationId || data.role !== "foster") {
 					errors.push(
 						`Foster "${tag.name}" not found or not accessible`
 					);

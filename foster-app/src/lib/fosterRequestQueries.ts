@@ -2,119 +2,30 @@ import { supabase } from "./supabase";
 import { getErrorMessage } from "./errorUtils";
 import type { FosterRequest } from "../types";
 
-/**
- * Fetch a pending request for a specific animal by a specific foster
- */
-export async function fetchPendingRequestForAnimal(
-	animalId: string,
-	fosterId: string,
-	organizationId: string
-): Promise<FosterRequest | null> {
-	const { data, error } = await supabase
-		.from("foster_requests")
-		.select("*")
-		.eq("organization_id", organizationId)
-		.eq("foster_profile_id", fosterId)
-		.eq("animal_id", animalId)
-		.eq("status", "pending")
-		.maybeSingle();
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to check existing request. Please try again."
-			)
-		);
+// The detail views only need an ID to pin an open cancellation. Check
+// its scope before exposing the action and leave private messages out.
+async function pendingTarget(
+	field: "animal_id" | "group_id", id: string, fosterId: string, organizationId: string
+): Promise<Pick<FosterRequest, "id"> | null> {
+	const { data, error } = await supabase.from("foster_requests")
+		.select("id,organization_id,foster_profile_id,status,animal_id,group_id")
+		.eq("organization_id", organizationId).eq("foster_profile_id", fosterId)
+		.eq(field, id).eq("status", "pending").maybeSingle();
+	const other = field === "animal_id" ? "group_id" : "animal_id";
+	if (error || (data !== null && (!data?.id || data.status !== "pending" ||
+		data.organization_id !== organizationId || data.foster_profile_id !== fosterId ||
+		data[field] !== id || data[other] != null))) {
+		throw new Error("Could not verify your request. Please refresh.");
 	}
-
-	return data;
+	return data && { id: data.id };
 }
 
-/**
- * Fetch a pending request for a specific group by a specific foster
- */
-export async function fetchPendingRequestForGroup(
-	groupId: string,
-	fosterId: string,
-	organizationId: string
-): Promise<FosterRequest | null> {
-	const { data, error } = await supabase
-		.from("foster_requests")
-		.select("*")
-		.eq("organization_id", organizationId)
-		.eq("foster_profile_id", fosterId)
-		.eq("group_id", groupId)
-		.eq("status", "pending")
-		.maybeSingle();
-
-	if (error) {
-		throw new Error(
-			getErrorMessage(
-				error,
-				"Failed to check existing request. Please try again."
-			)
-		);
-	}
-
-	return data;
+export function fetchPendingRequestForAnimal(animalId: string, fosterId: string, organizationId: string) {
+	return pendingTarget("animal_id", animalId, fosterId, organizationId);
 }
 
-/**
- * Batch check for pending requests for multiple animals and groups
- * Returns a map of item IDs to their request (if any)
- */
-export async function fetchPendingRequestsForItems(
-	animalIds: string[],
-	groupIds: string[],
-	fosterId: string,
-	organizationId: string
-): Promise<Map<string, FosterRequest>> {
-	const resultMap = new Map<string, FosterRequest>();
-
-	// Fetch animal requests
-	if (animalIds.length > 0) {
-		const { data: animalRequests, error: animalError } = await supabase
-			.from("foster_requests")
-			.select("*")
-			.eq("organization_id", organizationId)
-			.eq("foster_profile_id", fosterId)
-			.in("animal_id", animalIds)
-			.eq("status", "pending");
-
-		if (animalError) {
-			console.error("Error fetching animal requests:", animalError);
-		} else if (animalRequests) {
-			for (const request of animalRequests) {
-				if (request.animal_id) {
-					resultMap.set(request.animal_id, request);
-				}
-			}
-		}
-	}
-
-	// Fetch group requests
-	if (groupIds.length > 0) {
-		const { data: groupRequests, error: groupError } = await supabase
-			.from("foster_requests")
-			.select("*")
-			.eq("organization_id", organizationId)
-			.eq("foster_profile_id", fosterId)
-			.in("group_id", groupIds)
-			.eq("status", "pending");
-
-		if (groupError) {
-			console.error("Error fetching group requests:", groupError);
-		} else if (groupRequests) {
-			for (const request of groupRequests) {
-				if (request.group_id) {
-					resultMap.set(request.group_id, request);
-				}
-			}
-		}
-	}
-
-	return resultMap;
+export function fetchPendingRequestForGroup(groupId: string, fosterId: string, organizationId: string) {
+	return pendingTarget("group_id", groupId, fosterId, organizationId);
 }
 
 /**
@@ -186,15 +97,27 @@ export async function fetchMyPendingRequests(
 		.eq("status", "pending")
 		.order("created_at", { ascending: false });
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch your requests. Please try again."
 			)
 		);
 	}
 
+	const targets = new Set<string>();
+	const ids = new Set<string>();
+	for (const row of data) {
+		const target = row.group_id ? "group:" + row.group_id : "animal:" + row.animal_id;
+		if (!row.id || ids.has(row.id) || targets.has(target) ||
+			row.foster_profile_id !== fosterId || row.organization_id !== organizationId ||
+			row.status !== "pending" || !!row.animal_id === !!row.group_id) {
+			throw new Error("Could not verify your pending requests. Please refresh.");
+		}
+		ids.add(row.id);
+		targets.add(target);
+	}
 	return data || [];
 }
 
@@ -284,10 +207,10 @@ export async function fetchOrgPendingRequests(
 
 	const { data, error } = await query;
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);
@@ -369,10 +292,10 @@ export async function fetchPendingRequestsForAnimalWithDetails(
 		.eq("status", "pending")
 		.order("created_at", { ascending: true });
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);
@@ -424,10 +347,10 @@ export async function fetchPendingRequestsForGroupWithDetails(
 		.eq("status", "pending")
 		.order("created_at", { ascending: true });
 
-	if (error) {
+	if (error || !Array.isArray(data)) {
 		throw new Error(
 			getErrorMessage(
-				error,
+				error ?? new Error("Request list unavailable"),
 				"Failed to fetch pending requests. Please try again."
 			)
 		);

@@ -64,6 +64,7 @@ export default function FosterRequests() {
 		data: pendingRequests = [],
 		isLoading: isLoadingRequests,
 		isError: isErrorRequests,
+		isPaused: requestsPaused,
 		error: requestsError,
 		refetch: refetchRequests,
 		isRefetching: isRefetchingRequests,
@@ -75,6 +76,7 @@ export default function FosterRequests() {
 				sortDirection: "desc",
 			}),
 		enabled: isCoordinator,
+		retry: false,
 	});
 
 	// Fetch all animals for GroupCard photos/life_stage
@@ -191,15 +193,16 @@ export default function FosterRequests() {
 	const totalItems = requestItems.length;
 	const totalPages = Math.ceil(totalItems / pageSize);
 
+	const currentPage = Math.max(1, Math.min(page, totalPages));
 	const paginatedItems = useMemo(() => {
-		const startIndex = (page - 1) * pageSize;
+		const startIndex = (currentPage - 1) * pageSize;
 		const endIndex = startIndex + pageSize;
 		return requestItems.slice(startIndex, endIndex);
-	}, [requestItems, page, pageSize]);
+	}, [requestItems, currentPage, pageSize]);
 
 	const isLoading = isLoadingRequests;
-	const isError = isErrorRequests;
-	const error = requestsError;
+	const isError = isErrorRequests || requestsPaused;
+	const error = requestsPaused ? new Error("Reconnect to check pending requests.") : requestsError;
 
 	const handleFiltersChange = (newFilters: FosterRequestsFiltersType) => {
 		const params = filtersToQueryParams(newFilters, searchTerm, 1, pageSize);
@@ -264,7 +267,7 @@ export default function FosterRequests() {
 							type="button"
 							onClick={() => refetchRequests()}
 							disabled={isLoading || isRefetchingRequests}
-							className="inline-flex items-center justify-center gap-2 h-10 w-10 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
+							className="inline-flex items-center justify-center gap-2 h-11 w-11 px-0 py-0 sm:h-auto sm:w-auto sm:px-5 sm:py-2.5 text-sm font-medium text-pink-600 bg-pink-50 border border-pink-200 rounded-[36px] hover:bg-pink-100 hover:border-pink-300 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
 							aria-label="Refresh foster requests"
 						>
 							<ArrowPathIcon
@@ -275,10 +278,12 @@ export default function FosterRequests() {
 							<span className="hidden sm:inline">Refresh</span>
 						</button>
 					</div>
-					<p className="text-sm text-gray-500">
-						{totalItems} pending{" "}
-						{totalItems === 1 ? "request" : "requests"}
-					</p>
+					{!isLoading && !isError && (
+						<p className="text-sm text-gray-600" role="status">
+							{pendingRequests.length} pending {pendingRequests.length === 1 ? "request" : "requests"}
+							{isRefetchingRequests && " · Refreshing…"}
+						</p>
+					)}
 				</div>
 
 				{isLoading && (
@@ -288,7 +293,7 @@ export default function FosterRequests() {
 				)}
 
 				{isError && (
-					<div className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
+					<div role="alert" className="bg-white rounded-lg shadow-sm p-6 border border-red-200">
 						<div className="text-red-700">
 							<p className="font-medium mb-2">
 								Unable to load foster requests right now.
@@ -317,10 +322,17 @@ export default function FosterRequests() {
 					</div>
 				)}
 
+				{!isLoading && !isError && pendingRequests.some(row => !row.animal && !row.group) && (
+					<p role="alert" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+						Some requests are missing animal or group details. Refresh before reviewing them.
+					</p>
+				)}
 				{!isLoading && !isError && requestItems.length === 0 && (
 					<div className="bg-white rounded-lg shadow-sm p-6">
 						<div className="text-gray-600">
-							No pending foster requests.
+							{pendingRequests.length === 0
+								? "No pending foster requests."
+								: "No pending requests match this view."}
 						</div>
 					</div>
 				)}
@@ -331,6 +343,7 @@ export default function FosterRequests() {
 						<div className="mb-4">
 							<div className="flex items-center gap-2">
 								<SearchInput
+									label="Search requests"
 									value={searchTerm}
 									onSearch={handleSearch}
 									disabled={isLoading}
@@ -373,7 +386,7 @@ export default function FosterRequests() {
 								{totalPages > 1 && (
 									<div className="mt-6">
 										<Pagination
-											currentPage={page}
+											currentPage={currentPage}
 											totalPages={totalPages}
 											onPageChange={handlePageChange}
 											totalItems={totalItems}

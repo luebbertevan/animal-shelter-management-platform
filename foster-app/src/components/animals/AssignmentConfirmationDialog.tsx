@@ -9,6 +9,7 @@ import { animalStatusDropdownOptionsStandard } from "../../lib/animalStatusOptio
 
 interface AssignmentConfirmationDialogProps {
 	isOpen: boolean;
+	error?: string | null;
 	onClose: () => void;
 	onConfirm: (
 		message: string,
@@ -16,7 +17,7 @@ interface AssignmentConfirmationDialogProps {
 		notifyFoster: boolean,
 		newStatus?: AnimalStatus,
 		newVisibility?: FosterVisibility
-	) => void;
+	) => void | Promise<void>;
 	fosterName: string;
 	animalOrGroupName: string;
 	isGroup?: boolean;
@@ -42,6 +43,7 @@ const VISIBILITY_OPTIONS: { value: FosterVisibility; label: string }[] = [
 
 export default function AssignmentConfirmationDialog({
 	isOpen,
+	error,
 	onClose,
 	onConfirm,
 	fosterName,
@@ -54,6 +56,7 @@ export default function AssignmentConfirmationDialog({
 	defaultStatus = "in_foster",
 	defaultVisibility = "not_visible",
 }: AssignmentConfirmationDialogProps) {
+	const [saving, setSaving] = useState(false);
 	const [message, setMessage] = useState("");
 	const [includeTag, setIncludeTag] = useState(true);
 	const [notifyFoster, setNotifyFoster] = useState(true);
@@ -96,7 +99,6 @@ export default function AssignmentConfirmationDialog({
 	useEffect(() => {
 		if (!isOpen) {
 			// Reset form state when dialog closes so it’s fresh on next open (not on confirm, to avoid flashing notify section open)
-			// eslint-disable-next-line react-hooks/set-state-in-effect
 			setMessage("");
 			setIncludeTag(true);
 			setNotifyFoster(true);
@@ -105,15 +107,21 @@ export default function AssignmentConfirmationDialog({
 		}
 	}, [isOpen]);
 
-	const handleConfirm = () => {
+	const handleConfirm = async () => {
+		if (saving) return;
 		const finalMessage = message.trim() || defaultMessage;
 		const status = hideStatusVisibility ? defaultStatus : newStatus;
 		const visibility = hideStatusVisibility ? defaultVisibility : newVisibility;
-		onConfirm(finalMessage, includeTag, notifyFoster, status, visibility);
+		setSaving(true);
+		try {
+			await onConfirm(finalMessage, includeTag, notifyFoster, status, visibility);
+		} finally {
+			setSaving(false);
+		}
 	};
 
 	const handleCancel = () => {
-		onClose();
+		if (!saving) onClose();
 	};
 
 	if (!isOpen) return null;
@@ -134,18 +142,20 @@ export default function AssignmentConfirmationDialog({
 			{/* Dialog */}
 			<div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
 				<div
-					className="bg-white rounded-lg shadow-xl w-full max-w-md pointer-events-auto"
+					role="dialog"
+					aria-label="Confirm assignment"
+					className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col bg-white rounded-lg shadow-xl w-full max-w-md pointer-events-auto"
 					onClick={(e) => e.stopPropagation()}
 				>
 					{/* Header */}
-					<div className="p-6 border-b border-gray-200">
+					<div className="shrink-0 p-4 sm:p-6 border-b border-gray-200">
 						<h3 className="text-lg font-semibold text-gray-900">
 							Confirm Assignment
 						</h3>
 					</div>
 
 					{/* Content */}
-					<div className="p-6 space-y-4">
+					<div className="min-h-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere] p-4 sm:p-6 space-y-4">
 						{/* Assignment Details */}
 						<div className="space-y-2">
 							<div>
@@ -207,7 +217,11 @@ export default function AssignmentConfirmationDialog({
 							</>
 						)}
 
-						{/* Notify foster toggle – right above message input */}
+						{!hideStatusVisibility && (
+							<p className="text-sm text-[#183D47]">
+								Assignment closes any open requests for this {isGroup ? "group" : "animal"}. Only the selected home can receive a chat notice here.
+							</p>
+						)}
 						<Toggle
 							label="Notify foster"
 							checked={notifyFoster}
@@ -245,17 +259,24 @@ export default function AssignmentConfirmationDialog({
 						)}
 					</div>
 
+					{error && (
+						<p role="alert" className="px-6 py-2 text-sm text-red-800 bg-red-50">
+							{error}
+						</p>
+					)}
 					{/* Footer */}
-					<div className="p-6 border-t border-gray-200 flex justify-end gap-3">
+					<div className="shrink-0 p-4 sm:p-6 border-t border-gray-200 flex justify-end gap-3">
 						<Button
 							type="button"
 							variant="secondary"
+							disabled={saving}
+							className="min-h-11"
 							onClick={handleCancel}
 						>
 							Cancel
 						</Button>
-						<Button type="button" onClick={handleConfirm}>
-							Confirm
+						<Button type="button" className="min-h-11" disabled={saving} onClick={handleConfirm}>
+							{saving ? "Saving…" : "Confirm"}
 						</Button>
 					</div>
 				</div>

@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from "react";
-import { getFullImageUrl } from "../../lib/photoUtils";
+import RecordPhoto from "../animals/RecordPhoto";
 import type { PhotoMetadata } from "../../types";
 import { formatDateForDisplay } from "../../lib/metadataUtils";
 import { fetchFosterById } from "../../lib/fosterQueries";
@@ -26,7 +26,7 @@ export default function PhotoLightbox({
 }: PhotoLightboxProps) {
 	// Initialize state from props. When key prop changes in parent, component remounts with new initialIndex
 	const [currentIndex, setCurrentIndex] = useState(initialIndex);
-	const [imageLoading, setImageLoading] = useState(true);
+
 
 	const [uploaderLabel, setUploaderLabel] = useState<string>("Unknown");
 	const uploaderLabelCacheRef = useRef<Map<string, string>>(new Map());
@@ -57,13 +57,11 @@ export default function PhotoLightbox({
 	const handlePrevious = useCallback(() => {
 		if (photos.length <= 1) return;
 		setCurrentIndex((prev) => (prev > 0 ? prev - 1 : photos.length - 1));
-		setImageLoading(true);
 	}, [photos.length]);
 
 	const handleNext = useCallback(() => {
 		if (photos.length <= 1) return;
 		setCurrentIndex((prev) => (prev < photos.length - 1 ? prev + 1 : 0));
-		setImageLoading(true);
 	}, [photos.length]);
 
 	// Resolve uploader metadata only when needed (coordinator overlay)
@@ -151,14 +149,19 @@ export default function PhotoLightbox({
 
 	if (!isOpen || photos.length === 0) return null;
 
-	const currentPhoto = getFullImageUrl(photos[currentIndex]);
+	const source = photos[currentIndex];
+	if (source === undefined) return null;
+	const image = {
+		alt: `Photo ${currentIndex + 1} of ${photos.length}`,
+		className: "w-full h-full sm:w-auto sm:h-auto sm:max-w-[90vw] sm:max-h-[90vh] object-contain",
+	};
 
 	return (
 		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-90 transition-opacity duration-200">
 			{/* Close button */}
 			<button
 				onClick={onClose}
-				className="absolute top-4 right-4 z-10 text-white hover:text-gray-300 transition-colors p-2"
+				className="absolute top-4 right-4 z-10 min-h-11 min-w-11 text-white hover:text-gray-300 transition-colors p-2"
 				aria-label="Close lightbox"
 			>
 				<svg
@@ -198,30 +201,9 @@ export default function PhotoLightbox({
 						</div>
 					)}
 
-				{imageLoading && (
-					<div className="absolute inset-0 flex items-center justify-center z-10 bg-transparent">
-						<div className="w-12 h-12 border-4 border-white/30 border-t-white rounded-full animate-spin"></div>
-					</div>
-				)}
-				<img
-					ref={(img) => {
-						// Check if image is already loaded (cached) when element is created
-						// This allows instant display for cached images without spinner
-						if (img && img.complete && imageLoading) {
-							setImageLoading(false);
-						}
-					}}
-					src={currentPhoto}
-					alt={`Photo ${currentIndex + 1} of ${photos.length}`}
-					className={`w-full h-full sm:w-auto sm:h-auto sm:max-w-[90vw] sm:max-h-[90vh] object-contain ${
-						imageLoading ? "opacity-0" : "opacity-100"
-					} transition-opacity duration-200`}
-					onLoad={() => {
-						// onLoad fires when image finishes loading (for non-cached images)
-						setImageLoading(false);
-					}}
-					onError={() => setImageLoading(false)}
-				/>
+				{!organizationId && source.startsWith("blob:")
+					? <img {...image} src={source} />
+					: <RecordPhoto {...image} src={source} retry />}
 			</div>
 
 			{/* Bottom controls - navigation and photo count (only for multiple photos) */}

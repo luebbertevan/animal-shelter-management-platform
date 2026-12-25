@@ -1,4 +1,6 @@
-import { Link, useNavigate } from "react-router-dom";
+import RecordPhoto from "./RecordPhoto";
+import CardFrame from "./CardFrame";
+import RequestCard from "../fosters/RequestCard";
 import type {
 	AnimalGroup,
 	LifeStage,
@@ -12,13 +14,13 @@ import {
 	getLifeStageCounts,
 } from "../../lib/groupCardUtils";
 import {
-	getAnimalPhotoPublicUrl,
-	getGroupPhotoPublicUrl,
-	getThumbnailUrl,
+	animalPhotoKey,
+	groupPhotoKey,
 } from "../../lib/photoUtils";
 import { getFosterVisibilityBadge } from "../../lib/fosterVisibilityBadge";
 
 interface GroupCardProps {
+	preview?: boolean;
 	group: Partial<
 		Pick<
 			AnimalGroup,
@@ -53,8 +55,8 @@ interface GroupCardProps {
 	/** If provided, clicking the requestedBy badge navigates to the foster profile */
 	requestedByFosterId?: string;
 	/**
-	 * Organization ID used to normalize legacy photo values (filename/storage path → public URL).
-	 * If omitted, photos are used as-is.
+	 * Organization ID used to resolve stored photo references to record-scoped keys.
+	 * Required to load stored photos.
 	 */
 	organizationId?: string;
 }
@@ -65,6 +67,7 @@ interface GroupCardProps {
  * Links to the group detail page when clicked
  */
 export default function GroupCard({
+	preview = false,
 	group,
 	animalData,
 	foster_visibility,
@@ -75,7 +78,6 @@ export default function GroupCard({
 	requestedByFosterId,
 	organizationId,
 }: GroupCardProps) {
-	const navigate = useNavigate();
 	const animalCount = group.animal_ids?.length || 0;
 	const isEmpty = animalCount === 0;
 	// If user has a pending request, show "Requested" badge instead of visibility badge
@@ -83,13 +85,6 @@ export default function GroupCard({
 		? null
 		: getFosterVisibilityBadge(foster_visibility);
 
-	const handleRequestedByClick = (e: React.MouseEvent) => {
-		e.preventDefault();
-		e.stopPropagation();
-		if (requestedByFosterId) {
-			navigate(`/fosters/${requestedByFosterId}`);
-		}
-	};
 
 	// Determine photo to display
 	let displayPhotos: Array<
@@ -148,10 +143,10 @@ export default function GroupCard({
 		}`;
 	}
 
-	return (
-		<Link
+	const onBoard = Boolean(foster_visibility || hasPendingRequest || requestedByLabel);
+	const card = (
+		<CardFrame preview={preview}
 			to={`/groups/${group.id}`}
-			className="paw-hover-overlay bg-white rounded-lg shadow-sm border border-pink-100 hover:shadow-md transition-shadow cursor-pointer block overflow-hidden relative"
 		>
 			{/* Photo area - matches AnimalCard aspect ratio */}
 			<div className="relative z-0 w-full aspect-[4/5] bg-gray-100 flex items-center justify-center">
@@ -160,26 +155,26 @@ export default function GroupCard({
 						{displayPhotos.map((photo, index) => {
 							const resolvedUrl =
 								organizationId && photo.kind === "group"
-									? getGroupPhotoPublicUrl(
+									? groupPhotoKey(
 											organizationId,
 											group.id,
 											photo.url
 									  )
 									: organizationId && photo.kind === "animal"
-									? getAnimalPhotoPublicUrl(
+									? animalPhotoKey(
 											organizationId,
 											photo.animalId,
 											photo.url
 									  )
-									: photo.url;
+									: "";
 
 							return (
 							<div
 								key={index}
 								className="relative w-full h-full overflow-hidden"
 							>
-								<img
-									src={getThumbnailUrl(resolvedUrl)}
+								<RecordPhoto
+									src={resolvedUrl}
 									alt={`Group photo ${index + 1}`}
 									loading="lazy"
 									decoding="async"
@@ -214,61 +209,42 @@ export default function GroupCard({
 						/>
 					</svg>
 				)}
-				{/* Badges overlay - priority, visibility, and request status (same position as AnimalCard) */}
-				<div className="absolute top-2 right-2 flex flex-col gap-1 items-end">
-					{group.priority && (
-						<span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-pink-100 text-pink-800">
-							High Priority
-						</span>
-					)}
-					{!hasPendingRequest && requestedByLabel && (
-						<button
-							type="button"
-							onClick={handleRequestedByClick}
-							disabled={!requestedByFosterId}
-							className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 hover:bg-purple-200 transition-colors disabled:opacity-100 disabled:cursor-default max-w-[11rem] sm:max-w-[13rem] truncate"
-							title={requestedByLabel}
-						>
-							{requestedByLabel}
-						</button>
-					)}
-					{hasPendingRequest ? (
-						<button
-							type="button"
-							onClick={(e) => {
-								e.preventDefault();
-								e.stopPropagation();
-								onCancelRequest?.();
-							}}
-							className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 hover:bg-purple-200 transition-colors cursor-pointer"
-						>
-							Requested
-						</button>
-					) : (
-						visibilityBadge && (
-							<span
-								className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${visibilityBadge.className}`}
-							>
-								{visibilityBadge.text}
-							</span>
-						)
-					)}
-				</div>
+			</div>
+			<div className={onBoard ? "flex flex-wrap gap-1 px-3 pt-3" : "absolute top-2 right-2 flex flex-col gap-1 items-end"}>
+				{group.priority && (
+					<span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[#FFE4C8] text-[#703606]">
+						High Priority
+					</span>
+				)}
+				{hasPendingRequest ? (
+					<span className="rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-900">Requested</span>
+				) : visibilityBadge && (
+					<span className={`rounded-full px-2 py-0.5 text-xs font-medium ${visibilityBadge.className}`}>
+						{visibilityBadge.text}
+					</span>
+				)}
 			</div>
 
 			{/* Bottom banner with name and life stage summary (matches AnimalCard) */}
-			<div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 via-black/50 to-transparent pt-8 pb-3 px-3">
-				<div className="text-white">
-					<h2 className="text-lg font-semibold mb-1 break-words">
+			<div className={onBoard ? "px-3 pb-3 pt-1 text-[#183D47]" :
+				"absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 via-black/50 to-transparent pt-8 pb-3 px-3 text-white"}>
+				<div>
+					<h2 className="text-lg font-semibold mb-1 line-clamp-2 [overflow-wrap:anywhere]">
 						{group.name?.trim() || "Unnamed Group"}
 					</h2>
 					{!(hideEmptyGroupLabel && lifeStageSummary === "Empty group") && (
-						<p className="text-base text-white/90">
+						<p className={onBoard ? "text-sm text-gray-600" : "text-base text-white/90"}>
 							{lifeStageSummary}
 						</p>
 					)}
 				</div>
 			</div>
-		</Link>
+		</CardFrame>
+	);
+	return (
+		<RequestCard name={group.name?.trim() || "Unnamed Group"} pending={hasPendingRequest}
+			onCancel={onCancelRequest} requester={requestedByLabel} fosterId={requestedByFosterId}>
+			{card}
+		</RequestCard>
 	);
 }

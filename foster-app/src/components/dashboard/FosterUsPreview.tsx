@@ -1,23 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import AnimalCard from "../animals/AnimalCard";
 import GroupCard from "../animals/GroupCard";
 import CancelRequestDialog from "../fosters/CancelRequestDialog";
 import LoadingSpinner from "../ui/LoadingSpinner";
-import { fetchAnimals } from "../../lib/animalQueries";
-import { fetchGroups } from "../../lib/groupQueries";
-import { fetchPendingRequestsForItems } from "../../lib/fosterRequestQueries";
-import { cancelFosterRequest } from "../../lib/fosterRequestUtils";
-import {
-	buildAnimalMapByGroupMembership,
-	buildFostersNeededAnimalDataMap,
-	buildGroupsWithFosterVisibility,
-	combineAndSortFostersNeededItems,
-	filterAnimalsForFostersNeededList,
-	type FostersNeededCombinedItem,
-} from "../../lib/fostersNeededList";
+import RequestStatus from "../../components/fosters/RequestStatus";
+import { useFosterAvailability } from "../../hooks/useFosterAvailability";
+import IncompleteAvailability from "../fosters/IncompleteAvailability";
+import type { FostersNeededCombinedItem, buildFostersNeededAnimalDataMap } from "../../lib/fostersNeededList";
 import type { FostersNeededFilters } from "../fosters/FostersNeededFilters";
 import type { FosterRequest } from "../../types";
 
@@ -45,7 +36,7 @@ function renderCarouselCard(
 	organizationId: string
 ) {
 	if (item.type === "animal") {
-		const pendingRequest = pendingRequestsMap?.get(item.data.id);
+		const pendingRequest = pendingRequestsMap?.get("animal:" + item.data.id);
 		return (
 			<AnimalCard
 				animal={item.data}
@@ -66,7 +57,7 @@ function renderCarouselCard(
 		);
 	}
 
-	const pendingRequest = pendingRequestsMap?.get(item.data.id);
+	const pendingRequest = pendingRequestsMap?.get("group:" + item.data.id);
 	return (
 		<GroupCard
 			group={item.data}
@@ -90,133 +81,14 @@ function renderCarouselCard(
 }
 
 export default function FosterUsPreview() {
-	const { user, profile, isFoster, isCoordinator } = useProtectedAuth();
-	const queryClient = useQueryClient();
+	const { profile, isFoster, isCoordinator } = useProtectedAuth();
 
 	const showPreview = isFoster && !isCoordinator;
 
-	const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
-	const [cancelTarget, setCancelTarget] = useState<{
-		requestId: string;
-		name: string;
-	} | null>(null);
-
 	const {
-		data: allAnimals = [],
-		isLoading: isLoadingAnimals,
-		isError: isErrorAnimals,
-		error: animalsError,
-	} = useQuery({
-		queryKey: [
-			"fosters-needed-all-animals",
-			user.id,
-			profile.organization_id,
-		],
-		queryFn: async () => {
-			return fetchAnimals(profile.organization_id, {
-				fields: [
-					"id",
-					"name",
-					"status",
-					"sex_spay_neuter_status",
-					"priority",
-					"photos",
-					"date_of_birth",
-					"group_id",
-					"foster_visibility",
-					"created_at",
-					"life_stage",
-				],
-				orderBy: "created_at",
-				orderDirection: "asc",
-				checkOffline: true,
-			});
-		},
-		enabled: showPreview,
-	});
-
-	const {
-		data: groupsData = [],
-		isLoading: isLoadingGroups,
-		isError: isErrorGroups,
-		error: groupsError,
-	} = useQuery({
-		queryKey: ["fosters-needed-groups", user.id, profile.organization_id],
-		queryFn: async () => {
-			return fetchGroups(profile.organization_id, {
-				fields: [
-					"id",
-					"name",
-					"description",
-					"animal_ids",
-					"priority",
-					"group_photos",
-					"created_at",
-				],
-				orderBy: "created_at",
-				orderDirection: "asc",
-				checkOffline: true,
-			});
-		},
-		enabled: showPreview,
-	});
-
-	const animalsData = useMemo(
-		() => filterAnimalsForFostersNeededList(allAnimals),
-		[allAnimals]
-	);
-
-	const animalMapById = useMemo(
-		() => buildAnimalMapByGroupMembership(allAnimals),
-		[allAnimals]
-	);
-
-	const groupsWithVisibility = useMemo(
-		() => buildGroupsWithFosterVisibility(groupsData, animalMapById),
-		[groupsData, animalMapById]
-	);
-
-	const allItemIds = useMemo(() => {
-		const animalIds = animalsData.map((a) => a.id);
-		const groupIds = groupsData.map((g) => g.id);
-		return { animalIds, groupIds };
-	}, [animalsData, groupsData]);
-
-	const { data: pendingRequestsMap, refetch: refetchPendingRequests } =
-		useQuery<Map<string, FosterRequest>>({
-			queryKey: [
-				"pending-requests-batch",
-				user.id,
-				profile.organization_id,
-				allItemIds,
-			],
-			queryFn: async () => {
-				return fetchPendingRequestsForItems(
-					allItemIds.animalIds,
-					allItemIds.groupIds,
-					user.id,
-					profile.organization_id
-				);
-			},
-			enabled: showPreview,
-		});
-
-	const animalDataMap = useMemo(
-		() => buildFostersNeededAnimalDataMap(allAnimals),
-		[allAnimals]
-	);
-
-	const combinedItems = useMemo(
-		() =>
-			combineAndSortFostersNeededItems(
-				animalsData,
-				groupsWithVisibility,
-				animalMapById,
-				DEFAULT_FILTERS,
-				""
-			),
-		[animalsData, groupsWithVisibility, animalMapById]
-	);
+		combinedItems, animalDataMap, requests, pendingRequestsMap, isLoading, isRefetching,
+		isError, error, incomplete, handleRefetch, handleCancelRequest, cancelDialog,
+	} = useFosterAvailability(DEFAULT_FILTERS, "", showPreview);
 
 	const carouselItems = useMemo(
 		() => combinedItems.slice(0, CAROUSEL_MAX_ITEMS),
@@ -247,74 +119,48 @@ export default function FosterUsPreview() {
 		return () => ro.disconnect();
 	}, [carouselItems.length, moreBeyondCarousel, updateScrollHint]);
 
-	const isLoading = isLoadingAnimals || isLoadingGroups;
-	const isError = isErrorAnimals || isErrorGroups;
-	const error = animalsError || groupsError;
-
-	const handleCancelRequest = useCallback(
-		async (requestId: string, name: string) => {
-			setCancelTarget({ requestId, name });
-			setCancelDialogOpen(true);
-		},
-		[]
-	);
-
-	const handleConfirmCancel = async (message: string) => {
-		if (!cancelTarget) return;
-
-		await cancelFosterRequest(
-			cancelTarget.requestId,
-			profile.organization_id,
-			message
-		);
-
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-all-animals"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["fosters-needed-groups"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["pending-requests", user.id, profile.organization_id],
-		});
-		await refetchPendingRequests();
-	};
-
 	if (!showPreview) {
 		return null;
 	}
 
 	return (
 		<div className="mb-6">
-			<div className="flex items-center justify-between gap-3 mb-4">
-				<h2 className="text-2xl sm:text-3xl font-semibold text-gray-900">
+			<div className="flex items-center justify-between gap-3 mb-2">
+				<h2 className="text-lg sm:text-xl font-semibold text-[#183D47]">
 					Foster us!
 				</h2>
-				{combinedItems.length > 0 && (
+				{!isError && combinedItems.length > 0 && (
 					<Link
 						to="/fosters-needed"
-						className="text-sm text-pink-600 hover:text-pink-700 hover:underline font-medium shrink-0"
+						className="inline-flex min-h-11 items-center text-sm underline underline-offset-4 font-medium shrink-0"
 					>
 						View more
 					</Link>
 				)}
 			</div>
 
+			{!isCoordinator && (
+				<RequestStatus busy={requests.isFetching} unavailable={requests.isError || requests.isPaused}
+					retry={() => void requests.refetch()} />
+			)}
+			{incomplete && <IncompleteAvailability retry={handleRefetch} busy={isRefetching} />}
 			{isLoading && (
 				<LoadingSpinner message="Loading foster opportunities..." />
 			)}
 
 			{!isLoading && isError && (
-				<p className="text-sm text-red-700">
+				<div role="alert" className="text-sm text-red-700">
 					{error instanceof Error
 						? error.message
 						: "Unable to load foster opportunities right now."}
-				</p>
+					<button type="button" onClick={handleRefetch} disabled={isRefetching}
+						className="block min-h-11 font-semibold underline">Retry availability</button>
+				</div>
 			)}
 
-			{!isLoading && !isError && combinedItems.length === 0 && (
+			{!isLoading && !isError && !incomplete && combinedItems.length === 0 && (
 				<p className="text-sm text-gray-600">
-					All animals are cared for right now — check back soon!
+					No foster opportunities are listed right now.
 				</p>
 			)}
 
@@ -351,7 +197,7 @@ export default function FosterUsPreview() {
 								<Link
 									to="/fosters-needed"
 									aria-label={`View ${moreBeyondCarousel} more foster opportunities on Fosters Needed`}
-									className="shrink-0 snap-start self-center whitespace-nowrap py-2 text-sm font-semibold text-pink-600 hover:text-pink-700 hover:underline"
+									className="shrink-0 snap-start self-center whitespace-nowrap py-2 text-sm font-semibold text-[#183D47] hover:text-[#183D47] hover:underline"
 								>
 									+ {moreBeyondCarousel} more
 								</Link>
@@ -367,17 +213,7 @@ export default function FosterUsPreview() {
 				</div>
 			)}
 
-			{cancelTarget && (
-				<CancelRequestDialog
-					isOpen={cancelDialogOpen}
-					onClose={() => {
-						setCancelDialogOpen(false);
-						setCancelTarget(null);
-					}}
-					onConfirm={handleConfirmCancel}
-					animalOrGroupName={cancelTarget.name}
-				/>
-			)}
+			{cancelDialog && <CancelRequestDialog {...cancelDialog} />}
 		</div>
 	);
 }

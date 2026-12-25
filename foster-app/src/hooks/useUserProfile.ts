@@ -38,15 +38,18 @@ export function useUserProfile(authState: AuthState): ProfileState {
 			if (authState.status !== "authenticated") return null;
 
 			try {
-				// Fetch profile with organization name via join
+				// household_capacity also links profiles to organizations. Select the
+				// direct membership FK so PostgREST does not reject an ambiguous embed.
 				const { data, error } = await supabase
 					.from("profiles")
-					.select("role, organization_id, organizations(name)")
+					.select("role, organization_id, organizations!organization_id(name)")
 					.eq("id", authState.user.id)
 					.single();
 
-				if (error) {
-					console.error("Error fetching profile:", error);
+				if (error || !data ||
+					(data.role !== "coordinator" && data.role !== "foster") ||
+					typeof data.organization_id !== "string" || !data.organization_id.trim()
+				) {
 					return null;
 				}
 
@@ -65,8 +68,7 @@ export function useUserProfile(authState: AuthState): ProfileState {
 					organization_id: data.organization_id,
 					organization_name: organizationName,
 				} as UserProfile;
-			} catch (err) {
-				console.error("Error fetching profile:", err);
+			} catch {
 				return null;
 			}
 		},

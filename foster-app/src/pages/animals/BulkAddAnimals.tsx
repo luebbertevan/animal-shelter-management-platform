@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useIntakeSignal } from "../../hooks/useIntakeSignal";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
@@ -11,6 +12,7 @@ import ErrorMessage from "../../components/ui/ErrorMessage";
 
 export default function BulkAddAnimals() {
 	const navigate = useNavigate();
+	const intakeSignal = useIntakeSignal();
 	const { user, profile, isCoordinator } = useProtectedAuth();
 
 	const {
@@ -25,7 +27,7 @@ export default function BulkAddAnimals() {
 
 	const [loading, setLoading] = useState(false);
 	const [submitError, setSubmitError] = useState<string | null>(null);
-	const [successMessage, setSuccessMessage] = useState<string | null>(null);
+	const submitting = useRef(false);
 
 	if (!isCoordinator) {
 		navigate("/animals", { replace: true });
@@ -34,6 +36,7 @@ export default function BulkAddAnimals() {
 
 	const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
+		if (submitting.current) return;
 		setSubmitError(null);
 
 		if (rows.length === 0) {
@@ -43,35 +46,18 @@ export default function BulkAddAnimals() {
 			return;
 		}
 
+		submitting.current = true;
 		setLoading(true);
 
 		try {
 			checkOfflineAndThrow();
 
-			const result = await bulkCreateAnimals(rows, {
+			await bulkCreateAnimals(rows, {
 				organizationId: profile.organization_id,
 				createdBy: user.id,
-			});
+			}, intakeSignal());
 
-			if (result.failedCount > 0 && result.createdIds.length > 0) {
-				setSubmitError(
-					`${result.failedCount} animal(s) failed to create. ${result.createdIds.length} created successfully.`
-				);
-			} else if (
-				result.failedCount > 0 &&
-				result.createdIds.length === 0
-			) {
-				setSubmitError(
-					"All animals failed to create. Please try again."
-				);
-			} else {
-				setSuccessMessage(
-					`${result.createdIds.length} animal${result.createdIds.length !== 1 ? "s" : ""} created successfully!`
-				);
-				setTimeout(() => {
-					navigate("/animals", { replace: true });
-				}, 1500);
-			}
+			navigate("/animals", { replace: true });
 		} catch (err) {
 			console.error("Error creating animals:", err);
 			setSubmitError(
@@ -80,7 +66,7 @@ export default function BulkAddAnimals() {
 					"Failed to create animals. Please try again."
 				)
 			);
-		} finally {
+			submitting.current = false;
 			setLoading(false);
 		}
 	};
@@ -88,9 +74,9 @@ export default function BulkAddAnimals() {
 	return (
 		<div className="min-h-screen p-4 bg-gray-50">
 			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-md p-6">
-					<div className="flex items-center justify-between mb-6">
-						<h1 className="text-2xl font-bold text-gray-900 whitespace-nowrap">
+				<div className="bg-white rounded-lg shadow-md p-3 sm:p-6">
+					<div className="flex flex-wrap gap-2 items-center justify-between mb-6">
+						<h1 className="text-xl sm:text-2xl font-bold text-gray-900">
 							Bulk Add Animals
 						</h1>
 						<div className="flex items-center gap-2">
@@ -119,13 +105,7 @@ export default function BulkAddAnimals() {
 						/>
 
 						{submitError && (
-							<ErrorMessage>{submitError}</ErrorMessage>
-						)}
-
-						{successMessage && (
-							<div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-md text-sm">
-								{successMessage}
-							</div>
+							<div role="alert"><ErrorMessage>{submitError}</ErrorMessage></div>
 						)}
 
 						<div className="flex gap-4">

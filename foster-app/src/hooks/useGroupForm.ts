@@ -55,6 +55,7 @@ export function useGroupForm(
 	const [selectedAnimalIds, setSelectedAnimalIds] = useState<string[]>(
 		initialGroup?.animal_ids || []
 	);
+	const [manualVisibility, setManualVisibility] = useState(false);
 	const [errors, setErrors] = useState<Record<string, string>>({});
 
 	// Track if we've initialized from initialGroup (to handle async loading)
@@ -127,7 +128,7 @@ export function useGroupForm(
 		setStagedStatusForAllState(status);
 
 		// Sync visibility from status unless user explicitly chose "Select..." for visibility
-		if (!visibilityExplicitlyCleared) {
+		if (!manualVisibility && !visibilityExplicitlyCleared) {
 			setStagedFosterVisibilityForAllState(visibility);
 			setStagedFosterVisibilityChanges((prev) => {
 				const newMap = new Map(prev);
@@ -151,6 +152,8 @@ export function useGroupForm(
 	const setStagedFosterVisibilityForAll = (
 		visibility: FosterVisibility | ""
 	) => {
+		// Status changes must respect a coordinator’s explicit publication choice.
+		setManualVisibility(visibility !== "");
 		if (visibility === "") {
 			setStagedFosterVisibilityForAllState("");
 			setStagedFosterVisibilityChanges(new Map());

@@ -1,7 +1,9 @@
+import { useMembershipSave } from "../../hooks/useMembershipSave";
+import type { PlacementChoice } from "../../lib/groupDraft";
 import { useState, useMemo } from "react";
 import type { FormEvent } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import { useProtectedAuth } from "../../hooks/useProtectedAuth";
 import { useGroupForm } from "../../hooks/useGroupForm";
@@ -9,21 +11,18 @@ import type { Animal, AnimalStatus, FosterVisibility } from "../../types";
 import GroupForm from "../../components/animals/GroupForm";
 import Button from "../../components/ui/Button";
 import ConfirmModal from "../../components/ui/ConfirmModal";
-import { getErrorMessage, checkOfflineAndThrow } from "../../lib/errorUtils";
+import { getErrorMessage } from "../../lib/errorUtils";
 import { fetchAnimals, fetchAnimalsCount, fetchAnimalsByIds } from "../../lib/animalQueries";
-import { createGroup } from "../../lib/groupQueries";
-import { assignGroupToFoster, unassignAnimalsWithOneMessage } from "../../lib/assignmentUtils";
 import AssignmentConfirmationDialog from "../../components/animals/AssignmentConfirmationDialog";
 import UnassignmentDialog from "../../components/animals/UnassignmentDialog";
 import { fetchFosterById } from "../../lib/fosterQueries";
-import { uploadGroupPhoto } from "../../lib/photoUtils";
 import {
 	getGroupFormMessageState,
 	getVisibilityConflictSubmitError,
 } from "../../lib/groupUtils";
 import { isDeceasedOrEuthanized } from "../../lib/metadataUtils";
 import {
-	bulkCreateAnimals,
+	bulkInserts,
 	getBulkCreateGroupDefaults,
 } from "../../lib/bulkAnimalUtils";
 import { useBulkAddRows } from "../../hooks/useBulkAddRows";
@@ -31,13 +30,12 @@ import { useGroupFormPriorityAndVisibility } from "../../hooks/useGroupFormPrior
 import { useGroupFormDuplicateCheck } from "../../hooks/useGroupFormDuplicateCheck";
 import { useEmptyGroupConfirm } from "../../hooks/useEmptyGroupConfirm";
 import { needsAllAnimalsForGroupForm } from "../../lib/filterUtils";
-import type { TimestampedPhoto } from "../../types";
 import type { AnimalFilters } from "../../components/animals/AnimalFilters";
 import { PAGE_SIZES } from "../../lib/paginationConfig";
 
 export default function NewGroup() {
 	const navigate = useNavigate();
-	const queryClient = useQueryClient();
+	const membership = useMembershipSave();
 	const { user, profile } = useProtectedAuth();
 
 	const [visibilityExplicitlyCleared, setVisibilityExplicitlyCleared] =
@@ -71,13 +69,10 @@ export default function NewGroup() {
 		maxRows: bulkMaxRows,
 	} = useBulkAddRows();
 
+	const [sharedStage, setSharedStage] = useState("");
 	const [loading, setLoading] = useState(false);
 	const [submitError, setSubmitError] = useState<string | null>(null);
-	const [successMessage, setSuccessMessage] = useState<string | null>(null);
 	const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
-	const [photoUploadError, setPhotoUploadError] = useState<string | null>(
-		null
-	);
 
 	// Search and filter state for animal selection
 	const [animalSearchTerm, setAnimalSearchTerm] = useState("");
@@ -139,7 +134,7 @@ export default function NewGroup() {
 		isError: isErrorAnimals,
 	} = useQuery<Animal[], Error>({
 		queryKey: [
-			"animals",
+			"membership-candidates",
 			user.id,
 			profile.organization_id,
 			needsAllAnimals ? "all" : animalPage,
@@ -158,8 +153,10 @@ export default function NewGroup() {
 					"photos",
 					"date_of_birth",
 					"group_id",
+					"updated_at",
 					"foster_visibility",
 					"life_stage",
+					"current_foster_id",
 				],
 				orderBy: "created_at",
 				orderDirection:
@@ -185,7 +182,8 @@ export default function NewGroup() {
 					const { data: groups, error: groupsError } = await supabase
 						.from("animal_groups")
 						.select("id, name")
-						.in("id", groupIds);
+						.in("id", groupIds)
+						.eq("organization_id", profile.organization_id);
 
 					if (groupsError) {
 						console.error("Error fetching groups:", groupsError);
@@ -344,6 +342,7 @@ export default function NewGroup() {
 	});
 
 	const {
+		selections,
 		duplicateModal,
 		handleAnimalSelection,
 		handleMoveToNew,
@@ -352,7 +351,6 @@ export default function NewGroup() {
 		selectedAnimalIds,
 		toggleAnimalSelection,
 		animals,
-		organizationId: profile.organization_id,
 	});
 
 	// Distinct fosters for modal buttons (from animals)
@@ -368,7 +366,7 @@ export default function NewGroup() {
 		}));
 	}, [addChoiceModal]);
 
-	// Add-choice: assign group to [foster] — unassign animals with other fosters, then create group + assignGroupToFoster
+	// Add-choice: assign group to [foster] — unassign animals with other fosters, then save the group and placement
 	const handleAddChoiceAssignGroupToFoster = (fosterId: string, fosterName: string) => {
 		if (!addChoiceModal) return;
 		const animalsToUnassign = addChoiceModal.animals.filter(
@@ -417,140 +415,56 @@ export default function NewGroup() {
 		setAddChoiceModal(null);
 	};
 
-	// Add-choice: step 1 — unassign animals from their current fosters; on confirm run unassigns then show assignment dialog
+	// Collect decisions without writing or sending anything between dialogs.
 	const handleAddChoiceUnassignFirstConfirm = async (
-		newStatus: AnimalStatus,
-		newVisibility: FosterVisibility,
-		message: string,
-		includeTag: boolean,
-		notifyFoster: boolean
+		status: AnimalStatus, visibility: FosterVisibility, message: string, tag: boolean, notify: boolean
 	) => {
-		if (!addChoicePendingAssign || addChoicePendingAssign.unassignQueue.length === 0) return;
-		setSubmitError(null);
-		try {
-			const current = addChoicePendingAssign.unassignQueue[0];
-			await unassignAnimalsWithOneMessage(
-				current.animals.map((a) => a.id),
-				current.fosterId,
-				profile.organization_id,
-				newStatus,
-				newVisibility,
-				message,
-				includeTag,
-				notifyFoster
-			);
-			await queryClient.invalidateQueries({ queryKey: ["foster", current.fosterId] });
-			setAddChoicePendingAssign((prev) =>
-				prev ? { ...prev, unassignQueue: prev.unassignQueue.slice(1) } : null
-			);
-		} catch (err) {
-			setSubmitError(
-				getErrorMessage(err, "Failed to unassign. Please try again.")
-			);
-		}
+		const current = addChoicePendingAssign?.unassignQueue[0];
+		if (!current) return;
+		membership.stageRelease({
+			foster: current.fosterId, ids: current.animals.map(a => a.id),
+			status, visibility, message, tag, notify,
+		});
+		setAddChoicePendingAssign(prev => prev && { ...prev, unassignQueue: prev.unassignQueue.slice(1) });
 	};
 
-	// Add-choice assignment confirm (step 2): create group + assignGroupToFoster; unassigns already done in step 1
-	const handleAddChoiceAssignmentConfirm = async (
-		message: string,
-		includeTag: boolean,
-		notifyFoster: boolean
-	) => {
+	const handleAddChoiceAssignmentConfirm = async (message: string, tag: boolean, notify: boolean) => {
 		if (!addChoicePendingAssign) return;
-		setSubmitError(null);
-		try {
-			const groupId = await performSubmit({ skipNavigateAndReturnId: true });
-			if (!groupId) {
-				setSubmitError("Group was created but could not complete assignment.");
-				return;
-			}
-			await assignGroupToFoster(
-				groupId,
-				addChoicePendingAssign.fosterId,
-				profile.organization_id,
-				message,
-				includeTag,
-				notifyFoster,
-				(stagedStatusForAll as AnimalStatus) || "in_foster",
-				(stagedFosterVisibilityForAll as FosterVisibility) || "not_visible"
-			);
-			queryClient.invalidateQueries({
-				queryKey: ["groups", user.id, profile.organization_id],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["foster", addChoicePendingAssign.fosterId],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["group-animals", user.id, profile.organization_id],
-			});
-			setAddChoicePendingAssign(null);
-			setSuccessMessage("Group created and assigned successfully!");
-			setTimeout(() => navigate(`/groups/${groupId}`, { replace: true }), 1500);
-		} catch (err) {
-			setSubmitError(
-				getErrorMessage(err, "Failed to create or assign group. Please try again.")
-			);
-		}
+		await performSubmit({
+			foster: addChoicePendingAssign.fosterId, message, tag, notify,
+			status: stagedStatusForAll || "in_foster",
+			visibility: stagedFosterVisibilityForAll || "not_visible",
+		});
 	};
 
-	// Add-choice unassign-all confirm: unassign each foster's animals (one message per foster), then create group
 	const handleAddChoiceUnassignAllConfirm = async (
-		newStatus: AnimalStatus,
-		newVisibility: FosterVisibility,
-		message: string,
-		includeTag: boolean,
-		notifyFoster: boolean
+		status: AnimalStatus, visibility: FosterVisibility, message: string, tag: boolean, notify: boolean
 	) => {
-		if (
-			!addChoicePendingUnassignAll ||
-			addChoicePendingUnassignAll.unassignQueue.length === 0
-		) {
-			return;
-		}
-		setSubmitError(null);
-		try {
-			// Take the current foster at the front of the queue
-			const current = addChoicePendingUnassignAll.unassignQueue[0];
-			await unassignAnimalsWithOneMessage(
-				current.animals.map((a) => a.id),
-				current.fosterId,
-				profile.organization_id,
-				newStatus,
-				newVisibility,
-				message,
-				includeTag,
-				notifyFoster
-			);
-			await queryClient.invalidateQueries({
-				queryKey: ["foster", current.fosterId],
-			});
-
-			// Advance the queue
-			setAddChoicePendingUnassignAll((prev) => {
-				if (!prev) return null;
-				const remaining = prev.unassignQueue.slice(1);
-				if (remaining.length === 0) {
-					return null;
-				}
-				return { ...prev, unassignQueue: remaining };
-			});
-
-			// If that was the last foster, create the group and refresh group queries
-			if (addChoicePendingUnassignAll.unassignQueue.length === 1) {
-				await performSubmit({});
-				queryClient.invalidateQueries({
-					queryKey: ["groups", user.id, profile.organization_id],
-				});
-			}
-		} catch (err) {
-			setSubmitError(
-				getErrorMessage(err, "Failed to unassign or create group. Please try again.")
-			);
+		const current = addChoicePendingUnassignAll?.unassignQueue[0];
+		if (!current || !addChoicePendingUnassignAll) return;
+		const remaining = addChoicePendingUnassignAll.unassignQueue.slice(1);
+		membership.stageRelease({
+			foster: current.fosterId, ids: current.animals.map(a => a.id),
+			status, visibility, message, tag, notify,
+		});
+		if (remaining.length) {
+			setAddChoicePendingUnassignAll({ ...addChoicePendingUnassignAll, unassignQueue: remaining });
+		} else {
+			await performSubmit();
 		}
 	};
 
 	const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
+		try {
+			await reviewChanges();
+		} catch (err) {
+			setSubmitError(getErrorMessage(err, "Could not review the selected animals. Retry before saving."));
+		}
+	};
+
+	const reviewChanges = async () => {
+		membership.resetReleases();
 		setSubmitError(null);
 
 		const visibilityError = getVisibilityConflictSubmitError(
@@ -603,352 +517,47 @@ export default function NewGroup() {
 		// Check for empty group and show confirmation modal
 		if (selectedAnimalIds.length === 0 && bulkAddRows.length === 0) {
 			requestEmptyGroupConfirm(() => {
-				void performSubmit({});
+				void performSubmit();
 			});
 			return;
 		}
 
 		// Proceed with submission
-		await performSubmit({});
+		await performSubmit();
 	};
 
 	// Perform the actual group creation
-	type PerformSubmitOptions = { skipNavigateAndReturnId?: boolean };
-	const performSubmit = async (
-		options: PerformSubmitOptions = {}
-	): Promise<string | void> => {
-		const { skipNavigateAndReturnId = false } = options;
+	const performSubmit = async (assignment?: PlacementChoice) => {
 		setLoading(true);
-
+		setSubmitError(null);
 		try {
-			checkOfflineAndThrow();
-
-			// Check if any selected animals are in other groups and remove them
-			// This handles the "Move to new" scenario
-			if (selectedAnimalIds.length > 0) {
-				// Get current group_id for animals being added
-				const { data: animalsToAdd, error: fetchError } = await supabase
-					.from("animals")
-					.select("id, group_id")
-					.in("id", selectedAnimalIds)
-					.eq("organization_id", profile.organization_id);
-
-				if (fetchError) {
-					console.error("Error fetching animals to add:", fetchError);
-				} else if (animalsToAdd) {
-					// Find animals that are in other groups
-					const animalsInOtherGroups = animalsToAdd.filter(
-						(a) => a.group_id !== null
-					);
-
-					// Remove these animals from their old groups
-					if (animalsInOtherGroups.length > 0) {
-						const oldGroupIds = [
-							...new Set(
-								animalsInOtherGroups
-									.map((a) => a.group_id)
-									.filter((gid): gid is string => !!gid)
-							),
-						];
-
-						// Update each old group to remove the animal from animal_ids
-						for (const oldGroupId of oldGroupIds) {
-							const { data: oldGroup } = await supabase
-								.from("animal_groups")
-								.select("animal_ids")
-								.eq("id", oldGroupId)
-								.eq("organization_id", profile.organization_id)
-								.single();
-
-							if (oldGroup && oldGroup.animal_ids) {
-								const updatedAnimalIds = (
-									oldGroup.animal_ids as string[]
-								).filter(
-									(aid) =>
-										!animalsInOtherGroups
-											.map((a) => a.id)
-											.includes(aid)
-								);
-
-								await supabase
-									.from("animal_groups")
-									.update({ animal_ids: updatedAnimalIds })
-									.eq("id", oldGroupId)
-									.eq(
-										"organization_id",
-										profile.organization_id
-									);
-							}
-						}
-					}
-				}
-			}
-
-			// Create bulk-add animals if any
-			let bulkCreatedIds: string[] = [];
-			if (bulkAddRows.length > 0) {
-				const onlyBulkAdd = selectedAnimalIds.length === 0;
-				const defaults = getBulkCreateGroupDefaults(
-					onlyBulkAdd,
-					stagedStatusForAll,
-					stagedFosterVisibilityForAll,
-					messageState
-				);
-				const result = await bulkCreateAnimals(bulkAddRows, {
-					organizationId: profile.organization_id,
-					createdBy: user.id,
-					...defaults,
-				});
-				bulkCreatedIds = result.createdIds;
-				if (result.failedCount > 0) {
-					setSubmitError(
-						`${result.failedCount} animal(s) failed to create. ${bulkCreatedIds.length} created successfully.`
-					);
-				}
-			}
-
-			const allAnimalIds = [
-				...selectedAnimalIds,
-				...bulkCreatedIds,
-			];
-
-			// Auto-fill name with "Group of #" if no name provided
-			const groupName =
-				formState.name.trim() || `Group of ${allAnimalIds.length}`;
-
-			// Create the group
-			const newGroup = await createGroup(profile.organization_id, {
-				name: groupName,
-				description: formState.description.trim() || null,
-				animal_ids: allAnimalIds,
-				priority: formState.priority,
-				created_by: user.id,
-			});
-
-			// Animal created successfully - now upload photos if any
-			const groupId = newGroup.id;
-			const photoMetadata: TimestampedPhoto[] = [];
-
-			if (selectedPhotos.length > 0) {
-				setPhotoUploadError(null);
-
-				try {
-					// Upload all photos in parallel
-					const uploadResults = await Promise.allSettled(
-						selectedPhotos.map(
-							async (
-								file
-							): Promise<{
-								success: boolean;
-								url?: string;
-								uploaded_at?: string;
-								uploaded_by?: string;
-								error?: string;
-							}> => {
-								try {
-									const photoUrl = await uploadGroupPhoto(
-										file,
-										profile.organization_id,
-										groupId
-									);
-									return {
-										success: true,
-										url: photoUrl,
-										uploaded_at: new Date().toISOString(),
-										uploaded_by: user.id,
-									};
-								} catch (err) {
-									console.error(
-										"Error uploading photo:",
-										err
-									);
-									return {
-										success: false,
-										error:
-											err instanceof Error
-												? err.message
-												: "Unknown error",
-									};
-								}
-							}
-						)
-					);
-
-					// Process upload results
-					const successfulUploads: TimestampedPhoto[] = uploadResults
-						.filter(
-							(result) =>
-								result.status === "fulfilled" &&
-								result.value.success
-						)
-						.map((result) => {
-							const value = (
-								result as PromiseFulfilledResult<{
-									success: true;
-									url: string;
-									uploaded_at: string;
-									uploaded_by: string;
-								}>
-							).value;
-							// Extract only the fields needed for photo metadata
-							return {
-								url: value.url,
-								uploaded_at: value.uploaded_at,
-								uploaded_by: value.uploaded_by,
-							};
-						});
-
-					const failedUploads = uploadResults.filter(
-						(result) =>
-							result.status === "rejected" ||
-							(result.status === "fulfilled" &&
-								!result.value.success)
-					).length;
-
-					photoMetadata.push(...successfulUploads);
-
-					// Update group with photo metadata
-					if (photoMetadata.length > 0) {
-						const { error: updateError } = await supabase
-							.from("animal_groups")
-							.update({ group_photos: photoMetadata })
-							.eq("id", groupId);
-
-						if (updateError) {
-							console.error(
-								"Error updating group with photos:",
-								updateError
-							);
-							// Don't fail the whole operation - photos are uploaded even if metadata update fails
-						}
-					}
-
-					// Show appropriate messages based on upload results
-					if (failedUploads === selectedPhotos.length) {
-						// All photos failed
-						setPhotoUploadError(
-							`Group created successfully, but all ${failedUploads} photo${
-								failedUploads !== 1 ? "s" : ""
-							} failed to upload. You can add photos later via the edit form.`
-						);
-					} else if (failedUploads > 0) {
-						// Some photos failed
-						setPhotoUploadError(
-							`Group created successfully. ${failedUploads} photo${
-								failedUploads !== 1 ? "s" : ""
-							} failed to upload, but ${
-								successfulUploads.length
-							} photo${
-								successfulUploads.length !== 1 ? "s" : ""
-							} uploaded successfully.`
-						);
-					}
-				} catch (err) {
-					console.error("Error uploading photos:", err);
-					setPhotoUploadError(
-						"Group created successfully, but photo upload failed. "
-					);
-				}
-			}
-
-			// Apply staged changes to existing selected animals: status and foster_visibility
-			const animalUpdates: Record<string, unknown>[] = [];
-
-			selectedAnimalIds.forEach((animalId) => {
-				const update: Record<string, unknown> = {
-					group_id: newGroup.id,
-				};
-
-				const stagedStatus = stagedStatusChanges.get(animalId);
-				if (stagedStatus) {
-					update.status = stagedStatus;
-				}
-
-				const stagedVisibility =
-					(stagedFosterVisibilityChanges.get(animalId) ??
-						stagedFosterVisibilityForAll) ||
-					undefined;
-				if (stagedVisibility) {
-					update.foster_visibility = stagedVisibility;
-				}
-
-				animalUpdates.push({ id: animalId, ...update });
-			});
-
-			// Also set group_id for bulk-created animals
-			bulkCreatedIds.forEach((animalId) => {
-				animalUpdates.push({ id: animalId, group_id: newGroup.id });
-			});
-
-			const updatePromises = animalUpdates.map((update) => {
-				const { id, ...updateData } = update;
-				return supabase
-					.from("animals")
-					.update(updateData)
-					.eq("id", id)
-					.eq("organization_id", profile.organization_id);
-			});
-
-			const updateResults = await Promise.all(updatePromises);
-			const updateError = updateResults.find(
-				(result) => result.error
-			)?.error;
-
-			if (updateError) {
-				console.error(
-					"Error updating animals with group_id:",
-					updateError
-				);
-				// Note: Group was created successfully, but animals weren't updated
-				// This is a partial success - we should still show success but warn user
-				setSubmitError(
-					"Group was created, but failed to update animals. Please manually assign animals to the group."
-				);
-			} else if (skipNavigateAndReturnId) {
-				return newGroup.id;
-			} else {
-				setSuccessMessage("Group created successfully!");
-
-				// Redirect to group detail page after a brief delay
-				setTimeout(() => {
-					navigate(`/groups/${newGroup.id}`, {
-						replace: true,
-					});
-				}, 1500);
-			}
-		} catch (err) {
-			console.error("Unexpected error:", err);
-			setSubmitError(
-				getErrorMessage(
-					err,
-					"An unexpected error occurred. Please try again."
-				)
+			const defaults = getBulkCreateGroupDefaults(
+				selectedAnimalIds.length === 0, stagedStatusForAll, stagedFosterVisibilityForAll, messageState
 			);
-		} finally {
+			await membership.save({
+				fields: formState, selected: selectedAnimalIds, selections: selections.current,
+				files: selectedPhotos, assignment,
+				status: stagedStatusForAll, visibility: stagedFosterVisibilityForAll,
+				intake: bulkInserts(bulkAddRows, {
+					organizationId: profile.organization_id, createdBy: user.id, sharedStage, ...defaults,
+				}),
+			});
+		} catch (err) {
+			const message = getErrorMessage(err, "Could not save this group.");
+			setSubmitError(message);
 			setLoading(false);
 		}
 	};
 
 	return (
-		<div className="min-h-screen p-4 bg-gray-50">
-			<div className="max-w-4xl mx-auto">
-				<div className="bg-white rounded-lg shadow-md p-6">
-					<div className="flex items-center justify-between mb-6">
-						<h1 className="text-2xl font-bold text-gray-900">
-							Create New Group
-						</h1>
-						<div className="flex items-center gap-2">
-							<Button
-								type="button"
-								variant="outline"
-								onClick={() => navigate("/groups")}
-								className="w-auto py-1 px-2 text-sm whitespace-nowrap"
-							>
-								Cancel
-							</Button>
-						</div>
+		<div className="min-h-screen bg-[#FCFAF6] p-3 text-[#183D47] sm:p-5">
+			<div className="mx-auto max-w-4xl">
+				<div>
+					<div className="mb-3 flex items-center justify-between">
+						<h1 className="border-l-4 border-[#EAA977] pl-3 text-2xl font-bold">New group</h1>
+						<button type="button" disabled={loading} onClick={() => navigate("/groups")}
+							className="min-h-11 px-2 font-semibold underline underline-offset-4">Cancel</button>
 					</div>
-
 					<GroupForm
 						formState={formState}
 						setName={setName}
@@ -990,13 +599,14 @@ export default function NewGroup() {
 							messageState.sharedFosterVisibilityFromCurrentOnly
 						}
 						onPhotosChange={setSelectedPhotos}
-						photoError={photoUploadError}
+						photoError={null}
 						onSubmit={handleSubmit}
 						loading={loading}
 						submitError={submitError}
-						successMessage={successMessage}
+						successMessage={null}
 						submitButtonText="Create Group"
 						// Bulk add props
+						sharedStage={{ value: sharedStage, change: setSharedStage }}
 						bulkAddRows={bulkAddRows}
 						onBulkAddRow={bulkAddRow}
 						onBulkRemoveRow={bulkRemoveRow}
@@ -1034,7 +644,7 @@ export default function NewGroup() {
 						/>
 						<div className="fixed inset-0 z-50 flex items-center justify-center p-4">
 							<div
-								className="bg-white rounded-lg shadow-xl max-w-md w-full p-6"
+								className="bg-white rounded-lg shadow-xl max-w-md w-full p-4 sm:p-6 max-h-[90dvh] overflow-y-auto break-words"
 								onClick={(e) => e.stopPropagation()}
 							>
 								<h3 className="text-lg font-semibold text-gray-900 mb-2">
@@ -1088,6 +698,7 @@ export default function NewGroup() {
 					<UnassignmentDialog
 						isOpen={true}
 						onClose={() => setAddChoicePendingAssign(null)}
+						key={addChoicePendingAssign.unassignQueue[0].fosterId}
 						onConfirm={handleAddChoiceUnassignFirstConfirm}
 						fosterName={addChoicePendingAssign.unassignQueue[0].fosterName}
 						animalOrGroupName={
@@ -1113,6 +724,7 @@ export default function NewGroup() {
 						isOpen={true}
 						onClose={() => setAddChoicePendingAssign(null)}
 						onConfirm={handleAddChoiceAssignmentConfirm}
+						error={submitError}
 						fosterName={addChoicePendingAssign.fosterName}
 						animalOrGroupName={`Group of ${selectedAnimalIds.length + bulkAddRows.length}`}
 						isGroup={true}
@@ -1138,6 +750,8 @@ export default function NewGroup() {
 					<UnassignmentDialog
 						isOpen={true}
 						onClose={() => setAddChoicePendingUnassignAll(null)}
+						error={submitError}
+						key={addChoicePendingUnassignAll.unassignQueue[0].fosterId}
 						onConfirm={handleAddChoiceUnassignAllConfirm}
 						fosterName={
 							addChoicePendingUnassignAll.unassignQueue[0].fosterName
