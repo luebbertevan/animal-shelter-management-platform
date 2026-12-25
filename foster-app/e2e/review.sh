@@ -7,7 +7,14 @@ for tool in git docker bun node npm tar; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 node -e 'if (+process.versions.node.split(".")[0] < 24) throw Error("Use Node 24 or newer")'
-if [[ -n "${CI:-}" || ! -t 1 ]]; then echo "Start from an interactive terminal." >&2; exit 1; fi
+if [[ "${GITHUB_ACTIONS:-}" == true && "${CI:-}" == true ]]; then
+  review=no
+elif [[ -z "${CI:-}" && -t 1 ]]; then
+  review=yes
+else
+  echo "Start from an interactive terminal." >&2
+  exit 1
+fi
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" in
   unix://*) ;;
   *) echo "Choose a local Docker context." >&2; exit 1 ;;
@@ -40,7 +47,8 @@ fs.writeFileSync(file, config);
 fs.writeFileSync("review-id", id);
 JS
 # Bind published ports to this machine. Never stop a different project.
-network="$(docker network create --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$(cat review-id)")"
+network="$(cat review-id)"
+docker network create --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 "$network" >/dev/null
 trap '"$cli" stop >/dev/null || echo "Check the temporary project in $work/stack"' EXIT
 "$cli" start --network-id "$network" -x studio,imgproxy,edge-runtime,logflare,vector,supavisor >/dev/null
-"$cli" status -o json | FOSTY_DISPOSABLE=yes FOSTY_OWNER_REVIEW=yes node "$work/foster-app/e2e/local-supabase.cjs"
+"$cli" status -o json | FOSTY_DISPOSABLE=yes FOSTY_OWNER_REVIEW="$review" node "$work/foster-app/e2e/local-supabase.cjs"

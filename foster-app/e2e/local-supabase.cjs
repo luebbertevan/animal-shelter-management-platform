@@ -195,7 +195,7 @@ async function chatDelivery(home, other, lead, org) {
 
 const interactive = process.env.FOSTY_OWNER_REVIEW === "yes" && !process.env.CI;
 
-test("local Auth, household offer RLS, Realtime decisions, chat resubscription and private Storage", { timeout: interactive ? 0 : 300000 }, async t => {
+test("local Auth, household offer RLS, Realtime decisions, chat resubscription and private Storage", interactive ? {} : { timeout: 300000 }, async t => {
 	assert.equal(process.env.FOSTY_DISPOSABLE, "yes");
 	const status = JSON.parse(readFileSync(0, "utf8"));
 	assert.equal(status.API_URL, "http://127.0.0.1:54321");

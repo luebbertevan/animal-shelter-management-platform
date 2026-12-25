@@ -202,3 +202,28 @@ test("dashboard request errors recover and successful review needs no follow-up 
 	assert.equal(state.writes.length, 1);
 	assert.equal(state.writes[0].data.p_message, null);
 });
+
+test("long household names keep both group decision actions in reach on short screens", async t => {
+	const { lead, state } = await setup(t, true);
+	await lead.goto(origin + "/groups/pair");
+	for (const [choice, action] of [["Accept", "Approve Request"], ["Deny", "Deny Request"]]) {
+		await button(lead, choice).click();
+		const dialog = lead.getByRole("dialog", { name: action });
+		const note = dialog.getByRole("textbox");
+		await note.fill("Friday at the front desk.");
+		for (const width of [320, 390, 768, 1280]) {
+			await lead.setViewportSize({ width, height: 420 });
+			await lead.evaluate(() => document.fonts.ready);
+			assert.equal(await note.inputValue(), "Friday at the front desk.");
+			assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+			for (const name of ["Cancel", action]) {
+				const box = await button(dialog, name).boundingBox();
+				assert.ok(box.height >= 44 && box.y >= 0 && box.y + box.height <= 420, name);
+				assert.ok(box.x >= 0 && box.x + box.width <= width, name);
+			}
+		}
+		await lead.keyboard.press("Escape");
+		await dialog.waitFor({ state: "hidden" });
+	}
+	assert.deepEqual(state.writes, []);
+});

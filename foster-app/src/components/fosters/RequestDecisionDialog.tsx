@@ -33,30 +33,34 @@ export default function RequestDecisionDialog({
 	}
 
 	return (
-		<Dialog open onClose={() => { if (!saving) onClose(); }} className="relative z-50">
-			<div className="fixed inset-0 bg-black/50" aria-hidden="true" />
-			<div className="fixed inset-0 overflow-y-auto">
-				<div className="flex min-h-full items-center justify-center p-3">
-					<DialogPanel className="min-w-0 w-full max-w-md space-y-3 rounded-lg bg-white p-4 text-gray-900 shadow-xl [overflow-wrap:anywhere]">
-						<DialogTitle className="text-lg font-semibold">{action}</DialogTitle>
-						<p className="font-medium">{subject}</p>
-						<p>Requested by {fosterName}</p>
+		<Dialog open onClose={() => { if (!saving) onClose(); }} className="fixed inset-0 z-50">
+			<div className="absolute inset-0 bg-[#12343D]/60" aria-hidden="true" />
+			<div className="absolute inset-0 flex items-center justify-center p-2">
+				<DialogPanel className="flex max-h-full w-full min-w-0 max-w-md flex-col overflow-hidden rounded-2xl bg-white text-[#183D47] shadow-xl [overflow-wrap:anywhere]">
+					<DialogTitle className="m-3 mb-1 shrink-0 border-l-4 border-[#EAA977] pl-2 text-lg font-semibold">{action}</DialogTitle>
+					<div className="min-h-0 space-y-2 overflow-y-auto px-3 py-2">
+						<p className="font-semibold">{subject}</p>
+						<p className="text-sm">Requested by {fosterName}</p>
 						<p className="text-sm text-gray-700">{explanation}</p>
 						<Textarea id={approve ? "approval-message" : "denial-message"} label="Message (optional)"
-							value={message} onChange={event => setMessage(event.target.value)} rows={3} disabled={saving} />
+							className="block border-[#769592]! text-base focus:border-[#183D47]! focus:ring-[#183D47]!"
+							value={message} onChange={event => setMessage(event.target.value)} rows={2} disabled={saving} />
+					</div>
+					<div className="shrink-0 space-y-2 border-t border-[#E4DDD0] bg-[#FCFAF6] p-3">
 						{(error || (disabled && !saving)) && (
-							<p role="alert" className="text-sm text-red-800">
+							<p role="alert" className="max-h-[20dvh] overflow-y-auto text-sm text-red-800">
 								{error || "Request unavailable or changed. Close and review the latest details."}
 							</p>
 						)}
-						<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-							<Button type="button" className="min-h-11" variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
-							<Button type="button" className="min-h-11" onClick={submit} disabled={saving || disabled}>
+						<div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2">
+							<Button type="button" className="min-h-11 text-sm" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+							<Button type="button" className={approve ? "min-h-11 text-sm" : "min-h-11 bg-[#873E28]! text-sm hover:bg-[#69301E]! disabled:bg-[#815E54]!"}
+								onClick={submit} disabled={saving || disabled}>
 								{saving ? "Checking decision…" : action}
 							</Button>
 						</div>
-					</DialogPanel>
-				</div>
+					</div>
+				</DialogPanel>
 			</div>
 		</Dialog>
 	);
