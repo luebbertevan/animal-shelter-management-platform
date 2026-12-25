@@ -713,3 +713,61 @@ test("untrusted photo references cannot fetch another thread, organization or ou
 	assert.equal(await page.locator("img[src*='outside.invalid']").count(), 0);
 	assert.deepEqual(reads, []);
 });
+
+test("the installed shell opens offline and signs out without exposing a session", async t => {
+	const { preview } = await import("vite");
+	const app = await preview({ configFile: false, envFile: false, preview: { host: "127.0.0.1", port: 0 } });
+	t.after(() => app.close());
+	const local = app.resolvedUrls.local[0];
+	const context = await browser.newContext({ viewport: { width: 320, height: 500 }, hasTouch: true });
+	t.after(() => context.close());
+	await context.route("**/*", route => route.request().url().startsWith(local) ? route.continue() : route.abort());
+	const page = await context.newPage();
+	page.setDefaultTimeout(8000);
+	await page.goto(local + "login");
+	await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+	await page.evaluate(() => {
+		localStorage.setItem("sb-pilot-auth-token", JSON.stringify({
+			user: { id: "synthetic" }, access_token: "fixture", refresh_token: "fixture",
+			expires_at: Math.floor(Date.now()/1000) + 3600,
+		}));
+	});
+	await context.setOffline(true);
+	const response = await page.goto(local);
+	assert.ok(response.fromServiceWorker());
+	await page.getByRole("heading", { name: "Offline" }).waitFor();
+	assert.equal(await page.getByRole("navigation").count(), 0);
+	assert.equal(await page.locator('link[rel="manifest"]').count(), 1);
+	const manifest = await page.evaluate(async () => {
+		const data = await (await fetch(document.querySelector('link[rel="manifest"]').href)).json();
+		for (const icon of data.icons) {
+			const image = new Image();
+			image.src = icon.src;
+			await image.decode();
+			if (icon.sizes !== image.naturalWidth + "x" + image.naturalHeight) throw Error("Incorrect icon size");
+		}
+		return data;
+	});
+	assert.equal(manifest.name, "Fosty");
+	assert.equal(manifest.display, "standalone");
+	assert.equal(manifest.start_url, "/");
+	assert.equal(manifest.theme_color, await page.locator('meta[name="theme-color"]').getAttribute("content"));
+	assert.deepEqual(manifest.icons.map(icon => icon.sizes), ["192x192", "512x512"]);
+	for (const width of [320, 390, 768, 1280]) {
+		await page.setViewportSize({ width, height: 500 });
+		for (const name of ["Try again", "Log out"]) {
+			const box = await page.getByRole("button", { name }).boundingBox();
+			assert.ok(box.x >= 0 && box.x + box.width <= width && box.height >= 44 && box.y + box.height <= 500);
+		}
+	}
+	await page.getByRole("button", { name: "Log out" }).tap();
+	await page.getByText(/Signed out on this browser/).waitFor();
+	await page.getByRole("img", { name: "Colorado Kitty Coalition" }).evaluate(img => img.decode());
+	assert.equal(await page.evaluate(() => localStorage.getItem("sb-pilot-auth-token")), null);
+	await page.goto(local + "dashboard");
+	await page.waitForURL("**/login");
+	await context.setOffline(false);
+	await page.reload();
+	await page.getByRole("heading", { name: "Log in" }).waitFor();
+	assert.equal(await page.getByRole("navigation").count(), 0);
+});

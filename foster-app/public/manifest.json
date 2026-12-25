@@ -1,18 +1,14 @@
 {
   "name": "Fosty",
   "short_name": "Fosty",
-  "description": "Foster coordination platform for animal rescue management",
+  "description": "Coordinate foster placements, messages and appointments with your rescue.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#f9fafb",
-  "theme_color": "#ec4899",
+  "background_color": "#FCFAF6",
+  "theme_color": "#183D47",
   "icons": [
-    {
-      "src": "/favicon.png",
-      "sizes": "500x500",
-      "type": "image/png",
-      "purpose": "any"
-    }
+    { "src": "/fosty-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/fosty-512.png", "sizes": "512x512", "type": "image/png" }
   ]
 }
-

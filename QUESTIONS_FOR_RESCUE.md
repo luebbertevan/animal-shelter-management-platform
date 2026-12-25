@@ -8,7 +8,9 @@ From the committed pilot checkout on a Mac with local Docker, Chrome, Node 24, n
 
 Three isolated Chrome windows open on Home. Use Coordinator for intake, Pilot home for the stale capacity case and Second home for a blank profile. Bean is a fallback listing. Start with the prompts below. Compare both foster windows after approval, then finish a supply pickup change. Record tap counts, confusing labels and any missing updates without saving account data.
 
-Close all three windows to finish. The launcher stops its own project and retains the temporary directory, Docker network and local volumes. Run again for a fresh session. The phone-sized windows use desktop Chromium with service workers blocked. Physical keyboard, camera, offline launch and installed-app checks are still separate.
+Close all three windows to finish. The launcher stops its own project and retains the temporary directory, Docker network and local volumes. Run again for a fresh session. The phone-sized windows use desktop Chrome. The launcher checks an offline start and reconnect in Pilot home before handing over the windows. This is a desktop rehearsal. Phone installation, the on-screen keyboard and camera still need a physical device.
+
+For the owner’s later device check, use an isolated synthetic session. Install Fosty and check the cat icon, launch it once online, then close it. In airplane mode, reopen it and look for Offline without rescue or household details. Reconnect and watch for Home without tapping Try again. Repeat and log out while offline. Reconnect and reopen to check it stays signed out. Record any private content that appeared by category only.
 
 ## First session · one placement, about 20 minutes
 

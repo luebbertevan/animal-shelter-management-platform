@@ -8,55 +8,20 @@ export default defineConfig({
 		react(),
 		VitePWA({
 			registerType: "autoUpdate",
-			includeAssets: [
-				"favicon.ico",
-				"favicon.png",
-				"vite.svg",
-				"cat-paw-pink.png",
-			],
-			// Manifest is read from public/manifest.json automatically
+			// index.html links the single public manifest. Only cache the built
+			// shell and known static assets, never arbitrary visited URLs.
+			manifest: false,
 			workbox: {
-				globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
+				globPatterns: [
+					"assets/**/*.{js,css}", "index.html", "registerSW.js", "manifest.json",
+					"fosty-*.png", "fosty.svg", "co_kitty_coalition_logo.avif", "cat-paw-pink.png",
+				],
+				navigateFallback: "index.html",
 				runtimeCaching: [
 					{
-						// Authenticated responses must never fall back to a previous session.
-						urlPattern: ({ url }) => url.pathname.startsWith("/rest/v1/"),
+						urlPattern: ({ url }) => /^\/(rest|auth|storage)\/v1\//.test(url.pathname),
 						handler: "NetworkOnly",
 						options: { fetchOptions: { cache: "no-store" } },
-					},
-					{
-						// Navigation requests (HTML pages) - CacheFirst for iOS Safari offline support
-						// iOS Safari tries to fetch HTML before service worker can intercept
-						// CacheFirst ensures HTML is served from precache/cache immediately
-						urlPattern: ({ request }) =>
-							request.mode === "navigate",
-						handler: "CacheFirst",
-						options: {
-							cacheName: "pages",
-							expiration: {
-								maxEntries: 10,
-								maxAgeSeconds: 60 * 60 * 24, // 24 hours
-							},
-						},
-					},
-					{
-						// Cache static assets (JS, CSS, images) and fall back to cache while updating in background
-						urlPattern: ({ request, sameOrigin }) =>
-							sameOrigin && [
-								"style",
-								"script",
-								"worker",
-								"font",
-								"image",
-							].includes(request.destination),
-						handler: "StaleWhileRevalidate",
-						options: {
-							cacheName: "static-resources",
-							expiration: {
-								maxEntries: 60,
-								maxAgeSeconds: 60 * 60 * 24, // 24 hours
-							},
-						},
 					},
 				],
 			},

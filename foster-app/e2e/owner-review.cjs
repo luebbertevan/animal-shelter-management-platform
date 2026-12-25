@@ -28,7 +28,7 @@ module.exports = async function review(status, staff, first, second, db, listing
 		const sessions = [];
 		for (const [actor, role, width] of [[second, "Second home", 390], [first, "Pilot home", 320], [staff, "Coordinator", 1100]]) {
 			const context = await browser.newContext({
-				viewport: { width, height: 720 }, hasTouch: width < 600, serviceWorkers: "block",
+				viewport: { width, height: 720 }, hasTouch: width < 600,
 			});
 			await context.route("**/*", route => [origin, api].includes(new URL(route.request().url()).origin)
 				? route.continue() : route.abort());
@@ -47,6 +47,33 @@ module.exports = async function review(status, staff, first, second, db, listing
 				await page.locator('a[href^="/animals/' + listing.id + '"]').getByText("Bean", { exact: true }).waitFor();
 				await page.goto(origin + "/dashboard");
 				await page.getByRole("heading", { name: "Pilot Rescue" }).waitFor();
+			}
+			if (actor === first) {
+				await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+				await context.setOffline(true);
+				const shell = await page.goto(origin + "/");
+				assert.ok(shell.fromServiceWorker());
+				await page.getByRole("heading", { name: "Offline" }).waitFor({ timeout: 10000 });
+				assert.equal(await page.getByRole("navigation").count(), 0);
+				assert.doesNotMatch(await page.locator("body").innerText(), /Pilot Rescue|Bean/);
+				const checked = page.waitForResponse(response => {
+					const url = new URL(response.url());
+					return url.origin === api && url.pathname === "/rest/v1/profiles" &&
+						url.searchParams.get("id") === "eq." + first.id && response.ok();
+				});
+				await context.setOffline(false);
+				await checked;
+				await page.getByRole("heading", { name: "Pilot Rescue" }).waitFor();
+				assert.equal(await intake.count(), 0);
+				const privateCache = await page.evaluate(async () => {
+					for (const key of await caches.keys()) {
+						const entries = await (await caches.open(key)).keys();
+						if (entries.some(req => new URL(req.url).origin !== location.origin)) return true;
+					}
+					return false;
+				});
+				assert.equal(privateCache, false);
+				console.log("Offline launch passed private shell, fresh membership and automatic return");
 			}
 			await page.evaluate(label => { document.title = "Fosty · " + label; }, role);
 			sessions.push(page);
